@@ -21,6 +21,8 @@ import {
   type StartExitInput,
   type UpdateEmployeeInput,
   type UpdateSelfInput,
+  deleteEmployeeSchema,
+  type DeleteEmployeeInput,
 } from '@lexisora/shared';
 import { RequirePerm } from '../../../core/auth/decorators';
 import { forbidden } from '../../../core/http/errors';
@@ -118,6 +120,20 @@ export class EmployeesController {
   @RequirePerm('employees.manage')
   update(@Param('id') id: string, @Body(new ZodPipe(updateEmployeeSchema)) dto: UpdateEmployeeInput) {
     return this.employees.update(id, dto);
+  }
+
+  @Post(':id/delete')
+  @RequirePerm('employees.manage')
+  @HttpCode(200)
+  softDelete(@Param('id') id: string, @Body(new ZodPipe(deleteEmployeeSchema)) dto: DeleteEmployeeInput) {
+    return this.employees.softDelete(id, dto.reason);
+  }
+
+  @Post(':id/restore')
+  @RequirePerm('employees.manage')
+  @HttpCode(200)
+  restore(@Param('id') id: string) {
+    return this.employees.restore(id);
   }
 
   @Post(':id/invite')

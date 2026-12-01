@@ -24,6 +24,21 @@ const WHERE_OPS = new Set([
   'upsert',
 ]);
 
+/**
+ * Soft-deleted rows (`deletedAt` set) are hidden from list/count reads of these models unless
+ * the query mentions `deletedAt` itself (top level or inside AND), e.g. the Employees "Deleted" tab.
+ * findUnique by id still returns them, so history (payslips, audit, old tasks) keeps its names.
+ */
+const SOFT_DELETE_MODELS = new Set(['Employee']);
+const SOFT_DELETE_OPS = new Set(['findMany', 'findFirst', 'findFirstOrThrow', 'count', 'aggregate', 'groupBy', 'updateMany']);
+function mentionsDeletedAt(where: unknown): boolean {
+  if (!where || typeof where !== 'object') return false;
+  const w = where as Record<string, unknown>;
+  if ('deletedAt' in w) return true;
+  const and = w.AND;
+  return Array.isArray(and) ? and.some(mentionsDeletedAt) : mentionsDeletedAt(and);
+}
+
 function withTenant(base: PrismaClient) {
   return base.$extends({
     name: 'tenant-scope',
@@ -37,6 +52,7 @@ function withTenant(base: PrismaClient) {
           const a = (args ?? {}) as Record<string, any>;
           if (WHERE_OPS.has(operation)) {
             a.where = { ...(a.where ?? {}), tenantId };
+            if (SOFT_DELETE_MODELS.has(model) && SOFT_DELETE_OPS.has(operation) && !mentionsDeletedAt(a.where)) a.where.deletedAt = null;
           }
           if (operation === 'create') {
             a.data = { tenantId, ...(a.data ?? {}) };
