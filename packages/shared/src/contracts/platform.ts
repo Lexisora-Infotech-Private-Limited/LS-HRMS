@@ -643,6 +643,23 @@ export function brandContrastWarnings(primaryHex: string, secondaryHex: string, 
   return out;
 }
 
+/** A tenant's saved colour palette (Branding → Brand palette). */
+export type BrandPalette = { id: string; name: string; primary: string; secondary: string; isDefault: boolean };
+export const brandPaletteSchema = z.object({
+  name: z.string().trim().min(1, 'Give the palette a name').max(40),
+  primary: z.string().trim().regex(/^#[0-9a-fA-F]{6}$/, 'Use a colour like #c62828'),
+  secondary: z.string().trim().regex(/^#[0-9a-fA-F]{6}$/, 'Use a colour like #1c1c1c'),
+});
+export type BrandPaletteInput = z.infer<typeof brandPaletteSchema>;
+export const brandPalettePatchSchema = brandPaletteSchema.partial();
+export type BrandPalettePatch = z.infer<typeof brandPalettePatchSchema>;
+/** Starting palettes for a workspace (generic names; the tenant renames, adds and picks its default). */
+export const STARTER_PALETTES: { id: string; name: string; primary: string; secondary: string }[] = [
+  { id: 'default-gold-ink', name: 'Gold & ink', primary: '#b68235', secondary: '#2d2b2b' },
+  { id: 'lexisora-pink-blue', name: 'Pink & blue', primary: '#d6457a', secondary: '#2f5fb3' },
+  { id: 'acme-red-black', name: 'Red & black', primary: '#c62828', secondary: '#1c1c1c' },
+];
+
 export type BrandingDto = {
   presetKey: string | null;
   primaryHex: string;
@@ -657,7 +674,9 @@ export type BrandingDto = {
   publishedByName: string | null;
   locked: boolean;
   planCode: PlanCode;
-  versions: { id: string; version: number; status: string; presetKey: string | null; primaryHex: string; secondaryHex: string; productName: string | null; domain: string; publishedAt: string; publishedByName: string | null }[];
+  versions: { id: string; version: number; status: string; presetKey: string | null; primaryHex: string; secondaryHex: string; productName: string | null; domain: string; publishedAt: string; publishedByName: string | null; paletteName?: string | null }[];
+  /** The workspace's saved palettes, default first. */
+  palettes: BrandPalette[];
 };
 
 export type DomainCheckDto = { domain: string; available: boolean; message: string };
