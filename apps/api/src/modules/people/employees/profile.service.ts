@@ -145,6 +145,9 @@ export class ProfileService {
       canEdit: hr,
       canEditSelf: rel.self,
       canLifecycle: hr,
+      deletedAt: e.deletedAt?.toISOString() ?? null,
+      deletedByName: e.deletedByName,
+      deleteReason: e.deleteReason,
       exitedOn: e.status === 'EXITED' ? dbDateKey(e.exitDate) : null,
       overview,
       editable: hr || rel.self

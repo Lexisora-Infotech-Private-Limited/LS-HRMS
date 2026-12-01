@@ -256,6 +256,10 @@ model Employee {
   niNumberLast4         String?
   bankSortCode          String?
   tshirtSize            String?
+  /// Soft delete (Employees → Delete): hidden from every list; restorable. Login is disabled while deleted.
+  deletedAt             DateTime?
+  deletedByName         String?
+  deleteReason          String?
   createdAt             DateTime       @default(now())
   updatedAt             DateTime       @updatedAt
 
@@ -282,6 +286,7 @@ model Employee {
   @@index([tenantId, status])
   @@index([tenantId, managerId])
   @@index([tenantId, departmentId])
+  @@index([tenantId, deletedAt])
 }
 
 // ── Notifications (Alerts screen + header count) ────────────────────────────

@@ -17,7 +17,7 @@ const noSpaces = z.string().transform((s) => s.replace(/\s+/g, ''));
 // ── Enums (mirrored in prisma) ─────────────────────────────────────────────
 export const PEOPLE_EMPLOYMENT_TYPES = ['FULL_TIME', 'INTERN', 'CONTRACT'] as const;
 export const PEOPLE_WORK_MODES = ['OFFICE', 'REMOTE', 'HYBRID'] as const;
-export const EMPLOYEE_TABS = ['all', 'full_time', 'interns', 'notice', 'exited'] as const;
+export const EMPLOYEE_TABS = ['all', 'full_time', 'interns', 'notice', 'exited', 'deleted'] as const;
 export const EXIT_TYPES = ['RESIGNATION', 'TERMINATION', 'END_OF_INTERNSHIP', 'ABSCONDING', 'RETIREMENT'] as const;
 export const PEOPLE_BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'] as const;
 
@@ -64,7 +64,14 @@ export type EmployeeRow = {
   status: string;
   statusLabel: string;
   officialEmail: string;
+  /** Soft delete (Deleted tab only). */
+  deletedAt?: string | null;
+  deletedByName?: string | null;
+  deleteReason?: string | null;
 };
+/** Employees → Delete: soft delete with a reason (restorable from the Deleted tab). */
+export const deleteEmployeeSchema = z.object({ reason: z.string().trim().min(3, 'Say why the record is being deleted').max(300) });
+export type DeleteEmployeeInput = z.infer<typeof deleteEmployeeSchema>;
 export type EmployeeCounts = Record<(typeof EMPLOYEE_TABS)[number], number>;
 
 export const createEmployeeSchema = z.object({
@@ -276,6 +283,10 @@ export type ProfileDto = {
   canEdit: boolean;
   canEditSelf: boolean;
   canLifecycle: boolean;
+  /** Soft delete: set when the record was deleted (HR can restore it). */
+  deletedAt?: string | null;
+  deletedByName?: string | null;
+  deleteReason?: string | null;
   exitedOn: string | null;
   overview: { label: string; value: string }[];
   editable: Record<string, unknown>;
