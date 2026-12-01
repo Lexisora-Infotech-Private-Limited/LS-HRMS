@@ -84,6 +84,8 @@ export class EmployeesService {
         return { status: 'NOTICE_PERIOD' };
       case 'exited':
         return { status: 'EXITED' };
+      case 'deleted':
+        return { deletedAt: { not: null } };
       default:
         return { status: { in: [...ACTIVE_STATUSES] } };
     }
@@ -129,15 +131,18 @@ export class EmployeesService {
       manager: e.manager?.fullName ?? null,
       employmentType: e.employmentType,
       status: e.status,
-      statusLabel: employeeStatusLabel(e.status, e.employmentType),
+      statusLabel: e.deletedAt ? 'Deleted' : employeeStatusLabel(e.status, e.employmentType),
       officialEmail: e.officialEmail,
+      deletedAt: e.deletedAt?.toISOString() ?? null,
+      deletedByName: e.deletedByName,
+      deleteReason: e.deleteReason,
     }));
     return { ...paginated(items, total, q), counts: await this.counts(q) };
   }
 
   async counts(q?: Partial<EmployeeListQuery>): Promise<EmployeeCounts> {
     const base = await this.scopeWhere({ ...q, q: q?.q });
-    const tabs = ['all', 'full_time', 'interns', 'notice', 'exited'] as const;
+    const tabs = ['all', 'full_time', 'interns', 'notice', 'exited', 'deleted'] as const;
     const vals = await Promise.all(tabs.map((t) => this.prisma.employee.count({ where: { AND: [base, this.tabWhere(t)] } })));
     return Object.fromEntries(tabs.map((t, i) => [t, vals[i]!])) as EmployeeCounts;
   }
@@ -193,9 +198,10 @@ export class EmployeesService {
     const emails = (input.emails ?? []).map((e) => e?.trim().toLowerCase()).filter((e): e is string => !!e);
     const phone = (input.phone ?? '').replace(/\D/g, '').slice(-10);
     if (!emails.length && phone.length < 10) return null;
-    const rows = await this.prisma.employee.findMany({ select: { fullName: true, empCode: true, status: true, phone: true, officialEmail: true, personalEmail: true } });
+    // `deletedAt: undefined` includes soft-deleted rows: their emails are still taken in the database.
+    const rows = await this.prisma.employee.findMany({ where: { deletedAt: undefined }, select: { fullName: true, empCode: true, status: true, phone: true, officialEmail: true, personalEmail: true, deletedAt: true } });
     for (const r of rows) {
-      const who = `${r.fullName} (${r.empCode}${r.status === 'EXITED' ? ', former employee' : ''})`;
+      const who = `${r.fullName} (${r.empCode}${r.deletedAt ? ', deleted record: restore it from the Deleted tab' : r.status === 'EXITED' ? ', former employee' : ''})`;
       const hit = emails.find((e) => e === r.officialEmail?.toLowerCase() || e === r.personalEmail?.toLowerCase());
       if (hit) return { message: `${hit} already belongs to employee ${who}` };
       if (phone.length === 10 && (r.phone ?? '').replace(/\D/g, '').slice(-10) === phone) return { message: `This phone number already belongs to employee ${who}` };
@@ -472,6 +478,7 @@ export class EmployeesService {
       })),
       canComplete: c.status === 'OPEN' && blockers.length === 0,
       blockers,
+      overdue: c.status === 'OPEN' && dbDateKey(c.lastWorkingDay)! < todayKey(),
     };
   }
 
@@ -495,6 +502,47 @@ export class EmployeesService {
     if (key === 'IDCARD_SURRENDER' && status === 'DONE') await this.idcards.surrender(employeeId);
     await this.audit.record({ action: 'employee.exit_checklist', entity: 'Employee', entityId: employeeId, meta: { key, status } });
     return this.exitCaseDto(employeeId);
+  }
+
+  // ── Soft delete / restore ─────────────────────────────────────────────────
+
+  /**
+   * Soft delete (e.g. a duplicate or wrongly added record). The row stays in the database, is
+   * hidden from every list (see the Prisma soft-delete filter) and the person cannot sign in.
+   * History (payslips, attendance, tasks) keeps pointing at it. Restorable.
+   */
+  async softDelete(id: string, reason: string) {
+    const ctx = requireContext();
+    const e = await this.prisma.employee.findUnique({ where: { id }, include: { user: { include: { role: true } } } });
+    if (!e) throw notFound('Employee');
+    if (e.deletedAt) throw conflict('This employee is already deleted', 'ALREADY_DELETED');
+    if (ctx.employeeId === id) throw conflict('You cannot delete your own employee record', 'SELF_DELETE');
+    if (e.user?.isPlatformAdmin) throw conflict('A Lexisora platform administrator cannot be deleted here', 'PLATFORM_ADMIN');
+    if (e.user?.role.key === 'admin') {
+      const admins = await this.prisma.employee.count({ where: { id: { not: id }, user: { status: { not: 'DISABLED' }, role: { key: 'admin' } } } });
+      if (!admins) throw conflict('This is the only admin. Make someone else an admin before deleting this record', 'LAST_ADMIN');
+    }
+    const reports = await this.prisma.employee.count({ where: { managerId: id, status: { not: 'EXITED' } } });
+    if (reports) throw conflict(`${e.fullName} is the reporting manager of ${reports} ${reports === 1 ? 'person' : 'people'}. Move them to another manager first`, 'HAS_REPORTS');
+    await this.prisma.employee.update({ where: { id }, data: { deletedAt: new Date(), deletedByName: ctx.userName ?? 'HR', deleteReason: reason } });
+    if (e.userId) {
+      // Sign-in stops at once: disable the account and end every open session.
+      await this.prisma.raw.user.update({ where: { id: e.userId }, data: { status: 'DISABLED' } });
+      await this.prisma.raw.refreshToken.updateMany({ where: { userId: e.userId, revokedAt: null }, data: { revokedAt: new Date() } });
+    }
+    await this.audit.record({ action: 'employee.deleted', entity: 'Employee', entityId: id, meta: { name: e.fullName, empCode: e.empCode, reason } });
+    return { ok: true };
+  }
+
+  async restore(id: string) {
+    const e = await this.prisma.employee.findUnique({ where: { id }, include: { user: true } });
+    if (!e) throw notFound('Employee');
+    if (!e.deletedAt) throw conflict('This employee is not deleted', 'NOT_DELETED');
+    await this.prisma.employee.update({ where: { id }, data: { deletedAt: null, deletedByName: null, deleteReason: null } });
+    // Exited people stay signed out; others get their account back (still invited if they never set a password).
+    if (e.user && e.status !== 'EXITED') await this.prisma.raw.user.update({ where: { id: e.user.id }, data: { status: e.user.passwordHash ? 'ACTIVE' : 'INVITED' } });
+    await this.audit.record({ action: 'employee.restored', entity: 'Employee', entityId: id, meta: { name: e.fullName, empCode: e.empCode } });
+    return { ok: true };
   }
 
   async withdrawExit(id: string) {
@@ -544,7 +592,11 @@ export class EmployeesService {
     return { empCode: newCode, previousCode: e.empCode };
   }
 
-  /** Daily 00:05 IST: joiners become ACTIVE on their joining date; HR is told if onboarding is incomplete. */
+  /**
+   * Daily 00:05 IST: joiners become ACTIVE on their joining date; HR is told if onboarding is incomplete.
+   * Also nudges HR once a day about exits whose last working day has passed but are still open —
+   * the status stays NOTICE_PERIOD until HR completes the checklist, so this is the only signal HR gets.
+   */
   async dailyLifecycle() {
     const today = toDbDate(todayKey());
     const due = await this.prisma.employee.findMany({ where: { status: 'ONBOARDING', joiningDate: { lte: today } } });
@@ -554,6 +606,23 @@ export class EmployeesService {
       const ob = await this.prisma.onboarding.findUnique({ where: { employeeId: e.id } });
       if (ob && ob.status !== 'COMPLETED' && ob.status !== 'SUBMITTED') {
         await this.notify.notify({ userIds: hr, type: 'people.onboardingIncomplete', title: `Onboarding incomplete for ${e.fullName}`, body: `${e.empCode} joined today with onboarding still open.`, link: `/onboarding?employee=${e.id}`, from: 'System', email: true });
+      }
+    }
+    const overdueExits = await this.prisma.exitCase.findMany({ where: { status: 'OPEN', lastWorkingDay: { lt: today } } });
+    if (overdueExits.length) {
+      const emps = await this.prisma.employee.findMany({ where: { id: { in: overdueExits.map((c) => c.employeeId) } }, select: { id: true, fullName: true, empCode: true } });
+      const byId = new Map(emps.map((e) => [e.id, e]));
+      for (const c of overdueExits) {
+        const e = byId.get(c.employeeId);
+        if (!e) continue;
+        await this.notify.notify({
+          userIds: hr,
+          type: 'people.exitOverdue',
+          title: `${e.fullName}'s exit is overdue`,
+          body: `${e.empCode}'s last working day (${fmt(dbDateKey(c.lastWorkingDay)!)}) has passed — complete the exit checklist.`,
+          link: `/employees/${e.id}`,
+          from: 'System',
+        });
       }
     }
     return due.length;

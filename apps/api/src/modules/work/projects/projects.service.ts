@@ -10,7 +10,7 @@ import type {
   ProjectStatusKey,
   ProjectHealthKey,
 } from '@lexisora/shared';
-import { istDateKey, PROJECT_STATUS_LABELS } from '@lexisora/shared';
+import { BILLING_VIEW_PERMS, CLIENT_VAULT_PERMS, istDateKey, OPEN_TASK_STATUSES, PROJECT_CANCEL_REASON_MIN, PROJECT_STATUS_LABELS } from '@lexisora/shared';
 import { PrismaService } from '../../../core/prisma/prisma.service';
 import { AuditService } from '../../../core/audit/audit.service';
 import { NotificationsService } from '../../../core/notifications/notifications.service';
@@ -83,6 +83,12 @@ export class ProjectsService {
     };
   }
 
+  /** Rates and billed ₹ are for people who manage clients or projects (BILLING_VIEW_PERMS). */
+  private canSeeBilling(): boolean {
+    const ctx = requireContext();
+    return BILLING_VIEW_PERMS.some((perm) => hasPerm(ctx, perm));
+  }
+
   // ── List & KPIs ─────────────────────────────────────────────────────────
   async list(q: { page: number; pageSize: number; q?: string; status?: string; clientId?: string; leadEmployeeId?: string; includeClosed?: boolean; tab?: string }) {
     await this.metrics.recomputeTenantIfStale();
@@ -119,6 +125,7 @@ export class ProjectsService {
     const active = projects.filter((p) => p.status === 'ACTIVE');
     const billable = projects.filter((p) => p.billable && !p.isInternal && ['ACTIVE', 'ON_HOLD', 'COMPLETED'].includes(p.status));
     const { byProject, source } = await this.metrics.billableMinutes(billable.map((p) => p.id), start, end);
+    const seeMoney = this.canSeeBilling();
     let minutes = 0;
     let paise = 0;
     const rateMissing: string[] = [];
@@ -138,9 +145,9 @@ export class ProjectsService {
       active: active.length,
       dueThisMonth: active.filter((p) => p.deadline && p.deadline >= start && p.deadline < end).length,
       billableMinutes: minutes,
-      billablePaise: paise,
+      billablePaise: seeMoney ? paise : null,
       billableSource: source,
-      rateMissing,
+      rateMissing: seeMoney ? rateMissing : [],
       onTrack: active.filter((p) => p.health === 'ON_TRACK').length,
       atRisk: active.filter((p) => p.health === 'AT_RISK' || p.health === 'OFF_TRACK').length,
     };
@@ -190,14 +197,20 @@ export class ProjectsService {
     const tasksByStatus: Record<string, number> = {};
     for (const t of tasks) if (!t.isStanding) tasksByStatus[t.status] = (tasksByStatus[t.status] ?? 0) + 1;
     const ctx = requireContext();
-    const canManage = this.access.canManageProject(v, p);
-    const clientDocs = p.clientId ? await this.prisma.projectDocument.findMany({ where: { clientId: p.clientId, projectId: null }, orderBy: { createdAt: 'desc' } }) : [];
+    // Archived projects are read-only: no Edit / Add member / module / upload buttons (L23).
+    const canManage = this.access.canManageProject(v, p) && p.status !== 'ARCHIVED';
+    const seeMoney = this.canSeeBilling();
+    // Client-vault files (contracts, NDAs) only for people who can open them (M13: no Download → 403).
+    const seeClientVault = CLIENT_VAULT_PERMS.some((perm) => hasPerm(ctx, perm));
+    const clientDocs = p.clientId && seeClientVault ? await this.prisma.projectDocument.findMany({ where: { clientId: p.clientId, projectId: null }, orderBy: { createdAt: 'desc' } }) : [];
     return {
       ...this.row(p, names),
       description: p.description,
       startDate: dateKey(p.startDate),
-      ratePerHourPaise: p.ratePerHourPaise,
-      effectiveRatePaise: p.ratePerHourPaise ?? p.client?.defaultRatePerHourPaise ?? null,
+      // Editors always have projects.manage, so the edit form never loses a rate it couldn't see.
+      canSeeBilling: seeMoney,
+      ratePerHourPaise: seeMoney ? p.ratePerHourPaise : null,
+      effectiveRatePaise: seeMoney ? (p.ratePerHourPaise ?? p.client?.defaultRatePerHourPaise ?? null) : null,
       techStack: p.techStack,
       openingLoggedMinutes: p.openingLoggedMinutes,
       taskEstimateMinutes: tasks.filter((t) => !t.isStanding && t.status !== 'CANCELLED').reduce((s, t) => s + (t.estimatedMinutes ?? 0), 0),
@@ -233,6 +246,8 @@ export class ProjectsService {
         .map((t) => ({ taskId: t.id, key: t.key, title: t.title, branch: t.gitBranch, branchUrl: t.gitBranchUrl, mrUrl: t.gitMrUrl, mrState: t.gitMrState, syncStatus: t.gitSyncStatus })),
       canManage,
       canArchive: hasPerm(ctx, 'archive.manage') && p.status === 'COMPLETED',
+      // Same rule as setStatus: a Completed project is reopened by a manager, not the project lead (L22).
+      canReopen: canManage && v.viewAll && p.status === 'COMPLETED',
     };
   }
 
@@ -262,6 +277,10 @@ export class ProjectsService {
     const tenantId = currentTenantId();
     const boards = input.boardDepartmentIds.length ? input.boardDepartmentIds : lead.departmentId ? [lead.departmentId] : [];
     const isInternal = client.isInternal;
+    // A lead who creates a project for someone else joins it as a member, so they can open what they just
+    // created (otherwise the redirect lands on "Project not found") (L26). Managers see every project anyway.
+    const creator = !v.viewAll && v.employeeId && v.employeeId !== lead.id ? await this.prisma.employee.findFirst({ where: { id: v.employeeId }, select: { id: true, department: { select: { name: true } } } }) : null;
+    const creatorRole = creator?.department?.name === 'QA' ? 'QA' : creator?.department?.name === 'Design' ? 'DESIGN' : 'MEMBER';
     const project = await this.prisma.project.create({
       data: {
         tenantId,
@@ -284,7 +303,7 @@ export class ProjectsService {
         gitRepoUrl: input.gitRepoUrl,
         createdByEmployeeId: v.employeeId,
         modules: { create: [...new Set(input.modules)].map((name, i) => ({ tenantId, name, sortOrder: i })) },
-        members: { create: [{ tenantId, employeeId: lead.id, role: 'LEAD' }] },
+        members: { create: [{ tenantId, employeeId: lead.id, role: 'LEAD' }, ...(creator ? [{ tenantId, employeeId: creator.id, role: creatorRole }] : [])] },
         documents: {
           create: files.map((f) => ({ tenantId, fileId: f.id, title: f.filename, kind: 'REQUIREMENT', sizeBytes: f.size, uploadedByEmployeeId: v.employeeId })),
         },
@@ -303,12 +322,14 @@ export class ProjectsService {
     const v = await this.access.viewer();
     const p = await this.access.requireProject(v, id);
     if (!this.access.canManageProject(v, p)) throw forbidden('Only the project lead or a manager can change this project');
+    // Archived = read-only for modules, members and documents too, not just the edit form (L23).
+    // (The archive page keeps its own document upload for managers.)
+    if (p.status === 'ARCHIVED') throw new AppError(423, 'PROJECT_LOCKED', 'Archived projects are read-only · restore it from Project archive to change it');
     return { v, p };
   }
 
   async update(id: string, input: ProjectUpdateInput) {
     const { p } = await this.requireManage(id);
-    if (p.status === 'ARCHIVED') throw new AppError(423, 'PROJECT_LOCKED', 'Archived projects are read-only');
     const data: Prisma.ProjectUpdateInput = {};
     if (input.name !== undefined && input.name !== p.name) {
       if (await this.prisma.project.count({ where: { id: { not: id }, name: { equals: input.name, mode: 'insensitive' } } })) throw conflict(`A project named ${input.name} already exists`, 'NAME_TAKEN');
@@ -323,6 +344,8 @@ export class ProjectsService {
     if (input.clientId !== undefined && input.clientId !== p.clientId) {
       const c = await this.prisma.client.findFirst({ where: { id: input.clientId } });
       if (!c) throw badRequest('Client not found');
+      // Same rule as creating: a project can't be moved to an inactive client (keeping its current one is fine) (L25).
+      if (c.status !== 'ACTIVE') throw new AppError(422, 'CLIENT_INACTIVE', `${c.name} is inactive — reactivate the client first`);
       data.client = { connect: { id: c.id } };
       data.isInternal = c.isInternal;
       isInternal = c.isInternal;
@@ -373,12 +396,15 @@ export class ProjectsService {
     if (from === to) return this.detail(id);
     if (!STATUS_FLOW[from].includes(to)) throw new AppError(422, 'BAD_TRANSITION', `A ${PROJECT_STATUS_LABELS[from].toLowerCase()} project cannot move to ${PROJECT_STATUS_LABELS[to].toLowerCase()}`);
     if (from === 'COMPLETED' && to === 'ACTIVE' && !v.viewAll) throw forbidden('Only a manager can reopen a completed project');
-    const openTasks = await this.prisma.task.findMany({ where: { projectId: id, isStanding: false, status: { in: ['OPEN', 'ALLOTTED', 'WIP', 'DEV_COMPLETED', 'QA'] } }, select: { id: true, status: true } });
+    const openTasks = await this.prisma.task.findMany({ where: { projectId: id, isStanding: false, status: { in: [...OPEN_TASK_STATUSES] } }, select: { id: true, status: true } });
     if ((to === 'COMPLETED' || to === 'CANCELLED') && openTasks.length) {
       if (to === 'COMPLETED' && !cancelRemaining) {
         throw conflict(`${openTasks.length} task${openTasks.length === 1 ? ' is' : 's are'} still open — close them or cancel the remaining tasks`, 'OPEN_TASKS');
       }
-      if (cancelRemaining && !reason) throw new AppError(422, 'REASON_REQUIRED', 'Give a reason for cancelling the remaining tasks');
+      reason = reason?.trim();
+      if (cancelRemaining && (reason?.length ?? 0) < PROJECT_CANCEL_REASON_MIN) {
+        throw new AppError(422, 'REASON_REQUIRED', `Give a reason (at least ${PROJECT_CANCEL_REASON_MIN} characters) for cancelling the ${openTasks.length} open task${openTasks.length === 1 ? '' : 's'}`);
+      }
       await this.prisma.task.updateMany({ where: { id: { in: openTasks.map((t) => t.id) } }, data: { status: 'CANCELLED', statusChangedAt: new Date(), version: { increment: 1 } } });
       await this.prisma.taskTransition.createMany({
         data: openTasks.map((t) => ({ tenantId: currentTenantId(), taskId: t.id, fromStatus: t.status, toStatus: 'CANCELLED' as const, kind: 'MOVE', note: reason ?? `Project ${to.toLowerCase()}`, byEmployeeId: v.employeeId, byName: v.name })),
@@ -467,6 +493,7 @@ export class ProjectsService {
 
   async addMember(id: string, input: { employeeId: string; role: string; allocationPct?: number | null }) {
     const { v, p } = await this.requireManage(id);
+    if (input.role === 'LEAD') throw new AppError(422, 'LEAD_VIA_EDIT', 'A project has one lead · change it from Edit → Project lead');
     const e = await this.prisma.employee.findFirst({ where: { id: input.employeeId }, select: { id: true, fullName: true, userId: true, status: true } });
     if (!e || e.status === 'EXITED') throw badRequest('Employee not found');
     if (await this.prisma.projectMember.count({ where: { projectId: id, employeeId: e.id } })) throw conflict(`${e.fullName} is already on this project`);
@@ -483,6 +510,8 @@ export class ProjectsService {
     const m = await this.prisma.projectMember.findFirst({ where: { id: memberId, projectId: id } });
     if (!m) throw notFound('Member');
     if (m.employeeId === p.leadEmployeeId && input.role && input.role !== 'LEAD') throw conflict('Change the project lead first');
+    // One lead per project, set from Edit → Project lead (which also moves the LEAD member row) (L24).
+    if (m.employeeId !== p.leadEmployeeId && input.role === 'LEAD') throw new AppError(422, 'LEAD_VIA_EDIT', 'A project has one lead · change it from Edit → Project lead');
     await this.prisma.projectMember.update({ where: { id: memberId }, data: { role: input.role ?? undefined, allocationPct: input.allocationPct } });
     if (input.role && input.role !== m.role) {
       const emp = await this.prisma.employee.findFirst({ where: { id: m.employeeId }, select: { userId: true } });

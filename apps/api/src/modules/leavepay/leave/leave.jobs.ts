@@ -7,6 +7,7 @@ import { AuditService } from '../../../core/audit/audit.service';
 import { todayKey, yearOf } from '../common/dates';
 import { LeaveAdminService } from './leave-admin.service';
 import { LeaveRequestsService } from './leave-requests.service';
+import { tenantsForCron } from '../../../core/region/region-cache';
 
 /** Leave schedules: monthly/annual credits, year-end, comp-off expiry, approver reminders + escalation. */
 @Injectable()
@@ -22,7 +23,7 @@ export class LeaveJobs {
   ) {}
 
   private async eachTenant(name: string, fn: () => Promise<unknown>) {
-    const tenants = await this.prisma.raw.tenant.findMany({ where: { status: 'ACTIVE' }, select: { id: true } });
+    const tenants = tenantsForCron(await this.prisma.raw.tenant.findMany({ where: { status: 'ACTIVE' }, select: { id: true } }));
     for (const t of tenants) {
       try {
         await runAsTenant(t.id, fn);
@@ -52,6 +53,15 @@ export class LeaveJobs {
   @Cron('15 1 * * *', { timeZone: 'Asia/Kolkata' })
   async compOffExpiry() {
     await this.eachTenant('leave.compOffExpiry', () => this.admin.expireCompOffs());
+  }
+
+  /** Hourly: requests waiting on someone who can no longer approve (left, disabled, role changed) move to who can. */
+  @Cron('5 * * * *', { timeZone: 'Asia/Kolkata' })
+  async rerouteStuck() {
+    await this.eachTenant('leave.reroute', async () => {
+      const n = await this.requests.rerouteStuck();
+      if (n) this.log.log(`Rerouted ${n} time-off request(s) to an approver who can decide them`);
+    });
   }
 
   /** 10:00 IST daily: remind approvers of stale requests; escalate past `escalateAfterDays`. */

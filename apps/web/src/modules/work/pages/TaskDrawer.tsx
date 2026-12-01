@@ -1,13 +1,12 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { TASK_STATUS_LABELS, formatDate, type TaskDetail, type TaskStatusKey } from '@lexisora/shared';
+import { TASK_STATUS_LABELS, formatDate, type TaskDetail, type TaskStatusKey, activeTimezone } from '@lexisora/shared';
 import { useAction } from '@/lib/query';
 import { ConfirmDialog, ErrorBlock, Loading, StatusTag, Tag } from '@/components/ui';
 import { hours, workApi, workKeys } from '../api';
 import { Drawer } from '../components';
 
-const MOVABLE: TaskStatusKey[] = ['OPEN', 'ALLOTTED', 'WIP', 'DEV_COMPLETED', 'QA', 'DONE'];
-const when = (iso: string) => new Date(iso).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+const when = (iso: string) => new Date(iso).toLocaleString('en-IN', { timeZone: activeTimezone(), day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
 /** Task drawer: details, assignee/estimate/due, git branch + MR, comments, history. */
 export function TaskDrawer({ taskId, onClose }: { taskId: string; onClose: () => void }) {
@@ -30,7 +29,8 @@ function Body({ t, onClose }: { t: TaskDetail; onClose: () => void }) {
   const move = useAction((to: TaskStatusKey) => workApi.moveTask(t.id, { toStatus: to, version: t.version }), { success: (r) => r.message, invalidate: [...inv, ['work', 'projects']] });
   const addComment = useAction(() => workApi.comment(t.id, comment.trim()), { success: 'Comment added', invalidate: inv, onSuccess: () => setComment('') });
   const retry = useAction(() => workApi.retryGit(t.id), { success: (r) => r.message ?? 'GitLab sync retried', invalidate: inv });
-  const cancel = useAction(() => workApi.cancelTask(t.id), { success: `${t.key} cancelled`, invalidate: inv, onSuccess: onClose });
+  // Cancelling changes the project's progress too: refresh the project list / page (L30).
+  const cancel = useAction(() => workApi.cancelTask(t.id), { success: `${t.key} cancelled`, invalidate: [...inv, workKeys.projects, workKeys.project(t.projectId)], onSuccess: onClose });
   const ro = !t.canEdit;
   return (
     <>
@@ -56,12 +56,14 @@ function Body({ t, onClose }: { t: TaskDetail; onClose: () => void }) {
         <StatusTag status={t.status} label={TASK_STATUS_LABELS[t.status]} />
         {t.overdue && <Tag tone="danger">Overdue</Tag>}
         {t.isStanding && <Tag>Standing task</Tag>}
-        {t.canMove && !t.isStanding && (
-          <select className="input" style={{ width: 'auto', padding: '4px 8px' }} value="" onChange={(e) => e.target.value && move.mutate(e.target.value as TaskStatusKey)} aria-label="Move to">
+        {/* Same steps as the board's ← / → links: one column at a time, and only the QA team passes QA. */}
+        {!t.isStanding && t.allowedMoves.length > 0 && (
+          <select className="input" style={{ width: 'auto', padding: '4px 28px 4px 8px' }} value="" onChange={(e) => e.target.value && move.mutate(e.target.value as TaskStatusKey)} aria-label="Move to">
             <option value="">Move to…</option>
-            {MOVABLE.filter((s) => s !== t.status).map((s) => <option key={s} value={s}>{TASK_STATUS_LABELS[s]}</option>)}
+            {t.allowedMoves.map((s) => <option key={s} value={s}>{TASK_STATUS_LABELS[s]}</option>)}
           </select>
         )}
+        {t.status === 'QA' && t.canMove && !t.allowedMoves.includes('DONE') && <span className="faint" style={{ fontSize: 12.5 }}>Waiting for the QA team to pass it</span>}
       </div>
 
       <div className="wk-kv">
@@ -69,10 +71,13 @@ function Body({ t, onClose }: { t: TaskDetail; onClose: () => void }) {
         {ro ? (
           <span>{t.assigneeName ?? '—'}</span>
         ) : (
-          <select className="input" value={t.assigneeEmployeeId ?? ''} onChange={(e) => update.mutate({ assigneeEmployeeId: e.target.value || null })}>
-            <option value="">Unassigned</option>
-            {t.assigneeOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-          </select>
+          <span className="stack" style={{ gap: 3 }}>
+            <select className="input" value={t.assigneeEmployeeId ?? ''} onChange={(e) => update.mutate({ assigneeEmployeeId: e.target.value || null })}>
+              <option value="">Unassigned</option>
+              {t.assigneeOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+            {!t.canReassign && <span className="faint" style={{ fontSize: 12 }}>Only the board lead can give this task to someone else</span>}
+          </span>
         )}
         <span>Module</span>
         {ro ? (
@@ -174,10 +179,12 @@ function Body({ t, onClose }: { t: TaskDetail; onClose: () => void }) {
         </div>
       </div>
 
-      {t.canEdit && !t.isStanding && (
+      {t.canCancel ? (
         <div className="row">
           <button className="btn btn-ghost btn-sm" onClick={() => setCancelling(true)}>Cancel task</button>
         </div>
+      ) : (
+        t.canEdit && !t.isStanding && t.status !== 'CANCELLED' && <p className="faint" style={{ margin: 0, fontSize: 12.5 }}>Only the board lead can cancel this task. Ask them if it is no longer needed.</p>
       )}
       {cancelling && (
         <ConfirmDialog

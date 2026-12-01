@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { paginationQuery } from '../api';
+import { istDateKey } from '../format';
 
 /**
  * Work domain contracts: clients, projects, team boards, tasks, GitLab, archive, interns.
@@ -11,6 +12,10 @@ export const TASK_STATUSES = ['OPEN', 'ALLOTTED', 'WIP', 'DEV_COMPLETED', 'QA', 
 export type TaskStatusKey = (typeof TASK_STATUSES)[number];
 /** Kanban columns in order (DONE is shown only with "Show done"). */
 export const BOARD_COLUMNS = ['OPEN', 'ALLOTTED', 'WIP', 'DEV_COMPLETED', 'QA'] as const;
+/** Task statuses that still count as open work (a project can't complete while any remain, unless they're cancelled). */
+export const OPEN_TASK_STATUSES: readonly TaskStatusKey[] = BOARD_COLUMNS;
+/** Shortest reason accepted when completing a project cancels its open tasks. */
+export const PROJECT_CANCEL_REASON_MIN = 5;
 /** Every column a card moves through, in order (← / → move one step along this). */
 export const BOARD_FLOW = ['OPEN', 'ALLOTTED', 'WIP', 'DEV_COMPLETED', 'QA', 'DONE'] as const satisfies readonly TaskStatusKey[];
 /** The WIP status is shown as "In progress" (the stored value stays WIP). */
@@ -85,8 +90,8 @@ const optDate = z.union([dateStr, z.literal(''), z.null()]).optional().transform
 const optText = (max = 500) => z.union([z.string().trim().max(max), z.null()]).optional().transform((v) => (v ? v : null));
 
 // ── Clients ────────────────────────────────────────────────────────────────
-export const clientInput = z
-  .object({
+/** Client fields without the India GST refinements (UK clients reuse it in uk-finance.ts). */
+export const clientInputBase = z.object({
     name: z.string().trim().min(2, 'Client name is required').max(120),
     legalName: optText(200),
     isInternal: z.boolean().optional().default(false),
@@ -103,7 +108,8 @@ export const clientInput = z
     paymentTermsDays: z.number().int().min(0).max(180).default(15),
     contactName: optText(120),
     contactPhone: optText(30),
-  })
+  });
+export const clientInput = clientInputBase
   .superRefine((v, ctx) => {
     if (v.gstin && !isValidClientGstin(v.gstin)) ctx.addIssue({ code: 'custom', path: ['gstin'], message: 'Enter a valid GSTIN' });
     if (v.gstin && v.stateCode && v.gstin.slice(0, 2) !== v.stateCode) ctx.addIssue({ code: 'custom', path: ['gstin'], message: 'GSTIN state mismatch' });
@@ -235,14 +241,29 @@ export type ProjectRow = {
   billable: boolean;
   category: string;
 };
+/**
+ * Who may see project money (hourly rates, billable ₹): people who manage clients or projects.
+ * Everyone else sees hours only; the API leaves the ₹ fields null for them.
+ */
+export const BILLING_VIEW_PERMS = ['clients.manage', 'projects.manage'] as const;
+/**
+ * Who may open client-vault documents (contracts, NDAs) — Lead, Manager, Admin by default.
+ * The file download check and the project page's Documents list both use it, so nobody sees a
+ * Download button that answers 403.
+ */
+export const CLIENT_VAULT_PERMS = ['clients.manage', 'archive.view'] as const;
+
 export type ProjectKpis = {
   month: string;
   monthLabel: string;
   active: number;
   dueThisMonth: number;
   billableMinutes: number;
-  billablePaise: number;
-  billableSource: 'timesheets' | 'tracker' | 'tasks';
+  /** null when the viewer may not see billing (BILLING_VIEW_PERMS). */
+  billablePaise: number | null;
+  /** Where the month's hours came from: timesheets, tracker (weeks without a timesheet yet), both, or no work logged. */
+  billableSource: 'timesheets' | 'tracker' | 'mixed' | 'none';
+  /** Billable projects with hours this month but no rate; empty when billing is hidden. */
   rateMissing: string[];
   onTrack: number;
   atRisk: number;
@@ -259,6 +280,8 @@ export type BoardInfo = {
 export type ProjectDetail = ProjectRow & {
   description: string | null;
   startDate: string | null;
+  /** The viewer may see rates (BILLING_VIEW_PERMS); when false both rates below are null. */
+  canSeeBilling: boolean;
   ratePerHourPaise: number | null;
   effectiveRatePaise: number | null;
   techStack: string[];
@@ -280,25 +303,29 @@ export type ProjectDetail = ProjectRow & {
   recentGit: { taskId: string; key: string; title: string; branch: string | null; branchUrl: string | null; mrUrl: string | null; mrState: string | null; syncStatus: string }[];
   canManage: boolean;
   canArchive: boolean;
+  /** Completed → Active: managers / admins only (tasks.viewAllBoards), not the project lead. */
+  canReopen: boolean;
 };
 
 // ── Boards & tasks ─────────────────────────────────────────────────────────
 export const boardQuery = z.object({ includeDone: z.coerce.boolean().optional() });
 export const boardMemberInput = z.object({ employeeId: z.string().min(1) });
 
-export const taskCreateInput = z.object({
-  title: z.string().trim().min(2, 'Title is required').max(200),
-  projectId: z.string().min(1, 'Project is required'),
-  moduleName: optText(60),
-  assigneeEmployeeId: z.union([z.string().min(1), z.literal(''), z.null()]).optional().transform((v) => (v ? v : null)),
-  estimatedHours: z
-    .number({ required_error: 'Estimate is required', invalid_type_error: 'Estimate is required' })
-    .positive('Estimate must be more than 0 hours')
-    .max(200, 'Estimate over 200h — split the task'),
-  dueDate: optDate,
-  departmentId: z.string().min(1, 'Team board is required'),
-  description: optText(8000),
-});
+export const taskCreateInput = z
+  .object({
+    title: z.string().trim().min(2, 'Title is required').max(200),
+    projectId: z.string().min(1, 'Project is required'),
+    moduleName: optText(60),
+    assigneeEmployeeId: z.union([z.string().min(1), z.literal(''), z.null()]).optional().transform((v) => (v ? v : null)),
+    estimatedHours: z
+      .number({ required_error: 'Estimate is required', invalid_type_error: 'Estimate is required' })
+      .positive('Estimate must be more than 0 hours')
+      .max(16, 'Estimate cannot be more than 16 hours — split the task'),
+    dueDate: optDate,
+    departmentId: z.string().min(1, 'Team board is required'),
+    description: optText(8000),
+  })
+  .refine((v) => !v.dueDate || v.dueDate >= istDateKey(new Date()), { message: 'Due date cannot be in the past', path: ['dueDate'] });
 export type TaskCreateInput = z.infer<typeof taskCreateInput>;
 export const taskUpdateInput = z
   .object({
@@ -363,7 +390,11 @@ export type BoardView = {
   viewer: { employeeId: string | null; name: string; canManage: boolean };
   /** "Add task" is shown (tasks.manage + board access + project not locked). */
   canCreate: boolean;
+  /** With "Show done": Done cards older than DONE_WINDOW_DAYS that the board leaves out (0 otherwise). */
+  olderDoneCount: number;
 };
+/** "Show done" on the board shows cards finished in the last N days. */
+export const DONE_WINDOW_DAYS = 14;
 export type BoardLocked = { locked: true; department: string; departmentId: string };
 export type TaskDetail = TaskCard & {
   projectId: string;
@@ -388,6 +419,10 @@ export type TaskDetail = TaskCard & {
   assigneeOptions: { value: string; label: string }[];
   moduleOptions: string[];
   canEdit: boolean;
+  /** Board lead / manager, or the reporter while Open (work.rules canCancelTask); assignees cannot. */
+  canCancel: boolean;
+  /** May give the card to someone else (board lead / manager). The assignee alone may only keep or unassign it. */
+  canReassign: boolean;
 };
 export type TaskMoveResult = { task: TaskCard; message: string; git?: { action: 'branch' | 'mr' | 'none'; branch?: string | null; mrUrl?: string | null; status: string; error?: string | null } };
 export type MyTask = { id: string; key: string; title: string; projectId: string; projectName: string; moduleName: string | null; status: TaskStatusKey; estimatedMinutes: number | null; loggedMinutes: number; dueDate: string | null; isStanding: boolean };

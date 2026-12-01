@@ -1,6 +1,12 @@
-import { Body, Controller, Get, HttpCode, Injectable, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Injectable, Param, Patch, Post, Query } from '@nestjs/common';
 import {
   BRAND_PRESETS,
+  STARTER_PALETTES,
+  brandPalettePatchSchema,
+  brandPaletteSchema,
+  type BrandPalette,
+  type BrandPaletteInput,
+  type BrandPalettePatch,
   PLAN_RANK,
   ROOT_DOMAIN,
   formatDate,
@@ -18,12 +24,18 @@ import { AuditService } from '../../../core/audit/audit.service';
 import { NotificationsService } from '../../../core/notifications/notifications.service';
 import { RealtimeGateway } from '../../../core/realtime/realtime.gateway';
 import { StorageService } from '../../../core/storage/storage.service';
+import { SettingsService } from '../../../core/settings/settings.service';
 import { RequirePerm } from '../../../core/auth/decorators';
 import { ZodPipe } from '../../../core/http/zod.pipe';
 import { AppError, badRequest, notFound } from '../../../core/http/errors';
 import { effectivePlan } from '../rbac/rbac.logic';
 import { slugProblem } from '../tenants/tenants.logic';
 import { checkLogo, presetFor } from './branding.logic';
+
+/** Saved palettes of a workspace (Setting). */
+const PALETTES_KEY = 'branding.palettes';
+type StoredPalette = { id: string; name: string; primary: string; secondary: string };
+type PaletteStore = { items: StoredPalette[]; defaultId: string };
 
 const publicLogoUrl = (id: string | null) => (id ? `/api/v1/files/${id}/public` : null);
 
@@ -40,7 +52,70 @@ export class BrandingService {
     private readonly audit: AuditService,
     private readonly notifications: NotificationsService,
     private readonly realtime: RealtimeGateway,
+    private readonly settings: SettingsService,
   ) {}
+
+  // ── saved palettes (per workspace) ─────────────────────────────────────
+
+  private async paletteStore(): Promise<PaletteStore> {
+    const v = await this.settings.get<PaletteStore | null>(PALETTES_KEY, null);
+    if (v?.items?.length) return { items: v.items, defaultId: v.items.some((x) => x.id === v.defaultId) ? v.defaultId : v.items[0]!.id };
+    return { items: STARTER_PALETTES.map((x) => ({ ...x })), defaultId: STARTER_PALETTES[0]!.id };
+  }
+
+  /** Palettes for the page: default first, then in the order they were added. */
+  private paletteList(st: PaletteStore): BrandPalette[] {
+    const list = st.items.map((x) => ({ ...x, isDefault: x.id === st.defaultId }));
+    return [...list.filter((x) => x.isDefault), ...list.filter((x) => !x.isDefault)];
+  }
+
+  private matchPalette(st: PaletteStore, primary: string, secondary: string): StoredPalette | null {
+    return st.items.find((x) => x.primary.toLowerCase() === primary.toLowerCase() && x.secondary.toLowerCase() === secondary.toLowerCase()) ?? null;
+  }
+
+  async addPalette(input: BrandPaletteInput): Promise<BrandingDto> {
+    const st = await this.paletteStore();
+    if (st.items.length >= 12) throw new AppError(409, 'PALETTE_LIMIT', 'Up to 12 palettes can be saved; delete one first.');
+    if (st.items.some((x) => x.name.toLowerCase() === input.name.toLowerCase())) throw new AppError(409, 'PALETTE_NAME', `A palette called "${input.name}" already exists.`);
+    const id = `pal-${Date.now().toString(36)}`;
+    st.items.push({ id, name: input.name, primary: input.primary.toLowerCase(), secondary: input.secondary.toLowerCase() });
+    await this.settings.set(PALETTES_KEY, st);
+    await this.audit.record({ action: 'branding.palette.added', entity: 'Tenant', entityId: requireContext().tenantId, meta: { name: input.name } });
+    return this.get();
+  }
+
+  async updatePalette(id: string, input: BrandPalettePatch): Promise<BrandingDto> {
+    const st = await this.paletteStore();
+    const p = st.items.find((x) => x.id === id);
+    if (!p) throw new AppError(404, 'NOT_FOUND', 'Palette not found');
+    if (input.name && st.items.some((x) => x.id !== id && x.name.toLowerCase() === input.name!.toLowerCase())) throw new AppError(409, 'PALETTE_NAME', `A palette called "${input.name}" already exists.`);
+    if (input.name) p.name = input.name;
+    if (input.primary) p.primary = input.primary.toLowerCase();
+    if (input.secondary) p.secondary = input.secondary.toLowerCase();
+    await this.settings.set(PALETTES_KEY, st);
+    await this.audit.record({ action: 'branding.palette.updated', entity: 'Tenant', entityId: requireContext().tenantId, meta: { id, name: p.name } });
+    return this.get();
+  }
+
+  async deletePalette(id: string): Promise<BrandingDto> {
+    const st = await this.paletteStore();
+    if (!st.items.some((x) => x.id === id)) throw new AppError(404, 'NOT_FOUND', 'Palette not found');
+    if (st.defaultId === id) throw new AppError(409, 'PALETTE_DEFAULT', 'The default palette cannot be deleted. Set another palette as default first.');
+    st.items = st.items.filter((x) => x.id !== id);
+    await this.settings.set(PALETTES_KEY, st);
+    await this.audit.record({ action: 'branding.palette.deleted', entity: 'Tenant', entityId: requireContext().tenantId, meta: { id } });
+    return this.get();
+  }
+
+  async setDefaultPalette(id: string): Promise<BrandingDto> {
+    const st = await this.paletteStore();
+    const p = st.items.find((x) => x.id === id);
+    if (!p) throw new AppError(404, 'NOT_FOUND', 'Palette not found');
+    st.defaultId = id;
+    await this.settings.set(PALETTES_KEY, st);
+    await this.audit.record({ action: 'branding.palette.default', entity: 'Tenant', entityId: requireContext().tenantId, meta: { id, name: p.name } });
+    return this.get();
+  }
 
   private tenant() {
     return this.prisma.raw.tenant.findUniqueOrThrow({ where: { id: requireContext().tenantId } });
@@ -51,10 +126,12 @@ export class BrandingService {
   }
 
   async get(): Promise<BrandingDto> {
-    const [t, plan, versions] = await Promise.all([this.tenant(), this.plan(), this.prisma.brandingVersion.findMany({ orderBy: { version: 'desc' }, take: 12 })]);
+    const [t, plan, versions, st] = await Promise.all([this.tenant(), this.plan(), this.prisma.brandingVersion.findMany({ orderBy: { version: 'desc' }, take: 8 }), this.paletteStore()]);
+    const nameOf = (key: string | null, primary: string, secondary: string) =>
+      st.items.find((x) => x.id === key)?.name ?? this.matchPalette(st, primary, secondary)?.name ?? null;
     const current = versions.find((v) => v.status === 'PUBLISHED') ?? null;
     return {
-      presetKey: presetFor(t.brandAccent, t.brandAccent2) ?? (current && current.primaryHex === t.brandAccent ? current.presetKey : null),
+      presetKey: this.matchPalette(st, t.brandAccent, t.brandAccent2)?.id ?? null,
       primaryHex: t.brandAccent,
       secondaryHex: t.brandAccent2,
       logoFileId: t.logoFileId,
@@ -78,7 +155,9 @@ export class BrandingService {
         domain: v.domain,
         publishedAt: v.publishedAt.toISOString(),
         publishedByName: v.publishedByName,
+        paletteName: nameOf(v.presetKey, v.primaryHex, v.secondaryHex),
       })),
+      palettes: this.paletteList(st),
     };
   }
 
@@ -122,7 +201,8 @@ export class BrandingService {
     const logoFileId = input.logoFileId ? (input.logoFileId === t.logoFileId ? t.logoFileId : await this.publicLogo(input.logoFileId)) : null;
     const productName = input.productName?.trim() || null;
     // A preset is recorded only when the colours really are that preset ("Custom" otherwise).
-    const presetKey = presetFor(primary, secondary);
+    const st = await this.paletteStore();
+    const presetKey = this.matchPalette(st, primary, secondary)?.id ?? null;
     const last = await this.prisma.brandingVersion.findFirst({ orderBy: { version: 'desc' }, select: { version: true } });
     const version = (last?.version ?? 0) + 1;
     await this.prisma.raw.$transaction([
@@ -133,7 +213,7 @@ export class BrandingService {
       this.prisma.raw.tenant.update({ where: { id: t.id }, data: { brandAccent: primary, brandAccent2: secondary, logoFileId, brandName: productName, domain: input.domain, slug: d.slug! } }),
     ]);
 
-    const presetName = BRAND_PRESETS.find((p) => p.key === presetKey)?.name ?? `Custom ${primary} / ${secondary}`;
+    const presetName = st.items.find((p) => p.id === presetKey)?.name ?? `Custom ${primary} / ${secondary}`;
     await this.audit.record({
       action: reason ? 'branding.restored' : 'branding.published',
       entity: 'Tenant',
@@ -192,6 +272,28 @@ export class BrandingController {
   @Get('domain-check')
   domainCheck(@Query('domain') domain: string) {
     return this.branding.domainCheck(domain ?? '');
+  }
+
+  @Post('palettes')
+  @HttpCode(200)
+  addPalette(@Body(new ZodPipe(brandPaletteSchema)) dto: BrandPaletteInput) {
+    return this.branding.addPalette(dto);
+  }
+
+  @Patch('palettes/:id')
+  updatePalette(@Param('id') id: string, @Body(new ZodPipe(brandPalettePatchSchema)) dto: BrandPalettePatch) {
+    return this.branding.updatePalette(id, dto);
+  }
+
+  @Delete('palettes/:id')
+  deletePalette(@Param('id') id: string) {
+    return this.branding.deletePalette(id);
+  }
+
+  @Post('palettes/:id/default')
+  @HttpCode(200)
+  setDefaultPalette(@Param('id') id: string) {
+    return this.branding.setDefaultPalette(id);
   }
 
   @Post('publish')

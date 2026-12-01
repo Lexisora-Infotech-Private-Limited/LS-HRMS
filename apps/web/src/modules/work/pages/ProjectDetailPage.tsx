@@ -1,13 +1,13 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { PROJECT_MEMBER_ROLES, PROJECT_STATUS_LABELS, TASK_STATUS_LABELS, formatDate, formatINR, type ProjectDetail, type TaskStatusKey } from '@lexisora/shared';
+import { OPEN_TASK_STATUSES, PROJECT_CANCEL_REASON_MIN, PROJECT_MEMBER_ROLES, PROJECT_STATUS_LABELS, TASK_STATUS_LABELS, formatDate, formatINR, type ProjectDetail, type TaskStatusKey } from '@lexisora/shared';
 import { useCan } from '@/lib/auth';
 import { useAction } from '@/lib/query';
 import { FormModal, type FieldDef } from '@/components/form';
 import { useLookups, opts } from '@/components/lookups';
 import { DataTable } from '@/components/table';
-import { Card, ConfirmDialog, Empty, ErrorBlock, Kpis, Loading, PageHeader, Tabs, Tag, humanize } from '@/components/ui';
+import { Card, ConfirmDialog, Empty, ErrorBlock, Kpis, Loading, Modal, PageHeader, Tabs, Tag, humanize } from '@/components/ui';
 import { hours, workApi, workKeys } from '../api';
 import { DocumentsList, Progress } from '../components';
 import { GitIntegrationCard } from './GitIntegrationCard';
@@ -23,7 +23,7 @@ export default function ProjectDetailPage() {
   const [confirm, setConfirm] = useState<null | { status: string; title: string; body: string }>(null);
   const q = useQuery({ queryKey: workKeys.project(id), queryFn: () => workApi.project(id), enabled: !!id });
   const inv = [workKeys.project(id), workKeys.projects];
-  const setStatus = useAction((b: { status: string; cancelRemaining?: boolean }) => workApi.setProjectStatus(id, b), {
+  const setStatus = useAction((b: { status: string; cancelRemaining?: boolean; reason?: string }) => workApi.setProjectStatus(id, b), {
     success: (_r, b) => `Project ${PROJECT_STATUS_LABELS[b.status as keyof typeof PROJECT_STATUS_LABELS]?.toLowerCase() ?? 'updated'}`,
     invalidate: inv,
     onSuccess: () => setConfirm(null),
@@ -32,6 +32,7 @@ export default function ProjectDetailPage() {
   if (q.isLoading) return <Loading />;
   if (q.error || !q.data) return <ErrorBlock error={q.error} retry={() => void q.refetch()} />;
   const p = q.data;
+  const openTasks = OPEN_TASK_STATUSES.reduce((s, st) => s + (p.tasksByStatus[st] ?? 0), 0);
   const firstBoard = p.boards.find((b) => !b.locked) ?? p.boards[0];
   const statusActions: { status: string; label: string; body: string }[] = [];
   if (p.canManage) {
@@ -39,7 +40,7 @@ export default function ProjectDetailPage() {
     if (p.status === 'ACTIVE') statusActions.push({ status: 'ON_HOLD', label: 'Put on hold', body: 'Tasks stay on the board; time can still be logged.' });
     if (p.status === 'ON_HOLD') statusActions.push({ status: 'ACTIVE', label: 'Resume', body: 'The project becomes active again.' });
     if (p.status === 'ACTIVE' || p.status === 'ON_HOLD') statusActions.push({ status: 'COMPLETED', label: 'Mark completed', body: 'Open tasks are cancelled. The project can then be archived to the client vault.' });
-    if (p.status === 'COMPLETED') statusActions.push({ status: 'ACTIVE', label: 'Reopen', body: 'The project becomes active again.' });
+    if (p.canReopen) statusActions.push({ status: 'ACTIVE', label: 'Reopen', body: 'The project becomes active again.' });
   }
   return (
     <div data-screen-label="Project detail" className="stack" style={{ gap: 18 }}>
@@ -64,12 +65,19 @@ export default function ProjectDetailPage() {
           </>
         }
       />
+      {p.status === 'ARCHIVED' && (
+        <div className="note">
+          This project is archived · read-only. Restore it from <Link to="/archive">Project archive</Link> to change it.
+        </div>
+      )}
       <Kpis
         items={[
           { label: 'Progress', value: `${p.progressPct}%`, sub: `${Object.entries(p.tasksByStatus).reduce((s, [, n]) => s + n, 0)} tasks` },
           { label: 'Estimated vs logged', value: `${hours(p.estimatedMinutes, '0h')} / ${hours(p.loggedMinutes, '0h')}`, sub: `${hours(p.taskEstimateMinutes, '0h')} broken down into tasks` },
           { label: 'Deadline', value: p.deadline ? formatDate(p.deadline) : '—', sub: p.startDate ? `Started ${formatDate(p.startDate)}` : '' },
-          { label: 'Billing', value: p.billable ? (p.effectiveRatePaise != null ? `${formatINR(p.effectiveRatePaise)}/h` : 'Rate missing') : 'Non-billable', sub: p.billable ? (p.ratePerHourPaise == null && p.effectiveRatePaise != null ? 'Client default rate' : 'Project rate') : 'Internal' },
+          !p.canSeeBilling
+            ? { label: 'Billing', value: p.billable ? 'Billable' : 'Non-billable', sub: p.billable ? 'Client project' : 'Internal' }
+            : { label: 'Billing', value: p.billable ? (p.effectiveRatePaise != null ? `${formatINR(p.effectiveRatePaise)}/h` : 'Rate missing') : 'Non-billable', sub: p.billable ? (p.ratePerHourPaise == null && p.effectiveRatePaise != null ? 'Client default rate' : 'Project rate') : 'Internal' },
         ]}
       />
       <Tabs<Tab>
@@ -91,17 +99,55 @@ export default function ProjectDetailPage() {
       {tab === 'boards' && <Boards p={p} />}
       {tab === 'git' && <GitTab p={p} />}
       {editing && <EditProject p={p} onClose={() => setEditing(false)} />}
-      {confirm && (
-        <ConfirmDialog
+      {confirm && confirm.status === 'COMPLETED' && openTasks > 0 ? (
+        <CancelTasksDialog
           title={confirm.title}
-          body={confirm.body}
-          confirmLabel="Confirm"
+          openTasks={openTasks}
           busy={setStatus.isPending}
           onClose={() => setConfirm(null)}
-          onConfirm={() => setStatus.mutate({ status: confirm.status, cancelRemaining: confirm.status === 'COMPLETED' ? true : undefined })}
+          onConfirm={(reason) => setStatus.mutate({ status: 'COMPLETED', cancelRemaining: true, reason })}
         />
+      ) : (
+        confirm && (
+          <ConfirmDialog
+            title={confirm.title}
+            body={confirm.status === 'COMPLETED' ? 'All tasks are closed. The project can then be archived to the client vault.' : confirm.body}
+            confirmLabel="Confirm"
+            busy={setStatus.isPending}
+            onClose={() => setConfirm(null)}
+            onConfirm={() => setStatus.mutate({ status: confirm.status })}
+          />
+        )
       )}
     </div>
+  );
+}
+
+/** "Mark completed" with open tasks: they get cancelled, so ask why (the reason goes on each task's history). */
+function CancelTasksDialog({ title, openTasks, busy, onClose, onConfirm }: { title: string; openTasks: number; busy: boolean; onClose: () => void; onConfirm: (reason: string) => void }) {
+  const [reason, setReason] = useState('');
+  const ok = reason.trim().length >= PROJECT_CANCEL_REASON_MIN;
+  const label = `${openTasks} open task${openTasks === 1 ? '' : 's'}`;
+  return (
+    <Modal
+      title={title}
+      onClose={onClose}
+      actions={
+        <>
+          <button className="btn btn-secondary" onClick={onClose}>Back</button>
+          <button className="btn btn-danger" disabled={!ok || busy} onClick={() => onConfirm(reason.trim())}>Cancel {label} &amp; complete</button>
+        </>
+      }
+    >
+      <div className="dialog-body stack" style={{ gap: 10 }}>
+        <div>This project still has <strong>{label}</strong>. Completing it cancels them; this can't be undone.</div>
+        <label className="stack" style={{ gap: 4 }}>
+          <span className="faint">Reason for cancelling the open tasks</span>
+          <textarea className="input" rows={3} maxLength={500} autoFocus value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Client closed the engagement" />
+        </label>
+        {!ok && <div className="field-hint">At least {PROJECT_CANCEL_REASON_MIN} characters.</div>}
+      </div>
+    </Modal>
   );
 }
 
@@ -199,16 +245,21 @@ function Members({ p }: { p: ProjectDetail }) {
             key: 'r',
             header: 'Role',
             render: (m) =>
-              p.canManage ? (
+              // One lead per project, changed from Edit → Project lead; the role list never offers "Lead" (L24).
+              m.employeeId === p.leadEmployeeId ? (
+                <span title={p.canManage ? 'Change the lead from Edit → Project lead' : undefined}>
+                  Lead{p.canManage && <span className="faint" style={{ fontSize: 12 }}> · change from Edit</span>}
+                </span>
+              ) : p.canManage ? (
                 <select className="input" style={{ padding: '3px 28px 3px 6px', width: 'auto' }} value={m.role} onChange={(e) => upd.mutate({ id: m.id, role: e.target.value })}>
-                  {PROJECT_MEMBER_ROLES.map((r) => <option key={r} value={r}>{roleLabel(r)}</option>)}
+                  {PROJECT_MEMBER_ROLES.filter((r) => r !== 'LEAD' || m.role === 'LEAD').map((r) => <option key={r} value={r}>{roleLabel(r)}</option>)}
                 </select>
               ) : (
                 roleLabel(m.role)
               ),
           },
           { key: 'j', header: 'Joined', render: (m) => formatDate(m.joinedAt) },
-          { key: 'a', header: '', render: (m) => p.canManage && m.role !== 'LEAD' && <button className="btn btn-ghost btn-sm" onClick={() => remove.mutate(m.id)}>Remove</button> },
+          { key: 'a', header: '', render: (m) => p.canManage && m.employeeId !== p.leadEmployeeId && <button className="btn btn-ghost btn-sm" onClick={() => remove.mutate(m.id)}>Remove</button> },
         ]}
       />
       <p className="faint" style={{ fontSize: 12.5, margin: 0 }}>Board access is separate: each department lead allocates people to their team board (Boards tab).</p>
@@ -306,7 +357,18 @@ function EditProject({ p, onClose }: { p: ProjectDetail; onClose: () => void }) 
   const fields: FieldDef[] = [
     { name: 'name', label: 'Project name', type: 'text', span: 2, required: true },
     { name: 'key', label: 'Task key', type: 'text', required: true, hint: 'Locked once tasks exist' },
-    { name: 'clientId', label: 'Client', type: 'select', options: opts(lk.data, 'clients'), required: true },
+    {
+      name: 'clientId',
+      label: 'Client',
+      type: 'select',
+      // The client list holds active clients only; keep this project's own client even if it was made
+      // inactive since, so the form can still be saved (L25).
+      options: [
+        ...(p.clientId && !opts(lk.data, 'clients').some((o) => o.value === p.clientId) ? [{ value: p.clientId, label: `${p.clientName} (inactive)` }] : []),
+        ...opts(lk.data, 'clients'),
+      ],
+      required: true,
+    },
     { name: 'leadEmployeeId', label: 'Project lead', type: 'select', options: opts(lk.data, 'employees'), required: true },
     { name: 'category', label: 'Category', type: 'select', options: [{ value: 'WEB', label: 'Web' }, { value: 'MOBILE', label: 'Mobile' }, { value: 'INTERNAL', label: 'Internal' }, { value: 'OTHER', label: 'Other' }], required: true },
     { name: 'startDate', label: 'Start', type: 'date', required: true },
@@ -352,7 +414,8 @@ function EditProject({ p, onClose }: { p: ProjectDetail; onClose: () => void }) 
           startDate: v.startDate,
           deadline: v.deadline,
           billable: v.billable === 'yes',
-          ratePerHourPaise: v.ratePerHour ?? null,
+          // A rate hidden from this viewer comes back null; never send that back as "clear the rate".
+          ratePerHourPaise: p.canSeeBilling ? (v.ratePerHour ?? null) : undefined,
           estimatedHours: v.estimatedHours ?? null,
           gitRepoUrl: v.gitRepoUrl || null,
           gitTargetBranch: v.gitTargetBranch,

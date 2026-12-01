@@ -76,6 +76,8 @@ export type DashboardResponse = {
   approvals: { key: string; label: string; count: number; link: string }[] | null;
   announcements: DashboardAnnouncement[];
   events: DashboardEvent[];
+  /** Sections that didn't load in time (slow / failed): the page says so instead of showing "empty". */
+  failed?: ('todos' | 'approvals' | 'announcements' | 'events' | 'quote')[];
 };
 
 /** "Good morning" before 12:00, afternoon until 16:59, evening after (IST). */
@@ -222,7 +224,14 @@ export type FeedPost = {
   isMine: boolean;
 };
 export type FeedComment = { id: string; parentId: string | null; body: string; authorName: string; initials: string; createdAt: string; canDelete: boolean; deleted: boolean };
-export type FeedSidebar = { eotm: { month: string; name: string; citation: string; certificateId: string | null } | null; kudosThisWeek: { id: string; text: string }[] };
+export type FeedSidebar = {
+  /** This month's Employee of the month (null until HR announces it). */
+  eotm: { month: string; name: string; citation: string; certificateId: string | null } | null;
+  /** The most recent earlier award, shown small under "Not announced yet this month". */
+  lastEotm: { month: string; name: string } | null;
+  /** Kudos given since Monday 00:00 IST (calendar week). */
+  kudosThisWeek: { id: string; text: string }[];
+};
 export const FEED_KINDS = ['BLOG', 'MILESTONE', 'UPDATE', 'EOTM', 'KUDOS'] as const;
 export const FEED_KIND_LABEL: Record<(typeof FEED_KINDS)[number], string> = { BLOG: 'Blog', MILESTONE: 'Milestone', UPDATE: 'Update', EOTM: 'EOTM', KUDOS: 'Kudos' };
 export const feedListQuery = z.object({
@@ -374,6 +383,10 @@ export type ChatChannelRow = {
   lastSeq: number;
   lastReadSeq: number;
   liveCall: { callId: string; kind: string } | null;
+  /** Archived channel: history stays readable, nobody can post; channel managers can unarchive. */
+  archived: boolean;
+  /** May archive / unarchive: channel managers, except on #general and #announcements (never archived). */
+  canArchive: boolean;
 };
 export type ChatAttachment = { fileId: string; name: string; mime: string; size: number };
 export type ChatMessageRow = {
@@ -398,7 +411,16 @@ export type ChatMessageRow = {
 };
 export type CallJoin = { callId: string; roomName: string; kind: string; provider: 'livekit' | 'local'; url: string | null; token: string | null; recording: boolean; notice: string | null; channelId: string; channelLabel: string; startedAt: string; participants: { userId: string; name: string; initials: string }[]; canRecord: boolean };
 export type ChatPerson = { userId: string; employeeId: string | null; name: string; initials: string; title: string | null; online: boolean };
-export type ChatChannelsResponse = { channels: ChatChannelRow[]; dms: ChatChannelRow[]; canCreate: boolean; userId: string };
+export type ChatChannelsResponse = {
+  channels: ChatChannelRow[];
+  dms: ChatChannelRow[];
+  /** Archived channels I'm a member of (read-only history). */
+  archived: ChatChannelRow[];
+  canCreate: boolean;
+  userId: string;
+  /** False until LiveKit is configured: call buttons are off and nobody is rung. */
+  callsEnabled: boolean;
+};
 export type ChatBrowseRow = { id: string; name: string; label: string; topic: string | null; memberCount: number; joined: boolean; kind: string };
 export type ChatMessagesPage = { items: ChatMessageRow[]; hasMore: boolean; lastReadSeq: number; lastSeq: number };
 export type ChatMemberRow = { userId: string; name: string; initials: string; title: string | null; role: string; managed: boolean; online: boolean };
@@ -410,6 +432,7 @@ export const chatSearchQuery = z.object({ q: z.string().trim().min(2, 'Type at l
 export const callRecordingSchema = z.object({ on: z.boolean() });
 export const CHAT_EDIT_WINDOW_MIN = 15;
 export const CALLS_NEED_LIVEKIT = 'Calls need LiveKit configured';
+export const CALLS_NOT_SET_UP = 'Calls are not set up yet. Ask your admin to configure LiveKit.';
 
 // ── Helpdesk ───────────────────────────────────────────────────────────────
 export const HELPDESK_PRIORITIES = ['HIGH', 'MEDIUM', 'LOW'] as const;

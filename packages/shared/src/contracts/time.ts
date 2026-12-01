@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { UK_NATIONS } from './region';
+import { UK_HOLIDAY_CALENDARS } from './uk-leave';
 
 /**
  * Shared request/response contracts for the time domain (attendance, shifts, locations,
@@ -301,6 +303,8 @@ export type RegularizationRow = {
   /** What was recorded before the correction (HH:MM), for the approver. */
   recordedIn: string | null;
   recordedOut: string | null;
+  /** Pending, but the day is in a locked attendance period: it can be rejected, not approved (until HR unlocks). */
+  periodLocked: boolean;
 };
 
 // ── Shifts ────────────────────────────────────────────────────────────────────
@@ -341,10 +345,12 @@ export const locationSchema = z.object({
   lat: z.coerce.number().min(-90).max(90).optional().nullable(),
   lng: z.coerce.number().min(-180).max(180).optional().nullable(),
   geoFenceWebPunch: z.boolean().optional(),
+  /** UK tenants only: nation whose bank holidays apply (India never sends it). */
+  ukNation: z.enum(UK_NATIONS).optional().nullable(),
 });
 export type LocationInput = z.infer<typeof locationSchema>;
 export const assignLocationSchema = z.object({ employeeIds: z.array(z.string()).min(1, 'Select employees') });
-export type LocationRow = { id: string; name: string; address: string | null; geoRadiusM: number | null; geoRadius: string; punchMode: string; punchModeLabel: string; isRemote: boolean; isSystem: boolean; employees: number; lat: number | null; lng: number | null; geoFenceWebPunch: boolean };
+export type LocationRow = { id: string; name: string; address: string | null; geoRadiusM: number | null; geoRadius: string; punchMode: string; punchModeLabel: string; isRemote: boolean; isSystem: boolean; employees: number; lat: number | null; lng: number | null; geoFenceWebPunch: boolean; ukNation?: string | null };
 export type LocationDetail = LocationRow & { employeeList: { id: string; name: string; empCode: string; department: string | null; workMode: string }[]; devices: BiometricDeviceRow[] };
 
 // ── Attendance policy ─────────────────────────────────────────────────────────
@@ -441,7 +447,8 @@ export type HolidayInput = z.infer<typeof holidaySchema>;
 export function holidayLocationsOverlap(a: readonly string[], b: readonly string[]): boolean {
   return !a.length || !b.length || a.some((x) => b.includes(x));
 }
-export const holidayImportSchema = z.object({ year: z.coerce.number().int().min(2000).max(2100), calendar: z.enum(['National', 'Gujarat', 'Maharashtra']) });
+/** India lists; UK tenants import the UK_HOLIDAY_CALENDARS instead (checked by region on the API). */
+export const holidayImportSchema = z.object({ year: z.coerce.number().int().min(2000).max(2100), calendar: z.enum(['National', 'Gujarat', 'Maharashtra', ...UK_HOLIDAY_CALENDARS]) });
 export const holidayCopySchema = z.object({ fromYear: z.coerce.number().int(), toYear: z.coerce.number().int() });
 export type HolidayRow = { id: string; date: string; dateLabel: string; weekday: string; name: string; type: 'MANDATORY' | 'OPTIONAL'; calendar: string; locations: string; locationIds: string[] };
 /** Grouped for "Upcoming" lists: Diwali 8–9 Nov. */
@@ -599,6 +606,8 @@ export type TimesheetDay = {
   leave: TimesheetDayLeave | null;
   /** Hours expected: 0 on a weekly off / holiday, less leave taken. */
   expectedMinutes: number;
+  /** Attendance worked minutes that day: entering more than this (without tracker data) needs a reason. */
+  attendanceWorkedMinutes: number;
 };
 export type TimesheetWeek = {
   id: string;
@@ -624,6 +633,8 @@ export type TimesheetWeek = {
   version: number;
   submitLabel: string;
   canSubmit: boolean;
+  /** Why Submit is off while the week is still open ("You can submit this week from Fri 27 Nov, 15:00"). */
+  submitHint: string | null;
   canRecall: boolean;
   hasTrackerData: boolean;
   screenshotCount: number;
@@ -639,6 +650,8 @@ export const itemDecisionSchema = z.object({ type: z.enum(['OUTSIDE_HOURS', 'IDL
 export const approveStepSchema = z.object({ comment: z.string().trim().max(1000).optional().nullable(), decisions: z.array(itemDecisionSchema).default([]) });
 export type ApproveStepInput = z.infer<typeof approveStepSchema>;
 export const returnStepSchema = z.object({ comment: z.string().trim().min(5, 'Add a comment for the employee (at least 5 characters)').max(1000) });
+export const decideItemSchema = z.object({ decision: z.enum(['ACCEPT', 'REJECT']), note: z.string().max(500).optional().nullable() });
+export type DecideItemInput = z.infer<typeof decideItemSchema>;
 export type ApprovalRow = { stepId: string; timesheetId: string; level: number; employeeId: string; name: string; week: string; weekStart: string; workedMinutes: number; idleMinutes: number; hours: string; idle: string; shots: number; flags: number; status: string; statusLabel: string; stepStatus: string; projectName: string | null; pendingMinutes: number };
 export type ApprovalList = { items: ApprovalRow[]; counts: { l1: number; l2: number; corrections: number }; canL1: boolean; canL2: boolean; canCorrections: boolean; isAdmin: boolean };
 export type ReviewItem = { type: 'OUTSIDE_HOURS' | 'IDLE_AS_WORK' | 'MANUAL_INCREASE'; id: string; date: string; dateLabel: string; minutes: number; task: string; reason: string; status: string };

@@ -45,7 +45,7 @@ export default function ProfilePage({ self }: { self?: boolean }) {
   const nav = useNavigate();
   const can = useCan();
   const [sp, setSp] = useSearchParams();
-  const [dialog, setDialog] = useState<null | 'edit' | 'exit' | 'convert' | 'invite'>(null);
+  const [dialog, setDialog] = useState<null | 'edit' | 'exit' | 'convert' | 'invite' | 'delete'>(null);
   const q = useQuery({ queryKey: peopleKeys.profile(id), queryFn: () => peopleApi.profile(id) });
   if (q.isLoading) return <Loading />;
   if (q.error || !q.data) return <ErrorBlock error={q.error} retry={() => void q.refetch()} />;
@@ -65,7 +65,11 @@ export default function ProfilePage({ self }: { self?: boolean }) {
           <div className="pp-tags">
             <Tag tone="accent">{WORK_MODE_SHORT[p.workMode]}</Tag>
             {joined && <Tag tone="neutral">{p.status === 'ONBOARDING' ? `Joins ${joined}` : `Joined ${joined}`}</Tag>}
-            {p.status !== 'ACTIVE' && <Tag tone={statusTone(p.status)}>{p.statusLabel}</Tag>}
+            {p.status !== 'ACTIVE' && (
+              <Tag tone={p.exitCase?.overdue ? 'danger' : statusTone(p.status)}>
+                {p.exitCase?.overdue ? `${p.statusLabel} · overdue` : p.statusLabel}
+              </Tag>
+            )}
             {p.badges.map((b) => <Tag key={b} tone="outline">{b}</Tag>)}
             {p.moreBadges > 0 && <Tag tone="outline">+{p.moreBadges} more</Tag>}
           </div>
@@ -79,9 +83,12 @@ export default function ProfilePage({ self }: { self?: boolean }) {
           {p.canLifecycle && p.status === 'ONBOARDING' && <button className="btn btn-secondary" onClick={() => setDialog('invite')}>Resend invite</button>}
           {p.canLifecycle && p.employmentType === 'INTERN' && p.status === 'ACTIVE' && <button className="btn btn-secondary" onClick={() => setDialog('convert')}>Convert to full-time</button>}
           {p.canLifecycle && (p.status === 'ACTIVE' || p.status === 'ONBOARDING') && <button className="btn btn-secondary" onClick={() => setDialog('exit')}>Start exit</button>}
-          {(p.canEdit || p.canEditSelf) && <button className="btn btn-primary" onClick={() => setDialog('edit')}>Edit</button>}
+          {p.canLifecycle && !p.isSelf && !p.deletedAt && <button className="btn btn-ghost" style={{ color: 'var(--color-danger)' }} onClick={() => setDialog('delete')}>Delete</button>}
+          {!p.deletedAt && (p.canEdit || p.canEditSelf) && <button className="btn btn-primary" onClick={() => setDialog('edit')}>Edit</button>}
         </div>
       </div>
+
+      {p.deletedAt && <DeletedBanner p={p} />}
 
       <div className="tabs" role="tablist" style={{ display: 'flex', gap: 18, borderBottom: '1px solid var(--color-divider)', flexWrap: 'wrap' }}>
         {p.visibleTabs.map((t) => (
@@ -107,6 +114,7 @@ export default function ProfilePage({ self }: { self?: boolean }) {
 
       {dialog === 'edit' && (p.canEdit ? <EmployeeFormModal profile={p} onClose={() => setDialog(null)} /> : <SelfEditModal profile={p} onClose={() => setDialog(null)} />)}
       {dialog === 'exit' && <StartExitModal p={p} onClose={() => setDialog(null)} />}
+      {dialog === 'delete' && <DeleteEmployeeModal p={p} onClose={() => setDialog(null)} onDone={() => nav('/employees')} />}
       {dialog === 'convert' && <ConvertModal p={p} onClose={() => setDialog(null)} />}
       {dialog === 'invite' && <ResendInvite p={p} onClose={() => setDialog(null)} />}
     </div>
@@ -143,6 +151,7 @@ function ExitPanel({ p, ec }: { p: ProfileDto; ec: ExitCaseDto }) {
             Resigned {formatDate(ec.resignationDate)} · last working day <b>{formatDate(ec.lastWorkingDay)}</b>
             {ec.noticeShortfallDays > 0 && <span className="faint"> · notice shortfall {ec.noticeShortfallDays} day{ec.noticeShortfallDays === 1 ? '' : 's'}</span>}
           </div>
+          {ec.overdue && <div style={{ fontSize: 12.5, color: 'var(--color-danger)' }}>The last working day has passed — complete the exit below.</div>}
           {ec.reason && <div className="faint" style={{ fontSize: 12.5 }}>{ec.reason}</div>}
         </div>
         {p.canLifecycle && !closed && (
@@ -335,4 +344,52 @@ function AttendanceTab({ id }: { id: string }) {
   ];
   if (q.error) return <ErrorBlock error={q.error} />;
   return <DataTable columns={cols} rows={q.data?.rows} loading={q.isLoading} rowKey={(r) => r.month} empty="No attendance recorded yet." />;
+}
+
+/** Soft delete with a reason. The record is hidden everywhere and the login is disabled; HR can restore it. */
+function DeleteEmployeeModal({ p, onClose, onDone }: { p: { id: string; fullName: string; empCode: string }; onClose: () => void; onDone: () => void }) {
+  const [reason, setReason] = useState('');
+  const del = useAction(() => peopleApi.deleteEmployee(p.id, reason.trim()), {
+    success: `${p.fullName} deleted`,
+    invalidate: [peopleKeys.employees, ['lookups']],
+    onSuccess: onDone,
+  });
+  return (
+    <Modal
+      title={`Delete ${p.fullName} (${p.empCode})?`}
+      onClose={onClose}
+      actions={
+        <>
+          <button className="btn btn-secondary" onClick={onClose}>Cancel</button>
+          <button className="btn btn-danger" disabled={reason.trim().length < 3 || del.isPending} onClick={() => del.mutate(undefined)}>Delete employee</button>
+        </>
+      }
+    >
+      <div className="dialog-body stack" style={{ gap: 10 }}>
+        <div>The record is hidden from every list and the person can no longer sign in. Payslips, attendance and other history are kept. You can restore it from Employees → Deleted.</div>
+        <div className="muted" style={{ fontSize: 13 }}>For someone who has left the company, use Start exit instead.</div>
+        <div className="field">
+          <label htmlFor="del-reason">Reason</label>
+          <input id="del-reason" className="input" maxLength={300} value={reason} placeholder="e.g. Duplicate of LX-0015" onChange={(e) => setReason(e.target.value)} />
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function DeletedBanner({ p }: { p: { id: string; fullName: string; canLifecycle: boolean; deletedAt?: string | null; deletedByName?: string | null; deleteReason?: string | null } }) {
+  const restore = useAction(() => peopleApi.restoreEmployee(p.id), { success: `${p.fullName} restored`, invalidate: [peopleKeys.employees, peopleKeys.profile(p.id), ['lookups']] });
+  return (
+    <div className="pp-exit" style={{ borderColor: 'var(--color-danger)' }}>
+      <div className="row-between" style={{ gap: 12, flexWrap: 'wrap' }}>
+        <div>
+          <div className="kicker" style={{ color: 'var(--color-danger)' }}>Deleted record</div>
+          <div style={{ fontSize: 13.5 }}>
+            Deleted {p.deletedAt ? formatDate(p.deletedAt) : ''}{p.deletedByName ? ` by ${p.deletedByName}` : ''}{p.deleteReason ? ` · ${p.deleteReason}` : ''}
+          </div>
+        </div>
+        {p.canLifecycle && <button className="btn btn-primary btn-sm" disabled={restore.isPending} onClick={() => restore.mutate(undefined)}>Restore</button>}
+      </div>
+    </div>
+  );
 }

@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type SyntheticEvent } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   BOARD_COLUMNS,
+  DONE_WINDOW_DAYS,
   TASK_STATUS_LABELS,
   adjacentColumns,
   formatEstimate,
@@ -77,7 +78,10 @@ export default function BoardPage() {
   // Realtime: any move / new task / assignee change / tracker start-stop on this project refreshes the view.
   useEffect(() => {
     const off1 = onRealtime<{ projectId: string; departmentId: string | null }>('work.board', (p) => {
-      if (p.projectId === projectId) void qc.invalidateQueries({ queryKey: ['work', 'board', projectId] });
+      if (p.projectId !== projectId) return;
+      void qc.invalidateQueries({ queryKey: ['work', 'board', projectId] });
+      // An open task drawer follows too, so its Move uses the card's current version (L30: no VERSION_CONFLICT).
+      if (taskId) void qc.invalidateQueries({ queryKey: workKeys.task(taskId) });
     });
     const off2 = onRealtime<{ projectId: string }>('work.boardAccess', (p) => {
       void qc.invalidateQueries({ queryKey: workKeys.boards(p.projectId) });
@@ -87,7 +91,7 @@ export default function BoardPage() {
       off1();
       off2();
     };
-  }, [projectId, qc]);
+  }, [projectId, taskId, qc]);
 
   // One backend action for drag and drop and the ← / → links; the card moves at once and goes back on failure.
   const move = useMutation({
@@ -146,6 +150,10 @@ export default function BoardPage() {
 
       <div className="tb-toolbar">
         <select className="input" value={projectId} onChange={(e) => setParam({ project: e.target.value, board: null, task: null })} aria-label="Project">
+          {/* A completed / on-hold project opened from its page isn't in the live list: show it, labelled (L29). */}
+          {view && view.project.id === projectId && !projects.some((p) => p.value === projectId) && (
+            <option value={projectId}>{`${view.project.name} · ${view.project.key} (${view.project.status.toLowerCase().replace('_', ' ')})`}</option>
+          )}
           {projects.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
         </select>
         <span className="tb-toolbar-label">Team board:</span>
@@ -159,7 +167,7 @@ export default function BoardPage() {
           <label className="radio tb-toolbar-label">
             <input type="checkbox" checked={showDone} onChange={(e) => setShowDone(e.target.checked)} />
             <span className="dot" style={{ borderRadius: 3 }} />
-            Show done
+            Show done (last {DONE_WINDOW_DAYS} days)
           </label>
         )}
       </div>
@@ -182,6 +190,12 @@ export default function BoardPage() {
       ) : (
         <>
           {view.project.locked && <div className="note">This project is {view.project.status.toLowerCase()} — the board is read-only.</div>}
+          {showDone && view.olderDoneCount > 0 && (
+            <div className="faint" style={{ fontSize: 13 }}>
+              Done shows the last {DONE_WINDOW_DAYS} days · {view.olderDoneCount} older done {view.olderDoneCount === 1 ? 'task is' : 'tasks are'} not shown here (search finds any task by its key; totals are on the{' '}
+              <Link to={`/projects/${view.project.id}`}>project page</Link>)
+            </div>
+          )}
           <Columns view={view} skewMs={skewMs} onMove={doMove} onOpen={(id) => setParam({ task: id })} />
           <div className="tb-footer">
             Board members: {view.members.map((m) => `${m.name}${m.isLead ? ' (lead)' : ''}`).join(', ') || '—'} · you are signed in as {view.viewer.name}
@@ -360,11 +374,13 @@ function Card({
               ←
             </button>
           )}
-          {canForward && (
+          {canForward ? (
             <button className="tb-link" onClick={() => onMove(k, forward!)}>
-              Move to {TASK_STATUS_LABELS[forward!]} →
+              {k.status === 'QA' ? 'Pass QA · move to Done →' : `Move to ${TASK_STATUS_LABELS[forward!]} →`}
             </button>
-          )}
+          ) : k.status === 'QA' ? (
+            <span className="faint" style={{ fontSize: 12 }}>Waiting for QA</span>
+          ) : null}
         </div>
       )}
     </div>

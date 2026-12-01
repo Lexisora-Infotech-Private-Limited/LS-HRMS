@@ -41,6 +41,7 @@ import {
   isActiveTask,
   isEditableStatus,
   isQuietLine,
+  NOT_EMPTY_DRAFT,
   leaveLabel,
   MAX_DAY_MINUTES,
   outsideHoursMinutes,
@@ -366,7 +367,7 @@ export class TimesheetService {
     const today = istKeyOf(now);
     const emp = await this.policies.employee(ts.employeeId);
     if (!emp) throw notFound('Employee');
-    const [shiftRow, holidays, idleDays, ohRows, adjustments, steps, leaveRows] = await Promise.all([
+    const [shiftRow, holidays, idleDays, ohRows, adjustments, steps, leaveRows, attendance] = await Promise.all([
       this.policies.shiftFor(emp, from),
       this.policies.holidaysBetween(from, to),
       this.prisma.timesheetIdleDay.findMany({ where: { timesheetId: id } }),
@@ -374,6 +375,8 @@ export class TimesheetService {
       this.prisma.timesheetAdjustment.findMany({ where: { timesheetId: id }, orderBy: { createdAt: 'desc' } }),
       this.prisma.timesheetApprovalStep.findMany({ where: { timesheetId: id, cycle: ts.cycle } }),
       this.cross.leaveDays([ts.employeeId], from, to),
+      // Worked minutes per day: the cell editor asks for a reason by the same rule as the server (L17).
+      this.prisma.attendanceDay.findMany({ where: { employeeId: ts.employeeId, date: { gte: dateOf(from), lte: dateOf(to) } }, select: { date: true, workedMinutes: true } }),
     ]);
     const shift = toShiftLike(shiftRow);
     const required = requiredMinutes(shift);
@@ -395,6 +398,7 @@ export class TimesheetService {
         locked: await this.locks.isLocked(d),
         leave: lv ? { typeCode: lv.typeCode, fraction: lv.fraction, session, label: leaveLabel({ typeCode: lv.typeCode, fraction: lv.fraction, session }) } : null,
         expectedMinutes: expectedMinutes({ offDay: weeklyOff || !!holiday, leaveFraction: lv?.fraction ?? 0, requiredMinutes: required }),
+        attendanceWorkedMinutes: attendance.find((a) => keyOf(a.date) === d)?.workedMinutes ?? 0,
       });
     }
     const scoped = opts.scopeProjectId !== undefined;
@@ -522,6 +526,8 @@ export class TimesheetService {
       version: ts.version,
       submitLabel: submitLabel(ts.status),
       canSubmit: editable && submitOpen(from, now),
+      // Why Submit is greyed out before Friday 15:00 (L18).
+      submitHint: editable && !submitOpen(from, now) ? `You can submit this week from Fri ${dm(addDays(from, 4))}, 15:00` : null,
       canRecall: opts.owner && ts.status === 'SUBMITTED' && actedSteps.length === 0,
       hasTrackerData,
       screenshotCount: ts.screenshotCount,
@@ -794,6 +800,54 @@ export class TimesheetService {
     for (const e of claimEvents) this.events.emit('idle.claimDecided', e);
   }
 
+  /** Accept/reject a single outside-hours entry, manual increase or idle claim immediately, without finalizing the step. */
+  decideItem(timesheetId: string, scope: { projectId?: string | null }, item: ItemDecision, actor: string) {
+    return this.lock.run(timesheetId, () => this.decideItemNow(timesheetId, scope, item, actor));
+  }
+
+  private async decideItemNow(timesheetId: string, scope: { projectId?: string | null }, item: ItemDecision, actor: string) {
+    const now = new Date();
+    const inScope = (projectId: string | null | undefined) => scope.projectId === undefined || (projectId ?? null) === scope.projectId;
+    const tenantId = currentTenantId();
+    const accept = item.decision !== 'REJECT';
+
+    if (item.type === 'OUTSIDE_HOURS') {
+      const o = await this.prisma.outsideHoursEntry.findFirst({ where: { id: item.id, timesheetId } });
+      if (!o || o.reviewStatus !== 'PENDING_PL' || !inScope(o.projectId)) throw new AppError(409, 'ALREADY_DECIDED', 'This entry has already been reviewed');
+      await this.prisma.outsideHoursEntry.update({ where: { id: o.id }, data: { reviewStatus: accept ? 'ACCEPTED' : 'REJECTED', reviewedByName: actor, reviewedAt: now, reviewComment: item.note ?? null } });
+      await this.syncOutsideHoursNow(timesheetId);
+      return;
+    }
+
+    if (item.type === 'MANUAL_INCREASE') {
+      const a = await this.prisma.timesheetAdjustment.findFirst({ where: { id: item.id, timesheetId } });
+      if (!a || a.reviewStatus !== 'PENDING_PL') throw new AppError(409, 'ALREADY_DECIDED', 'This entry has already been reviewed');
+      const sheet = await this.load(timesheetId);
+      const line = sheet.lines.find((l) => l.cells.some((c) => c.id === a.cellId));
+      const cell = line?.cells.find((c) => c.id === a.cellId);
+      if (!line || !cell || !inScope(line.projectId)) throw new AppError(409, 'ALREADY_DECIDED', 'This entry has already been reviewed');
+      await this.prisma.timesheetAdjustment.update({ where: { id: a.id }, data: { reviewStatus: accept ? 'ACCEPTED' : 'REJECTED', reviewedByName: actor, reviewedAt: now } });
+      const updated = decidePending(cell, a.deltaMinutes, accept);
+      await this.prisma.timesheetCell.update({ where: { id: cell.id }, data: { adjustmentMinutes: updated.adjustmentMinutes, pendingAdjustmentMinutes: updated.pendingAdjustmentMinutes, finalMinutes: cellFinal({ ...cell, ...updated }) } });
+      return;
+    }
+
+    // IDLE_AS_WORK
+    const sheet = await this.load(timesheetId);
+    const from = keyOf(sheet.weekStart);
+    const to = keyOf(sheet.weekEnd);
+    const claim = (await this.cross.idleClaims(sheet.employeeId, from, to)).find((c) => c.id === item.id && c.status === 'PENDING');
+    if (!claim) throw new AppError(409, 'ALREADY_DECIDED', 'This entry has already been reviewed');
+    const alreadyDecided = await this.prisma.timesheetItemDecision.findFirst({ where: { itemType: 'IDLE_CLAIM', refId: claim.id } });
+    if (alreadyDecided) throw new AppError(409, 'ALREADY_DECIDED', 'This entry has already been reviewed');
+    const tasks = await this.cross.taskMap(claim.taskId ? [claim.taskId] : []);
+    if (!inScope((claim.taskId ? tasks.get(claim.taskId)?.projectId : null) ?? claim.projectId ?? null)) throw new AppError(409, 'ALREADY_DECIDED', 'This entry has already been reviewed');
+    const status = accept ? 'APPROVED' : 'REJECTED';
+    await this.prisma.timesheetItemDecision.create({ data: { tenantId, timesheetId, itemType: 'IDLE_CLAIM', refId: claim.id, decision: status, note: item.note ?? null, decidedByName: actor } });
+    await this.rebuildNow(timesheetId, { claims: true });
+    this.events.emit('idle.claimDecided', { claimId: claim.id, employeeId: sheet.employeeId, workDate: keyOf(claim.workDate), status, source: 'approval', note: item.note ?? null, by: actor });
+  }
+
   // ── submit / recall ─────────────────────────────────────────────────────
   submit(id: string, input: { expectedVersion?: number; confirmEmpty?: boolean }): Promise<SubmitResult> {
     return this.lock.run(id, () => this.submitNow(id, input));
@@ -918,6 +972,8 @@ export class TimesheetService {
     if (q.employeeId) where.AND = [{ employeeId: q.employeeId }];
     if (q.status && q.status !== 'ALL') where.status = q.status as any;
     if (q.weekStart) where.weekStart = dateOf(mondayOf(q.weekStart));
+    // Reviewers' lists skip empty drafts (an old week someone only opened): nothing to chase there.
+    if (!q.mine) Object.assign(where, NOT_EMPTY_DRAFT);
     const rows = await this.prisma.timesheet.findMany({ where, orderBy: [{ weekStart: 'desc' }], take: 200 });
     const names = new Map((await this.prisma.employee.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.employeeId))] } }, select: { id: true, fullName: true } })).map((e) => [e.id, e.fullName]));
     return rows.map((r) => ({

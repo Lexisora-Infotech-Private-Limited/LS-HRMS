@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { EMPLOYEE_TABS, type EmployeeRow, type ImportPreview } from '@lexisora/shared';
+import { EMPLOYEE_TABS, formatDate, type EmployeeRow, type ImportPreview } from '@lexisora/shared';
 import { download } from '@/lib/api';
 import { useCan } from '@/lib/auth';
 import { useAction } from '@/lib/query';
@@ -14,7 +14,7 @@ import { EmployeeFormModal, WORK_MODE_SHORT, statusTone } from '../components';
 import '../people.css';
 
 type Tab = (typeof EMPLOYEE_TABS)[number];
-const TAB_LABELS: Record<Tab, string> = { all: 'All', full_time: 'Full-time', interns: 'Interns', notice: 'Notice period', exited: 'Exited' };
+const TAB_LABELS: Record<Tab, string> = { all: 'All', full_time: 'Full-time', interns: 'Interns', notice: 'Notice period', exited: 'Exited', deleted: 'Deleted' };
 
 export default function EmployeesPage() {
   const nav = useNavigate();
@@ -28,6 +28,10 @@ export default function EmployeesPage() {
   const c = list.data?.counts;
   const manage = can('employees.manage');
 
+  const restore = useAction((r: EmployeeRow) => peopleApi.restoreEmployee(r.id), {
+    success: (_res, r) => `${r.fullName} restored`,
+    invalidate: [peopleKeys.employees, ['lookups']],
+  });
   const columns: Column<EmployeeRow>[] = [
     {
       key: 'n',
@@ -44,7 +48,21 @@ export default function EmployeesPage() {
     { key: 'g', header: 'Designation', render: (r) => r.designation ?? '—' },
     { key: 'w', header: 'Work mode', render: (r) => WORK_MODE_SHORT[r.workMode] ?? r.workMode },
     { key: 'm', header: 'Manager', render: (r) => r.manager ?? '—' },
-    { key: 's', header: 'Status', render: (r) => <Tag tone={r.status === 'ACTIVE' && r.employmentType === 'INTERN' ? 'neutral' : statusTone(r.status)}>{r.statusLabel}</Tag> },
+    { key: 's', header: 'Status', render: (r) => <Tag tone={r.deletedAt ? 'danger' : r.status === 'ACTIVE' && r.employmentType === 'INTERN' ? 'neutral' : statusTone(r.status)}>{r.statusLabel}</Tag> },
+    ...(tab === 'deleted'
+      ? [
+          { key: 'why', header: 'Deleted', render: (r: EmployeeRow) => <span style={{ fontSize: 12.5 }}>{r.deletedAt ? formatDate(r.deletedAt) : ''}{r.deletedByName ? ` · ${r.deletedByName}` : ''}{r.deleteReason ? <div className="faint">{r.deleteReason}</div> : null}</span> },
+          {
+            key: 'restore',
+            header: '',
+            render: (r: EmployeeRow) => (
+              <button className="btn btn-secondary btn-sm" disabled={restore.isPending} onClick={(e) => { e.stopPropagation(); restore.mutate(r); }}>
+                Restore
+              </button>
+            ),
+          },
+        ]
+      : []),
   ];
 
   return (
@@ -68,7 +86,7 @@ export default function EmployeesPage() {
             setTab(t);
             setPage(1);
           }}
-          tabs={EMPLOYEE_TABS.map((t) => ({ value: t, label: `${TAB_LABELS[t]}${c && (t !== 'exited' || c.exited) ? ` · ${c[t]}` : ''}` }))}
+          tabs={EMPLOYEE_TABS.filter((t) => t !== 'deleted' || manage).map((t) => ({ value: t, label: `${TAB_LABELS[t]}${c && ((t !== 'exited' && t !== 'deleted') || c[t]) ? ` · ${c[t]}` : ''}` }))}
         />
         <input
           className="input pp-search"
