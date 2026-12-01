@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { BRAND_PRESETS, HEX_RE, ROOT_DOMAIN, brandContrastWarnings, formatDate, normalizeLoginDomain, sidebarForeground, type BrandingDto } from '@lexisora/shared';
-import { Card, ConfirmDialog, ErrorBlock, Loading, Seg, Tag } from '@/components/ui';
+import { HEX_RE, ROOT_DOMAIN, brandContrastWarnings, formatDate, normalizeLoginDomain, sidebarForeground, type BrandPalette, type BrandingDto } from '@lexisora/shared';
+import { Card, ConfirmDialog, ErrorBlock, Loading, Modal, Seg, Tag } from '@/components/ui';
 import { FileDrop } from '@/components/form';
 import { HttpError, uploadFile } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -80,6 +80,10 @@ export default function BrandingPage() {
   const [busy, setBusy] = useState(false);
   const [restore, setRestore] = useState<BrandingDto['versions'][number] | null>(null);
   const [confirmDomain, setConfirmDomain] = useState(false);
+  /** Palette being added (id null) or edited, and the one waiting for delete confirmation. */
+  const [palEdit, setPalEdit] = useState<{ id: string | null; name: string; primary: string; secondary: string } | null>(null);
+  const [palDelete, setPalDelete] = useState<BrandPalette | null>(null);
+  const [palBusy, setPalBusy] = useState(false);
 
   useEffect(() => {
     if (q.data) setD(draftOf(q.data));
@@ -98,6 +102,22 @@ export default function BrandingPage() {
   const logoSrc = filePreview ?? d.logoUrl;
   const hexOk = HEX_RE.test(d.primary) && HEX_RE.test(d.secondary);
   const domainChanged = normalizeLoginDomain(d.domain) !== b.domain;
+
+  /** Run a palette change and refresh the page data with the result. */
+  async function palAction(fn: () => Promise<BrandingDto>, msg: string) {
+    setPalBusy(true);
+    try {
+      const next = await fn();
+      qc.setQueryData(saasKeys.branding, next);
+      toast(msg);
+      setPalEdit(null);
+      setPalDelete(null);
+    } catch (e) {
+      toastError(e);
+    } finally {
+      setPalBusy(false);
+    }
+  }
 
   async function checkDomain() {
     if (!d || !d.domain.trim()) return;
@@ -164,12 +184,26 @@ export default function BrandingPage() {
           <div className="field">
             <label>Brand palette</label>
             <div className="pf-pals" role="radiogroup" aria-label="Brand palette">
-              {BRAND_PRESETS.map((p) => (
-                <button key={p.key} type="button" className="pf-pal" aria-pressed={d.preset === p.key} disabled={locked} onClick={() => set({ preset: p.key, primary: p.primary, secondary: p.secondary })}>
-                  <span className="pf-swatch" style={{ background: p.primary }} />
-                  <span className="pf-swatch" style={{ background: p.secondary }} />
-                  {p.name}
-                </button>
+              {b.palettes.map((p) => (
+                <div key={p.id} className="pf-pal-row">
+                  <button type="button" className="pf-pal" aria-pressed={d.preset === p.id} disabled={locked} onClick={() => set({ preset: p.id, primary: p.primary, secondary: p.secondary })}>
+                    <span className="pf-swatch" style={{ background: p.primary }} />
+                    <span className="pf-swatch" style={{ background: p.secondary }} />
+                    <span className="grow">{p.name}</span>
+                    {p.isDefault && <Tag tone="accent">Default</Tag>}
+                  </button>
+                  {!locked && (
+                    <div className="pf-pal-actions">
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => setPalEdit({ id: p.id, name: p.name, primary: p.primary, secondary: p.secondary })}>Edit</button>
+                      {!p.isDefault && (
+                        <button type="button" className="btn btn-ghost btn-sm" disabled={palBusy} onClick={() => void palAction(() => brandingApi.setDefaultPalette(p.id), `${p.name} is now the default palette`)}>Set default</button>
+                      )}
+                      {!p.isDefault && (
+                        <button type="button" className="btn btn-ghost btn-sm" aria-label={`Delete ${p.name}`} onClick={() => setPalDelete(p)}>Delete</button>
+                      )}
+                    </div>
+                  )}
+                </div>
               ))}
               <button type="button" className="pf-pal" aria-pressed={d.preset === 'custom'} disabled={locked} onClick={() => set({ preset: 'custom' })}>
                 <span className="pf-swatch" style={{ background: hexOk ? d.primary : 'transparent' }} />
@@ -193,6 +227,11 @@ export default function BrandingPage() {
                 <span className="muted" style={{ fontSize: 12 }}>Secondary (sidebar)</span>
               </div>
               {!hexOk && <div className="field-error">Use colours like #c62828</div>}
+              {hexOk && !locked && (
+                <button type="button" className="btn btn-secondary btn-sm" style={{ marginTop: 8, alignSelf: 'flex-start' }} onClick={() => setPalEdit({ id: null, name: '', primary: d.primary, secondary: d.secondary })}>
+                  Save as palette
+                </button>
+              )}
             </div>
           )}
           {warnings.map((w) => (
@@ -263,7 +302,7 @@ export default function BrandingPage() {
                   <span className="pf-swatch" style={{ background: v.primaryHex }} />
                   <span className="pf-swatch" style={{ background: v.secondaryHex }} />
                   <span className="grow">
-                    v{v.version} · {BRAND_PRESETS.find((p) => p.key === v.presetKey)?.name ?? `Custom ${v.primaryHex} / ${v.secondaryHex}`}
+                    v{v.version} · {v.paletteName ?? `Custom ${v.primaryHex} / ${v.secondaryHex}`}
                     <div className="muted" style={{ fontSize: 12 }}>{formatDate(v.publishedAt)}{v.publishedByName ? ` · ${v.publishedByName}` : ''}</div>
                   </span>
                   {v.status === 'PUBLISHED' ? <Tag tone="accent">Live</Tag> : <button className="btn btn-secondary btn-sm" disabled={locked || busy} onClick={() => setRestore(v)}>Restore</button>}
@@ -292,6 +331,56 @@ export default function BrandingPage() {
           busy={busy}
           onConfirm={() => void publish()}
           onClose={() => setConfirmDomain(false)}
+        />
+      )}
+      {palEdit && (
+        <Modal
+          title={palEdit.id ? 'Edit palette' : 'Save as palette'}
+          onClose={() => setPalEdit(null)}
+          actions={
+            <>
+              <button className="btn btn-secondary" onClick={() => setPalEdit(null)}>Cancel</button>
+              <button
+                className="btn btn-primary"
+                disabled={palBusy || !palEdit.name.trim() || !HEX_RE.test(palEdit.primary) || !HEX_RE.test(palEdit.secondary)}
+                onClick={() => {
+                  const body = { name: palEdit.name.trim(), primary: palEdit.primary, secondary: palEdit.secondary };
+                  void palAction(() => (palEdit.id ? brandingApi.updatePalette(palEdit.id, body) : brandingApi.addPalette(body)), palEdit.id ? 'Palette saved' : `Palette ${body.name} added`);
+                }}
+              >
+                Save
+              </button>
+            </>
+          }
+        >
+          <div className="dialog-body stack" style={{ gap: 10 }}>
+            <div className="field">
+              <label htmlFor="pal-name">Name</label>
+              <input id="pal-name" className="input" maxLength={40} value={palEdit.name} placeholder="e.g. Northbridge blue" onChange={(e) => setPalEdit({ ...palEdit, name: e.target.value })} />
+            </div>
+            <div className="pf-color-row">
+              <input type="color" aria-label="Primary colour picker" value={HEX_RE.test(palEdit.primary) ? palEdit.primary : '#b68235'} onChange={(e) => setPalEdit({ ...palEdit, primary: e.target.value })} />
+              <input className="input" aria-label="Primary colour" value={palEdit.primary} onChange={(e) => setPalEdit({ ...palEdit, primary: e.target.value.trim() })} />
+              <span className="muted" style={{ fontSize: 12 }}>Primary (buttons, links)</span>
+            </div>
+            <div className="pf-color-row">
+              <input type="color" aria-label="Secondary colour picker" value={HEX_RE.test(palEdit.secondary) ? palEdit.secondary : '#2d2b2b'} onChange={(e) => setPalEdit({ ...palEdit, secondary: e.target.value })} />
+              <input className="input" aria-label="Secondary colour" value={palEdit.secondary} onChange={(e) => setPalEdit({ ...palEdit, secondary: e.target.value.trim() })} />
+              <span className="muted" style={{ fontSize: 12 }}>Secondary (sidebar)</span>
+            </div>
+            <div className="muted" style={{ fontSize: 12.5 }}>Saving a palette does not change the live theme. Pick it in the list and press Publish theme.</div>
+          </div>
+        </Modal>
+      )}
+      {palDelete && (
+        <ConfirmDialog
+          title={`Delete ${palDelete.name}?`}
+          body="The palette is removed from the list. Published themes in the history keep their colours."
+          confirmLabel="Delete palette"
+          danger
+          busy={palBusy}
+          onConfirm={() => void palAction(() => brandingApi.deletePalette(palDelete.id), `${palDelete.name} deleted`)}
+          onClose={() => setPalDelete(null)}
         />
       )}
     </div>
