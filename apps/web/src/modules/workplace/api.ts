@@ -10,7 +10,9 @@ import type {
   FeedComment,
   FeedDraftRow,
   FeedListResponse,
+  FeedPoll,
   FeedPostView,
+  FeedReaction,
   FeedSidebar,
   HelpdeskMeta,
   HelpdeskSettings,
@@ -140,6 +142,11 @@ export const wpApi = {
   pinPost: (id: string, pinned: boolean) => post<{ ok: true; pinned: boolean }>(`/feed/posts/${id}/pin`, { pinned }),
   deleteDraft: (id: string) => del<{ ok: true }>(`/feed/posts/${id}`),
   like: (id: string, on: boolean) => (on ? put<{ liked: boolean; likeCount: number }>(`/feed/posts/${id}/like`) : del<{ liked: boolean; likeCount: number }>(`/feed/posts/${id}/like`)),
+  react: (id: string, reaction: FeedReaction, on: boolean) =>
+    on
+      ? put<{ reactions: Record<FeedReaction, number>; myReactions: FeedReaction[] }>(`/feed/posts/${id}/reactions/${reaction}`)
+      : del<{ reactions: Record<FeedReaction, number>; myReactions: FeedReaction[] }>(`/feed/posts/${id}/reactions/${reaction}`),
+  vote: (id: string, optionId: string) => post<FeedPoll>(`/feed/posts/${id}/vote`, { optionId }),
   comments: (id: string) => get<FeedComment[]>(`/feed/posts/${id}/comments`),
   addComment: (id: string, body: string, parentId?: string | null) => post<FeedComment[]>(`/feed/posts/${id}/comments`, { body, parentId: parentId ?? null }),
   deleteComment: (id: string) => del<{ ok: true; commentCount: number }>(`/feed/comments/${id}`),

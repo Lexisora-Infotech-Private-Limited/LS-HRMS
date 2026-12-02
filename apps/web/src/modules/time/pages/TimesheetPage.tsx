@@ -3,7 +3,8 @@ import { useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { CompOffRules, OutsideHoursDto, SubmitResult, TimesheetCellDto, TimesheetLineDto, TimesheetLineTask, TimesheetWeek } from '@lexisora/shared';
 import { FormModal, type FieldDef } from '@/components/form';
-import { ConfirmDialog, ErrorBlock, Loading, Modal, PageHeader, Tag, toneFor, type Tone } from '@/components/ui';
+import { ConfirmDialog, ErrorBlock, Loading, Modal, Tag, toneFor, type Tone } from '@/components/ui';
+import { Icon, IconTile, type IconName } from '@/components/icons';
 import { HttpError, del, post, put } from '@/lib/api';
 import { useAction } from '@/lib/query';
 import { onRealtime } from '@/lib/socket';
@@ -60,49 +61,140 @@ export default function TimesheetPage() {
 
   return (
     <div data-screen-label="My timesheet" className="stack" style={{ gap: 18 }}>
-      <PageHeader
-        title="My timesheet"
-        sub={`Week of ${w.label} · hours come from the desktop tracker, edits need a reason.`}
-        actions={
-          <>
+      <section className="phero">
+        <svg className="phero-art" viewBox="0 0 220 180" aria-hidden="true">
+          <g fill="none" stroke="currentColor" strokeWidth="1.2">
+            <circle cx="150" cy="70" r="38" />
+            <circle cx="150" cy="70" r="66" />
+            <circle cx="150" cy="70" r="94" strokeDasharray="3 6" />
+          </g>
+        </svg>
+        <div className="phero-main">
+          <span className="phero-ic" aria-hidden="true">
+            <Icon name="clock" size={26} />
+          </span>
+          <div className="phero-text">
+            <h2>My timesheet</h2>
+            <p>Week of {w.label} · hours come from the desktop tracker, edits need a reason.</p>
+          </div>
+          <div className="ts-actions">
             {w.editable && (
-              <button className="btn btn-ghost" onClick={() => refresh.mutate(undefined)} disabled={refresh.isPending} title="Pull the latest desktop tracker time into this week · safe to repeat, never adds the same time twice">
+              <button className="btn btn-soft" onClick={() => refresh.mutate(undefined)} disabled={refresh.isPending} title="Pull the latest desktop tracker time into this week · safe to repeat, never adds the same time twice">
+                <Icon name="history" size={15} />
                 {refresh.isPending ? 'Refreshing…' : 'Refresh from tracker'}
               </button>
             )}
-            <button className="btn btn-secondary" onClick={() => setOutside(true)} disabled={!w.editable}>Log outside-hours task</button>
-            {w.canRecall && <button className="btn btn-ghost" onClick={() => recall.mutate(undefined)} disabled={recall.isPending}>Recall</button>}
-            <button className="btn btn-primary" onClick={() => void submit()} disabled={!w.canSubmit || busy} title={w.submitHint ?? undefined}>{w.submitLabel}</button>
-          </>
-        }
-      />
-      {w.submitHint && <div className="faint" style={{ fontSize: 13, marginTop: -8, textAlign: 'right' }}>{w.submitHint}</div>}
-
-      <div className="row-between" style={{ flexWrap: 'wrap', gap: 10 }}>
-        <div className="time-chain">
-          {w.chain.map((c, i) => (
-            <span key={c.key} className="row" style={{ gap: 8 }}>
-              <Tag tone={c.tone} title={c.tooltip}>{c.label}</Tag>
-              {i < w.chain.length - 1 && <span className="arrow">→</span>}
-            </span>
-          ))}
-          <Tag tone={toneFor(w.statusLabel)}>{w.statusLabel}</Tag>
+            <button className="btn btn-secondary" onClick={() => setOutside(true)} disabled={!w.editable}>
+              <Icon name="plus" size={15} />
+              Log outside-hours task
+            </button>
+            {w.canRecall && (
+              <button className="btn btn-secondary" onClick={() => recall.mutate(undefined)} disabled={recall.isPending}>
+                <Icon name="reply" size={15} />
+                Recall
+              </button>
+            )}
+            <button className="btn btn-primary" onClick={() => void submit()} disabled={!w.canSubmit || busy} title={w.submitHint ?? undefined}>
+              <Icon name="send" size={15} />
+              {w.submitLabel}
+            </button>
+          </div>
         </div>
-        <div className="row">
-          <button className="btn btn-ghost btn-sm" onClick={() => setWeekStart(addDaysKey(w.weekStart, -7))}>‹ Previous week</button>
-          <span className="tnum" style={{ fontSize: 13 }}>{w.shortLabel}</span>
-          <button className="btn btn-ghost btn-sm" disabled={addDaysKey(w.weekStart, 7) > istToday()} onClick={() => setWeekStart(addDaysKey(w.weekStart, 7))}>Next week ›</button>
-          {weekStart && <button className="btn btn-ghost btn-sm" onClick={() => setWeekStart(null)}>This week</button>}
+        {w.submitHint && (
+          <div className="ts-hint">
+            <Icon name="alert" size={13} />
+            {w.submitHint}
+          </div>
+        )}
+      </section>
+
+      <div className="ts-bar">
+        <ol className="ts-chain" aria-label="Approval steps">
+          {w.chain.map((c, i) => (
+            <li key={c.key} className={`ts-step ${c.tone === 'accent' ? 'done' : c.tone === 'outline' ? 'now' : 'next'}`} title={c.tooltip}>
+              <span className="ts-step-ic" aria-hidden="true">
+                <Icon name={c.tone === 'accent' ? 'checkCircle' : CHAIN_ICON[i] ?? 'user'} size={15} />
+              </span>
+              <span className="ts-step-label">{c.label}</span>
+              {i < w.chain.length - 1 && <span className="ts-step-line" aria-hidden="true" />}
+            </li>
+          ))}
+          <li className={`ts-status ${statusTone(w.statusLabel)}`}>
+            <i aria-hidden="true" />
+            {w.statusLabel}
+          </li>
+        </ol>
+        <div className="ts-week">
+          <button className="att-pg" onClick={() => setWeekStart(addDaysKey(w.weekStart, -7))}>
+            <Icon name="arrowRight" size={13} className="flip" />
+            Previous week
+          </button>
+          <span className="ts-week-label">
+            <Icon name="calendar" size={14} />
+            {w.shortLabel}
+          </span>
+          <button className="att-pg" disabled={addDaysKey(w.weekStart, 7) > istToday()} onClick={() => setWeekStart(addDaysKey(w.weekStart, 7))}>
+            Next week
+            <Icon name="arrowRight" size={13} />
+          </button>
+          {weekStart && (
+            <button className="att-pg accent" onClick={() => setWeekStart(null)}>
+              This week
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="ts-kpis">
+        <div className="ts-kpi k-worked">
+          <span className="ts-kpi-ic" aria-hidden="true"><Icon name="checkCircle" size={18} /></span>
+          <div>
+            <div className="n">{hmm(w.totals.worked) === '–' ? '0:00' : hmm(w.totals.worked)}</div>
+            <div className="l">Total worked</div>
+          </div>
+          {w.totals.expected > 0 && (
+            <div className="ts-kpi-bar" title={`${Math.round((w.totals.worked / w.totals.expected) * 100)}% of expected`}>
+              <i style={{ width: `${Math.min(100, Math.round((w.totals.worked / w.totals.expected) * 100))}%` }} />
+            </div>
+          )}
+        </div>
+        <div className="ts-kpi k-expected">
+          <span className="ts-kpi-ic" aria-hidden="true"><Icon name="calendar" size={18} /></span>
+          <div>
+            <div className="n">{w.totals.expected ? hmm(w.totals.expected) : '0:00'}</div>
+            <div className="l">Expected</div>
+          </div>
+        </div>
+        <div className="ts-kpi k-pending">
+          <span className="ts-kpi-ic" aria-hidden="true"><Icon name="hourglass" size={18} /></span>
+          <div>
+            <div className="n">{w.totals.pending ? `+${hmm(w.totals.pending)}` : '0:00'}</div>
+            <div className="l">Waiting for review</div>
+          </div>
+        </div>
+        <div className="ts-kpi k-idle">
+          <span className="ts-kpi-ic" aria-hidden="true"><Icon name="clock" size={18} /></span>
+          <div>
+            <div className="n">{hmm(w.totals.idle) === '–' ? '0:00' : hmm(w.totals.idle)}</div>
+            <div className="l">Auto-idle (not counted)</div>
+          </div>
         </div>
       </div>
 
       {w.returned && (
-        <div className="note">Sent back{w.returned.by ? ` by ${w.returned.by}` : ''}: “{w.returned.comment}” · fix the hours and submit again.</div>
+        <div className="ts-note warn">
+          <Icon name="reply" size={16} />
+          <span>Sent back{w.returned.by ? ` by ${w.returned.by}` : ''}: “{w.returned.comment}” · fix the hours and submit again.</span>
+        </div>
       )}
       {!w.hasTrackerData && w.editable && (
-        <div className="note">No desktop tracker data for this week yet. Enter hours manually (each entry needs a reason) or open the tracker app.</div>
+        <div className="ts-note">
+          <Icon name="laptop" size={16} />
+          <span>No desktop tracker data for this week yet. Enter hours manually (each entry needs a reason) or open the tracker app.</span>
+        </div>
       )}
 
+      <section className="pcard ts-sheet-card">
       <div className="time-grid sheet">
         <div className="hd">
           <span>Task</span>
@@ -120,7 +212,12 @@ export default function TimesheetPage() {
           })}
           <span>Total</span>
         </div>
-        {lines.length === 0 && <div className="empty">No hours yet this week.</div>}
+        {lines.length === 0 && (
+          <div className="empty">
+            <Icon name="clock" size={24} />
+            No hours yet this week.
+          </div>
+        )}
         {lines.map((l) => (
           <div className="rw" key={l.id}>
             <span>
@@ -219,35 +316,48 @@ export default function TimesheetPage() {
           </div>
         )}
       </div>
-      <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
-        {w.editable && <button className="btn btn-ghost btn-sm" onClick={() => setAddRow(true)}>+ Add task row</button>}
-        <span className="faint" style={{ fontSize: 12.5 }}>
+      <div className="ts-foot">
+        {w.editable && (
+          <button className="btn btn-soft btn-sm" onClick={() => setAddRow(true)}>
+            <Icon name="plus" size={14} />
+            Add task row
+          </button>
+        )}
+        <span className="ts-foot-sum">
           {hmm(w.totals.worked) === '–' ? '0:00' : hmm(w.totals.worked)} worked{w.totals.expected ? ` of ${hmm(w.totals.expected)} expected` : ''}
           {w.totals.pending ? ` · +${hmm(w.totals.pending)} waiting for your Project Lead (counts once accepted)` : ''}
         </span>
       </div>
+      </section>
 
       {w.outsideHours.length > 0 && (
-        <div className="stack" style={{ gap: 6 }}>
-          <h4 style={{ margin: 0 }}>Outside-hours tasks</h4>
-          {w.outsideHours.map((o) => {
-            const st = ohStatus(o);
-            return (
-              <div key={o.id} className="time-item">
-                <span>
-                  <b>{o.taskText}</b> · {o.projectName ?? '—'} · {o.dateLabel} {o.from}–{o.to} ({hmm(o.minutes)})
-                  <span className="sub faint" style={{ display: 'block' }}>{o.reason}</span>
-                </span>
-                <span className="row" style={{ gap: 6 }}>
-                  <Tag tone={st.tone}>{st.label}</Tag>
-                  {w.editable && o.reviewStatus === 'PENDING_PL' && (
-                    <button className="btn btn-ghost btn-sm" onClick={() => removeOh.mutate(o.id)}>Remove</button>
-                  )}
-                </span>
-              </div>
-            );
-          })}
-        </div>
+        <section className="pcard">
+          <div className="pcard-h">
+            <IconTile name="clock" size={32} />
+            <h3>Outside-hours tasks</h3>
+          </div>
+          <div className="ts-oh-list">
+            {w.outsideHours.map((o) => {
+              const st = ohStatus(o);
+              return (
+                <div key={o.id} className="ts-oh">
+                  <span className="ts-oh-ic" aria-hidden="true"><Icon name="briefcase" size={16} /></span>
+                  <span className="ts-oh-main">
+                    <b>{o.taskText}</b>
+                    <span className="ts-oh-meta">{o.projectName ?? '—'} · {o.dateLabel} {o.from}–{o.to} ({hmm(o.minutes)})</span>
+                    <span className="faint">{o.reason}</span>
+                  </span>
+                  <span className="row" style={{ gap: 6 }}>
+                    <Tag tone={st.tone}>{st.label}</Tag>
+                    {w.editable && o.reviewStatus === 'PENDING_PL' && (
+                      <button className="btn btn-danger btn-sm" onClick={() => removeOh.mutate(o.id)}>Remove</button>
+                    )}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </section>
       )}
 
       {edit && <CellEditor week={w} edit={edit} rules={rules.data} onClose={() => setEdit(null)} onSaved={setWeek} />}
@@ -278,6 +388,17 @@ export default function TimesheetPage() {
       )}
     </div>
   );
+}
+
+/** Approval chain glyphs in order: Employee, Project Lead, Reporting Manager, Payroll. */
+const CHAIN_ICON: IconName[] = ['user', 'users', 'briefcase', 'wallet'];
+
+/** Status pill colour from its wording (Draft, Submitted, Approved, Returned…). */
+function statusTone(label: string): string {
+  if (/approved|locked|paid/i.test(label)) return 'ok';
+  if (/return|reject/i.test(label)) return 'bad';
+  if (/submit|pending|review|waiting/i.test(label)) return 'wait';
+  return 'draft';
 }
 
 function ohStatus(o: OutsideHoursDto): { label: string; tone: Tone } {

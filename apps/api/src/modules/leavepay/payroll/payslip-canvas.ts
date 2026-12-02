@@ -156,6 +156,17 @@ function table(c: Ctx, e: El<'table'>) {
   const plan = planPayslipTable(e, body.map((b) => b.key));
   const head = (full ? [e.heading, e.fullMonthHeading, e.amountHeading] : [e.heading, e.amountHeading]).map(caption);
   const totalCells = full ? [e.totalLabel, '', money(total)] : [e.totalLabel, money(total)];
+  if (!full) {
+    // A narrow table must never cut an amount short ("Rs.…"): widen the amount column to the longest amount
+    // (bold, as in the total row), taking the space from the label column, up to half the table.
+    const pad = e.cellPadding ?? 3;
+    style(doc, e.style, true);
+    const need = Math.max(...[...body.map((b) => b.cells[1] ?? ''), totalCells[1]!].map((t) => doc.widthOfString(t))) + 2 * pad + 2;
+    if (need > widths[1]!) {
+      widths[1] = Math.min(need, e.w / 2);
+      widths[0] = e.w - widths[1];
+    }
+  }
 
   const startY = e.y;
   let y = e.y;

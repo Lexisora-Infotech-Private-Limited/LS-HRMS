@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type DragEvent, type SyntheticEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type SyntheticEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -22,19 +22,20 @@ import { HttpError } from '@/lib/api';
 import { useAction } from '@/lib/query';
 import { onRealtime } from '@/lib/socket';
 import { useToast } from '@/lib/toast';
+import { Icon, type IconName } from '@/components/icons';
 import { useLookups, opts } from '@/components/lookups';
-import { Empty, ErrorBlock, Loading, Modal, Pills, Tag } from '@/components/ui';
+import { Empty, ErrorBlock, Loading, Modal, Tag } from '@/components/ui';
 import { workApi, workKeys } from '../api';
-import { AddTaskModal } from '../components';
+import { AddTaskModal, AvatarStack, DialogTitle, Person, STATUS_COLOR, WorkHero } from '../components';
 import { TaskDrawer } from './TaskDrawer';
 import '../work.css';
 
 /** The four rules above the board (static copy). */
-const RULES = [
-  { title: 'Allotted → In progress', body: 'Timer starts on your desktop tracker' },
-  { title: 'In progress → Dev completed', body: 'Timer stops and the time is saved' },
-  { title: 'Break or punch out', body: 'Timer pauses, resumes on the same task' },
-  { title: 'Every minute tracked', body: 'Lands in your timesheet automatically' },
+const RULES: { title: string; body: string; icon: IconName }[] = [
+  { title: 'Allotted → In progress', body: 'Timer starts on your desktop tracker', icon: 'play' },
+  { title: 'In progress → Dev completed', body: 'Timer stops and the time is saved', icon: 'checkCircle' },
+  { title: 'Break or punch out', body: 'Timer pauses, resumes on the same task', icon: 'pause' },
+  { title: 'Every minute tracked', body: 'Lands in your timesheet automatically', icon: 'clock' },
 ];
 
 /** Board views are refetched on realtime events; this is only a safety net (e.g. timesheet edits). */
@@ -127,47 +128,80 @@ export default function BoardPage() {
   const skewMs = view ? Date.parse(view.serverNow) - viewQ.dataUpdatedAt : 0;
 
   return (
-    <div data-screen-label="Task board" className="stack tb-page" style={{ gap: 20 }}>
-      <div className="tb-head">
-        <div>
-          <h2>Task board · {projectName || '—'}</h2>
-          <p>Drag cards between columns, or use the move links. Your timer follows the card.</p>
-        </div>
-        <div className="row">
-          {board?.canManage && !isLocked && <button className="btn btn-secondary" onClick={() => setManaging(true)}>Manage members</button>}
-          {view?.canCreate && !isLocked && <button className="btn btn-primary tb-add" onClick={() => setAdding(true)}>Add task</button>}
-        </div>
-      </div>
+    <div data-screen-label="Task board" className="stack tb-page wk-page" style={{ gap: 20 }}>
+      <WorkHero
+        icon="kanban"
+        title={<>Task board <span className="tb-title-sep">·</span> <span className="tb-title-proj">{projectName || '—'}</span></>}
+        sub="Drag cards between columns, or use the move links. Your timer follows the card."
+        actions={
+          <>
+            {board?.canManage && !isLocked && (
+              <button className="btn btn-secondary" onClick={() => setManaging(true)}>
+                <Icon name="users" size={15} />Manage members
+              </button>
+            )}
+            {view?.canCreate && !isLocked && (
+              <button className="btn btn-primary tb-add" onClick={() => setAdding(true)}>
+                <Icon name="plus" size={15} />Add task
+              </button>
+            )}
+          </>
+        }
+      />
 
-      <div className="tb-rules">
-        {RULES.map((r) => (
-          <div key={r.title} className="tb-rule">
-            <div className="tb-rule-title">{r.title}</div>
-            <div className="tb-rule-body">{r.body}</div>
-          </div>
+      <ol className="tb-rules">
+        {RULES.map((r, i) => (
+          <li key={r.title} className="tb-rule">
+            <span className="tb-rule-ic" aria-hidden="true">
+              <Icon name={r.icon} size={18} />
+              <b>{i + 1}</b>
+            </span>
+            <div>
+              <div className="tb-rule-title">{r.title}</div>
+              <div className="tb-rule-body">{r.body}</div>
+            </div>
+          </li>
         ))}
-      </div>
+      </ol>
 
       <div className="tb-toolbar">
-        <select className="input" value={projectId} onChange={(e) => setParam({ project: e.target.value, board: null, task: null })} aria-label="Project">
-          {/* A completed / on-hold project opened from its page isn't in the live list: show it, labelled (L29). */}
-          {view && view.project.id === projectId && !projects.some((p) => p.value === projectId) && (
-            <option value={projectId}>{`${view.project.name} · ${view.project.key} (${view.project.status.toLowerCase().replace('_', ' ')})`}</option>
-          )}
-          {projects.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
-        </select>
+        <label className="tb-select">
+          <Icon name="folder" size={16} />
+          <select className="input" value={projectId} onChange={(e) => setParam({ project: e.target.value, board: null, task: null })} aria-label="Project">
+            {/* A completed / on-hold project opened from its page isn't in the live list: show it, labelled (L29). */}
+            {view && view.project.id === projectId && !projects.some((p) => p.value === projectId) && (
+              <option value={projectId}>{`${view.project.name} · ${view.project.key} (${view.project.status.toLowerCase().replace('_', ' ')})`}</option>
+            )}
+            {projects.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
+          </select>
+        </label>
         <span className="tb-toolbar-label">Team board:</span>
         {boards.length ? (
-          <Pills value={boardId} onChange={(v) => setParam({ board: v, task: null })} options={boards.map((b) => ({ value: b.departmentId, label: `${b.name}${b.locked ? ' 🔒' : ''}` }))} />
+          <div className="tb-boards" role="tablist" aria-label="Team board">
+            {boards.map((b) => (
+              <button
+                key={b.departmentId}
+                type="button"
+                role="tab"
+                aria-selected={b.departmentId === boardId}
+                className={`tb-board-btn${b.departmentId === boardId ? ' on' : ''}${b.locked ? ' is-locked' : ''}`}
+                onClick={() => setParam({ board: b.departmentId, task: null })}
+                title={b.locked ? `${b.name} · private` : b.name}
+              >
+                <Icon name={b.locked ? 'lock' : 'kanban'} size={14} />
+                {b.name}
+              </button>
+            ))}
+          </div>
         ) : (
           <span className="faint">{boardsQ.isLoading ? 'Loading…' : 'No team boards on this project'}</span>
         )}
         <span className="spacer" />
         {!isLocked && (
-          <label className="radio tb-toolbar-label">
+          <label className="switch tb-done-toggle">
             <input type="checkbox" checked={showDone} onChange={(e) => setShowDone(e.target.checked)} />
-            <span className="dot" style={{ borderRadius: 3 }} />
-            Show done (last {DONE_WINDOW_DAYS} days)
+            <span className="switch-track"><span className="switch-thumb" /></span>
+            <span>Show done (last {DONE_WINDOW_DAYS} days)</span>
           </label>
         )}
       </div>
@@ -175,11 +209,12 @@ export default function BoardPage() {
       {lk.isLoading ? (
         <Loading />
       ) : !projectId ? (
-        <Empty>No active projects yet.</Empty>
+        <div className="pcard"><Empty>No active projects yet.</Empty></div>
       ) : isLocked ? (
         <div className="wk-locked">
+          <span className="wk-locked-ic" aria-hidden="true"><Icon name="lock" size={26} /></span>
           <div className="serif">This board is private to the {board?.name ?? 'team'} team</div>
-          <div className="muted" style={{ fontSize: 13.5 }}>
+          <div className="muted" style={{ fontSize: 13.5, maxWidth: 520 }}>
             Team-level access control: only members allocated by the {board?.name ?? 'team'} lead{board?.leadName ? ` (${board.leadName})` : ''} can view or edit these tasks.
           </div>
         </div>
@@ -189,16 +224,24 @@ export default function BoardPage() {
         <SkeletonColumns showDone={showDone} />
       ) : (
         <>
-          {view.project.locked && <div className="note">This project is {view.project.status.toLowerCase()} — the board is read-only.</div>}
+          {view.project.locked && (
+            <div className="wk-banner is-warn"><Icon name="lock" size={16} /><span>This project is {view.project.status.toLowerCase()} — the board is read-only.</span></div>
+          )}
           {showDone && view.olderDoneCount > 0 && (
-            <div className="faint" style={{ fontSize: 13 }}>
-              Done shows the last {DONE_WINDOW_DAYS} days · {view.olderDoneCount} older done {view.olderDoneCount === 1 ? 'task is' : 'tasks are'} not shown here (search finds any task by its key; totals are on the{' '}
-              <Link to={`/projects/${view.project.id}`}>project page</Link>)
+            <div className="wk-hint">
+              <Icon name="history" size={14} />
+              <span>
+                Done shows the last {DONE_WINDOW_DAYS} days · {view.olderDoneCount} older done {view.olderDoneCount === 1 ? 'task is' : 'tasks are'} not shown here (search finds any task by its key; totals are on the{' '}
+                <Link to={`/projects/${view.project.id}`}>project page</Link>)
+              </span>
             </div>
           )}
           <Columns view={view} skewMs={skewMs} onMove={doMove} onOpen={(id) => setParam({ task: id })} />
           <div className="tb-footer">
-            Board members: {view.members.map((m) => `${m.name}${m.isLead ? ' (lead)' : ''}`).join(', ') || '—'} · you are signed in as {view.viewer.name}
+            <AvatarStack names={view.members.map((m) => m.name)} />
+            <span>
+              Board members: {view.members.map((m) => `${m.name}${m.isLead ? ' (lead)' : ''}`).join(', ') || '—'} · you are signed in as <b>{view.viewer.name}</b>
+            </span>
           </div>
         </>
       )}
@@ -235,21 +278,26 @@ function SkeletonColumns({ showDone }: { showDone: boolean }) {
   return (
     <div className="tb-board" aria-busy="true">
       {cols.map((s) => (
-        <div key={s} className="tb-col">
+        <div key={s} className="tb-col" style={colStyle(s)}>
           <ColumnHead status={s} label={TASK_STATUS_LABELS[s]} count={null} />
+          <div className="tb-skel" />
+          <div className="tb-skel short" />
         </div>
       ))}
     </div>
   );
 }
 
+const colStyle = (s: TaskStatusKey) => ({ '--sc': STATUS_COLOR[s] }) as CSSProperties;
+
 function ColumnHead({ status, label, count }: { status: TaskStatusKey; label: string; count: number | null }) {
   const timerCol = status === 'WIP';
   return (
     <div className={`tb-col-head${timerCol ? ' has-note' : ''}`}>
-      <span>{label}</span>
+      <span className="tb-col-dot" aria-hidden="true" />
+      <span className="tb-col-label">{label}</span>
       <span className="tb-count">{count ?? '–'}</span>
-      {timerCol && <span className="tb-note">timer runs here</span>}
+      {timerCol && <span className="tb-note"><Icon name="clock" size={12} />timer runs here</span>}
     </div>
   );
 }
@@ -266,6 +314,7 @@ function Columns({ view, skewMs, onMove, onOpen }: { view: BoardView; skewMs: nu
         return (
           <div
             key={col.status}
+            style={colStyle(col.status)}
             className={`tb-col${canDrop ? ' can-drop' : ''}${canDrop && over === col.status ? ' over' : ''}`}
             onDragOver={(e) => {
               if (!canDrop) return;
@@ -351,35 +400,45 @@ function Card({
       onKeyDown={(e) => e.key === 'Enter' && onOpen(k.id)}
     >
       <div className="tb-card-meta">
-        <span>{k.key}{k.moduleName ? ` · ${k.moduleName}` : ''}</span>
+        <span className="tb-card-key">
+          <span className="wk-key">{k.key}</span>
+          {k.moduleName && <span className="tb-module"><Icon name="layers" size={12} />{k.moduleName}</span>}
+        </span>
         {k.timer?.mine ? (
-          <span className="tb-rec" title="Your desktop tracker is timing this task">● REC</span>
+          <span className="tb-rec" title="Your desktop tracker is timing this task"><span className="tb-rec-dot" />REC</span>
         ) : k.gitMrUrl ? (
-          <span className="tb-mr" title={`Merge request${k.gitMrState ? ` · ${k.gitMrState}` : ''}`}>MR</span>
+          <span className="tb-mr" title={`Merge request${k.gitMrState ? ` · ${k.gitMrState}` : ''}`}><Icon name="gitMerge" size={12} />MR</span>
         ) : k.gitSyncStatus === 'FAILED' ? (
           <Tag tone="danger">Git</Tag>
         ) : null}
       </div>
       <div className="tb-card-title">{k.title}</div>
       <div className="tb-card-row">
-        <span className="tb-assignee">{k.assigneeShort}</span>
-        {k.overdue ? <span className="tb-chip is-overdue">Overdue</span> : k.dueDate ? <span className="tb-chip">Due {dueLabel(k.dueDate)}</span> : null}
-        {k.estimatedMinutes ? <span className="tb-chip">{formatEstimate(k.estimatedMinutes)}</span> : null}
+        <span className="tb-assignee">
+          {k.assigneeShort && k.assigneeShort !== 'Unassigned' ? <Person name={k.assigneeShort} size={24} /> : <span className="tb-unassigned"><Icon name="user" size={13} />{k.assigneeShort}</span>}
+        </span>
+        {k.overdue ? (
+          <span className="tb-chip is-overdue"><Icon name="alert" size={12} />Overdue</span>
+        ) : k.dueDate ? (
+          <span className="tb-chip"><Icon name="calendar" size={12} />Due {dueLabel(k.dueDate)}</span>
+        ) : null}
+        {k.estimatedMinutes ? <span className="tb-chip"><Icon name="hourglass" size={12} />{formatEstimate(k.estimatedMinutes)}</span> : null}
       </div>
       {showsProgress(k) && <CardProgress card={k} skewMs={skewMs} />}
       {(canBack || canForward) && (
         <div className="tb-moves" onClick={stop} onKeyDown={stop}>
           {canBack && (
-            <button className="tb-link" aria-label={`Move back to ${TASK_STATUS_LABELS[back!]}`} title={`Back to ${TASK_STATUS_LABELS[back!]}`} onClick={() => onMove(k, back!)}>
-              ←
+            <button className="tb-move tb-move-back" aria-label={`Move back to ${TASK_STATUS_LABELS[back!]}`} title={`Back to ${TASK_STATUS_LABELS[back!]}`} onClick={() => onMove(k, back!)}>
+              <Icon name="arrowLeft" size={14} />
             </button>
           )}
           {canForward ? (
-            <button className="tb-link" onClick={() => onMove(k, forward!)}>
-              {k.status === 'QA' ? 'Pass QA · move to Done →' : `Move to ${TASK_STATUS_LABELS[forward!]} →`}
+            <button className="tb-move tb-move-fwd" onClick={() => onMove(k, forward!)}>
+              {k.status === 'QA' ? 'Pass QA · move to Done' : `Move to ${TASK_STATUS_LABELS[forward!]}`}
+              <Icon name={k.status === 'QA' ? 'check' : 'arrowRight'} size={14} />
             </button>
           ) : k.status === 'QA' ? (
-            <span className="faint" style={{ fontSize: 12 }}>Waiting for QA</span>
+            <span className="tb-waiting"><Icon name="hourglass" size={12} />Waiting for QA</span>
           ) : null}
         </div>
       )}
@@ -398,7 +457,10 @@ function CardProgress({ card, skewMs }: { card: TaskCard; skewMs: number }) {
         <span className="tnum">
           {formatSpent(spent)} / {card.estimatedMinutes ? formatEstimate(card.estimatedMinutes) : 'no estimate'}
         </span>
-        <span className={card.timer ? 'tb-running' : undefined}>{timerStateLabel(card)}</span>
+        <span className={`tb-state${card.timer ? ' tb-running' : ''}`}>
+          <Icon name={card.timer ? 'play' : 'pause'} size={11} />
+          {timerStateLabel(card)}
+        </span>
       </div>
       <div className={`tb-bar${over ? ' is-over' : ''}`} role="progressbar" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100}>
         <span style={{ width: `${pct}%` }} />
@@ -432,36 +494,54 @@ function MembersDialog({ projectId, departmentId, onClose }: { projectId: string
   const revoke = useAction((employeeId: string) => workApi.revoke(projectId, departmentId, employeeId), { success: (r) => r.message, invalidate: inv });
   const d = q.data;
   return (
-    <Modal title={d ? `${d.department} board members` : 'Board members'} onClose={onClose} actions={<button className="btn btn-secondary" onClick={onClose}>Done</button>}>
+    <Modal
+      title={<DialogTitle icon="users">{d ? `${d.department} board members` : 'Board members'}</DialogTitle>}
+      onClose={onClose}
+      actions={<button className="btn btn-secondary" onClick={onClose}><Icon name="check" size={15} />Done</button>}
+    >
       {q.isLoading ? (
         <Loading />
       ) : q.error || !d ? (
         <ErrorBlock error={q.error} />
       ) : (
-        <div className="stack" style={{ gap: 10 }}>
-          <p className="faint" style={{ margin: 0, fontSize: 13 }}>
-            Only people allocated by the {d.department} lead{d.leadName ? ` (${d.leadName})` : ''} can view or edit this board. Managers see every board.
-          </p>
-          <div>
-            {d.leadName && <div className="list-row"><span>{d.leadName}</span><Tag tone="accent">Lead</Tag></div>}
+        <div className="stack" style={{ gap: 12 }}>
+          <div className="wk-hint">
+            <Icon name="shield" size={14} />
+            <span>Only people allocated by the {d.department} lead{d.leadName ? ` (${d.leadName})` : ''} can view or edit this board. Managers see every board.</span>
+          </div>
+          <div className="wk-people">
+            {d.leadName && (
+              <div className="wk-people-row">
+                <Person name={d.leadName} size={32} />
+                <span className="wk-lead-badge"><Icon name="star" size={12} />Lead</span>
+              </div>
+            )}
             {d.members.map((m) => (
-              <div key={m.employeeId} className="list-row" style={{ alignItems: 'center' }}>
-                <span>
-                  {m.name}
-                  <span className="faint" style={{ fontSize: 12 }}>{m.designation ? ` · ${m.designation}` : ''}{m.allocatedBy ? ` · added by ${m.allocatedBy}` : ''}</span>
-                </span>
-                {d.canAllocate && <button className="btn btn-ghost btn-sm" disabled={revoke.isPending} onClick={() => revoke.mutate(m.employeeId)}>Remove</button>}
+              <div key={m.employeeId} className="wk-people-row">
+                <Person
+                  name={m.name}
+                  size={32}
+                  sub={(m.designation || m.allocatedBy) && <>{m.designation ?? ''}{m.designation && m.allocatedBy ? ' · ' : ''}{m.allocatedBy ? `added by ${m.allocatedBy}` : ''}</>}
+                />
+                {d.canAllocate && (
+                  <button className="btn btn-ghost btn-sm wk-danger-ghost" disabled={revoke.isPending} onClick={() => revoke.mutate(m.employeeId)}>
+                    <Icon name="trash" size={14} />Remove
+                  </button>
+                )}
               </div>
             ))}
             {!d.members.length && <Empty>No one allocated yet.</Empty>}
           </div>
           {d.canAllocate && (
-            <div className="wk-inline-form">
-              <select className="input" value={emp} onChange={(e) => setEmp(e.target.value)} style={{ flex: 1 }}>
+            <div className="wk-addbar">
+              <span className="wk-addbar-ic" aria-hidden="true"><Icon name="userPlus" size={16} /></span>
+              <select className="input" value={emp} onChange={(e) => setEmp(e.target.value)}>
                 <option value="">Allocate a person…</option>
                 {d.candidates.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
               </select>
-              <button className="btn btn-primary" disabled={!emp || allocate.isPending} onClick={() => allocate.mutate(undefined)}>Allocate</button>
+              <button className="btn btn-primary" disabled={!emp || allocate.isPending} onClick={() => allocate.mutate(undefined)}>
+                <Icon name="plus" size={15} />Allocate
+              </button>
             </div>
           )}
         </div>

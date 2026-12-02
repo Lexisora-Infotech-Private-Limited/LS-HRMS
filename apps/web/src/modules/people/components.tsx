@@ -3,7 +3,9 @@ import { PEOPLE_BLOOD_GROUPS, PEOPLE_EMPLOYMENT_TYPE_LABELS, PEOPLE_EMPLOYMENT_T
 import { authUrl } from '@/lib/api';
 import { useAction } from '@/lib/query';
 import { FormModal, type FieldDef, type FormValues } from '@/components/form';
+import { Icon } from '@/components/icons';
 import { opts, useLookups } from '@/components/lookups';
+import { DialogTitle } from '@/components/premium';
 import { DataTable, type Column } from '@/components/table';
 import { Modal, Tag, type Tone } from '@/components/ui';
 import { peopleApi, peopleKeys } from './api';
@@ -129,11 +131,11 @@ export function VerifyButtons({ doc, invalidate }: { doc: { id: string; title: s
   const reject = useAction(() => peopleApi.verifyDoc(doc.id, 'REJECTED', reason), { success: `${doc.title} rejected · employee notified`, invalidate: inv, onSuccess: () => setRejecting(false) });
   return (
     <span className="row" style={{ gap: 6 }} onClick={(e) => e.stopPropagation()}>
-      <button className="btn btn-secondary btn-sm" disabled={verify.isPending} onClick={() => verify.mutate(undefined)}>Verify</button>
-      <button className="btn btn-ghost btn-sm" onClick={() => setRejecting(true)}>Reject</button>
+      <button className="btn btn-secondary btn-sm" disabled={verify.isPending} onClick={() => verify.mutate(undefined)}><Icon name="check" size={14} />Verify</button>
+      <button className="btn btn-ghost btn-sm" onClick={() => setRejecting(true)}><Icon name="x" size={14} />Reject</button>
       {rejecting && (
         <Modal
-          title={`Reject ${doc.title}`}
+          title={<DialogTitle icon="xCircle">{`Reject ${doc.title}`}</DialogTitle>}
           onClose={() => setRejecting(false)}
           actions={
             <>

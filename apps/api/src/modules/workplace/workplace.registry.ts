@@ -73,6 +73,10 @@ export class WorkplaceRegistry implements OnModuleInit {
       await this.notices.syncRecipientsFor(p.employeeId);
       await this.policies.materializeForEmployee(p.employeeId);
     });
+    // New joiners get a "Welcome to the team" post on the company feed.
+    this.events.on('employee.created', async (p: { employeeId?: string }) => {
+      if (p.employeeId) await this.feed.welcomeNewJoiner(p.employeeId);
+    });
     this.events.on('employee.statusChanged', async (p: { employeeId?: string; to?: string }) => {
       if (!p.employeeId || !(p.to === 'ACTIVE' || p.to === 'NOTICE_PERIOD')) return;
       await this.notices.syncRecipientsFor(p.employeeId);

@@ -1,23 +1,26 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
-import type { FeedComment, FeedListResponse, FeedPostView } from '@lexisora/shared';
+import { FEED_REACTION_EMOJI, FEED_REACTION_LABEL, FEED_REACTIONS, POLL_MAX_OPTIONS } from '@lexisora/shared';
+import type { FEED_KINDS, FeedComment, FeedListResponse, FeedPoll, FeedPostView, FeedReaction } from '@lexisora/shared';
 import { download } from '@/lib/api';
 import { useCan } from '@/lib/auth';
 import { useAction } from '@/lib/query';
 import { onRealtime } from '@/lib/socket';
 import { useToast } from '@/lib/toast';
-import { ConfirmDialog, Empty, ErrorBlock, Loading, Modal, Tag } from '@/components/ui';
-import { ago, withFileTokens, wpApi, wpKeys } from '../api';
+import { ConfirmDialog, Empty, ErrorBlock, Loading, Modal } from '@/components/ui';
+import { Icon, IconTile, type IconName } from '@/components/icons';
+import { ago, dayMonthTime, fromLocalInput, toLocalInput, withFileTokens, wpApi, wpKeys } from '../api';
 import { htmlText, RichTextEditor, SafeHtml } from '../components/RichText';
 import '../workplace.css';
 
 const PAGE = 10;
 const TOOLS = ['B', 'I', 'H2', 'Link', 'Image', 'List'] as const;
-const KINDS: { value: 'BLOG' | 'MILESTONE' | 'UPDATE'; label: string }[] = [
+const KINDS: { value: 'BLOG' | 'MILESTONE' | 'UPDATE' | 'POLL'; label: string }[] = [
   { value: 'BLOG', label: 'Blog' },
   { value: 'MILESTONE', label: 'Milestone' },
   { value: 'UPDATE', label: 'Update' },
+  { value: 'POLL', label: 'Poll' },
 ];
 type Kind = (typeof KINDS)[number]['value'];
 type FeedPages = InfiniteData<FeedListResponse, number>;
@@ -29,10 +32,11 @@ export default function FeedPage() {
   const [params, setParams] = useSearchParams();
   const focusId = params.get('post');
   const canPublish = can('feed.publish');
+  const [kind, setKind] = useState<FilterKind>('ALL');
 
   const feed = useInfiniteQuery({
-    queryKey: [...wpKeys.feed, 'list'],
-    queryFn: ({ pageParam }) => wpApi.feed({ page: pageParam, pageSize: PAGE }),
+    queryKey: [...wpKeys.feed, 'list', kind],
+    queryFn: ({ pageParam }) => wpApi.feed({ page: pageParam, pageSize: PAGE, ...(kind !== 'ALL' ? { kind } : {}) }),
     initialPageParam: 1,
     getNextPageParam: (last) => (last.page * last.pageSize < last.total ? last.page + 1 : undefined),
   });
@@ -48,6 +52,8 @@ export default function FeedPage() {
     [qc],
   );
   useEffect(() => onRealtime<{ postId: string; commentCount?: number }>('feed:comment', (e) => patchPost(qc, e.postId, { commentCount: e.commentCount })), [qc]);
+  useEffect(() => onRealtime<{ postId: string; reactions?: FeedPostView['reactions'] }>('feed:react', (e) => patchPost(qc, e.postId, { reactions: e.reactions })), [qc]);
+  useEffect(() => onRealtime('feed:poll', () => void qc.invalidateQueries({ queryKey: [...wpKeys.feed, 'list'] })), [qc]);
 
   // Deep link (?post=…): scroll the post into view once loaded.
   useEffect(() => {
@@ -70,9 +76,33 @@ export default function FeedPage() {
   }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
 
   return (
-    <div data-screen-label="Company feed" className="wp-feed">
+    <div data-screen-label="Company feed" className="wp-feed fd">
       <div className="stack" style={{ gap: 16 }}>
-        <h2 style={{ margin: 0 }}>Company feed</h2>
+        <section className="phero fd-hero">
+          <svg className="phero-art" viewBox="0 0 220 180" aria-hidden="true">
+            <g fill="none" stroke="currentColor" strokeWidth="1.2">
+              <circle cx="150" cy="70" r="38" />
+              <circle cx="150" cy="70" r="66" />
+              <circle cx="150" cy="70" r="94" strokeDasharray="3 6" />
+            </g>
+          </svg>
+          <div className="phero-main">
+            <span className="phero-ic" aria-hidden="true">
+              <Icon name="feed" size={26} />
+            </span>
+            <div className="phero-text">
+              <h2>Company feed</h2>
+            </div>
+          </div>
+        </section>
+        <div className="ptabs" role="tablist" aria-label="Filter the feed">
+          {FILTERS.map((f) => (
+            <button key={f.value} type="button" role="tab" aria-selected={kind === f.value} className={`ptab${kind === f.value ? ' on' : ''}`} onClick={() => setKind(f.value)}>
+              <Icon name={f.icon} size={15} />
+              <span>{f.label}</span>
+            </button>
+          ))}
+        </div>
         {canPublish && <Composer drafts={feed.data?.pages[0]?.drafts ?? 0} />}
         {feed.error && <ErrorBlock error={feed.error} retry={() => void feed.refetch()} />}
         {feed.isLoading && <Loading />}
@@ -99,7 +129,7 @@ export default function FeedPage() {
         {posts.map((p) => (
           <PostCard key={p.id} p={p} highlight={p.id === focusId} />
         ))}
-        {feed.data && !posts.length && <Empty>Nothing on the feed yet{canPublish ? ' — write the first post above.' : '.'}</Empty>}
+        {feed.data && !posts.length && (kind === 'ALL' ? <Empty>Nothing on the feed yet{canPublish ? ' — write the first post above.' : '.'}</Empty> : <Empty>No {FILTERS.find((f) => f.value === kind)?.label.toLowerCase()} posts yet.</Empty>)}
         <div ref={sentinel} />
         {feed.hasNextPage && (
           <button className="btn btn-secondary" style={{ alignSelf: 'center' }} disabled={feed.isFetchingNextPage} onClick={() => void feed.fetchNextPage()}>
@@ -112,10 +142,60 @@ export default function FeedPage() {
   );
 }
 
-function patchPost(qc: ReturnType<typeof useQueryClient>, postId: string, patch: Partial<Pick<FeedPostView, 'likeCount' | 'commentCount' | 'liked'>>) {
+/** Patch one post in every cached feed list (each filter has its own list). */
+function patchPost(qc: ReturnType<typeof useQueryClient>, postId: string, patch: Partial<Pick<FeedPostView, 'likeCount' | 'commentCount' | 'liked' | 'reactions' | 'myReactions' | 'poll'>>) {
   const clean = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
-  qc.setQueryData<FeedPages>([...wpKeys.feed, 'list'], (d) =>
+  qc.setQueriesData<FeedPages>({ queryKey: [...wpKeys.feed, 'list'] }, (d) =>
     d ? { ...d, pages: d.pages.map((pg) => ({ ...pg, items: pg.items.map((p) => (p.id === postId ? { ...p, ...clean } : p)) })) } : d,
+  );
+}
+
+type FilterKind = 'ALL' | (typeof FEED_KINDS)[number];
+const FILTERS: { value: FilterKind; label: string; icon: IconName }[] = [
+  { value: 'ALL', label: 'All', icon: 'layers' },
+  { value: 'BLOG', label: 'Blog', icon: 'book' },
+  { value: 'MILESTONE', label: 'Milestone', icon: 'flag' },
+  { value: 'UPDATE', label: 'Update', icon: 'megaphone' },
+  { value: 'EOTM', label: 'Employee of the month', icon: 'trophy' },
+  { value: 'KUDOS', label: 'Kudos', icon: 'award' },
+  { value: 'POLL', label: 'Poll', icon: 'checkCircle' },
+  { value: 'WELCOME', label: 'Welcome', icon: 'userPlus' },
+];
+/** Kind badge on a post: icon + colour family (k-*). */
+const KIND_ICON: Record<string, IconName> = { BLOG: 'book', MILESTONE: 'flag', UPDATE: 'megaphone', EOTM: 'trophy', KUDOS: 'award', POLL: 'checkCircle', WELCOME: 'userPlus' };
+
+/** Kudos badge emblem by badge name (Star Coder, Bug Hunter, Team Player, Rising Star; anything else gets a ribbon). */
+function badgeStyle(name: string): { icon: IconName; cls: string } {
+  const n = name.toLowerCase();
+  if (n.includes('coder') || n.includes('code')) return { icon: 'code', cls: 'b-coder' };
+  if (n.includes('bug')) return { icon: 'bug', cls: 'b-bug' };
+  if (n.includes('team')) return { icon: 'users', cls: 'b-team' };
+  if (n.includes('rising') || n.includes('star')) return { icon: 'rocket', cls: 'b-rising' };
+  return { icon: 'award', cls: 'b-default' };
+}
+
+/** Gold medal on a ribbon (Employee of the month). */
+function Medal({ size = 64 }: { size?: number }) {
+  return (
+    <svg className="fd-medal" width={size} height={size} viewBox="0 0 64 64" aria-hidden="true">
+      <defs>
+        <linearGradient id="fdGold" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#fde68a" />
+          <stop offset=".5" stopColor="#f59e0b" />
+          <stop offset="1" stopColor="#b45309" />
+        </linearGradient>
+        <linearGradient id="fdRib" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#2563eb" />
+          <stop offset="1" stopColor="#1e3a8a" />
+        </linearGradient>
+      </defs>
+      <path d="M18 2h10l6 20h-10z" fill="url(#fdRib)" />
+      <path d="M46 2H36l-6 20h10z" fill="#dc2626" />
+      <path d="M36 2h10l-2 6h-10z" fill="#b91c1c" opacity=".6" />
+      <circle cx="32" cy="40" r="20" fill="url(#fdGold)" />
+      <circle cx="32" cy="40" r="15" fill="none" stroke="#fff7d6" strokeWidth="1.5" opacity=".8" />
+      <path d="m32 30 3 6.2 6.8 1-4.9 4.8 1.2 6.7L32 45.5l-6.1 3.2 1.2-6.7-4.9-4.8 6.8-1z" fill="#fff7d6" />
+    </svg>
   );
 }
 
@@ -124,53 +204,140 @@ function patchPost(qc: ReturnType<typeof useQueryClient>, postId: string, patch:
 function FeedSidebarPanel() {
   const can = useCan();
   const { data } = useQuery({ queryKey: wpKeys.feedSidebar, queryFn: wpApi.feedSidebar });
+  const cel = useQuery({ queryKey: wpKeys.celebrations, queryFn: () => wpApi.celebrations(14) });
+  const events = useQuery({ queryKey: [...wpKeys.events, 30], queryFn: () => wpApi.events(30) });
+  const upcoming = (events.data ?? []).filter((e) => !e.cancelled).slice(0, 4);
   return (
-    <aside className="stack wp-feed-side" style={{ gap: 12 }}>
-      <h4 style={{ margin: 0 }}>Employee of the month</h4>
-      {data?.eotm ? (
-        <div className="card">
-          <div className="card-kicker">{data.eotm.month}</div>
-          <div className="card-title">{data.eotm.name}</div>
-          <div className="card-body">{data.eotm.citation}</div>
+    <aside className="stack wp-feed-side fd-side" style={{ gap: 16 }}>
+      <section className={`fd-eotm-card${data?.eotm ? '' : ' empty'}`}>
+        <div className="fd-side-h">
+          <Icon name="trophy" size={16} />
+          <span>Employee of the month</span>
         </div>
-      ) : (
-        <div className="card">
-          <div className="card-body">{data ? 'Not announced yet this month.' : '…'}</div>
-          {data?.lastEotm && (
-            <div className="faint" style={{ fontSize: 12.5, marginTop: 4 }}>
-              Last: {data.lastEotm.name} · {data.lastEotm.month}
+        {data?.eotm ? (
+          <div className="fd-eotm-body">
+            <Medal size={70} />
+            <div>
+              <div className="fd-eotm-month">{data.eotm.month}</div>
+              <div className="fd-eotm-name">{data.eotm.name}</div>
             </div>
-          )}
+            <p className="fd-eotm-cite">{data.eotm.citation}</p>
+          </div>
+        ) : (
+          <div className="fd-eotm-body">
+            <div className="db-muted">{data ? 'Not announced yet this month.' : '…'}</div>
+            {data?.lastEotm && (
+              <div className="faint" style={{ fontSize: 12.5 }}>
+                Last: {data.lastEotm.name} · {data.lastEotm.month}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
+      <section className="pcard fd-side-card">
+        <div className="pcard-h">
+          <IconTile name="award" size={30} />
+          <h3>Kudos this week</h3>
         </div>
-      )}
-      <h4 style={{ margin: '6px 0 0' }}>Kudos this week</h4>
-      <div>
-        {(data?.kudosThisWeek ?? []).map((k) => (
-          <Link key={k.id} to="/kudos" className="wp-side-row">
-            {k.text}
+        {!!data?.kudosThisWeek.length && (
+          <ul className="fd-kudos-list">
+            {data.kudosThisWeek.map((k) => {
+              const b = badgeStyle(k.text);
+              return (
+                <li key={k.id}>
+                  <Link to="/kudos" className="fd-kudos-row">
+                    <span className={`fd-emblem sm ${b.cls}`} aria-hidden="true">
+                      <Icon name={b.icon} size={14} />
+                    </span>
+                    <span>{k.text}</span>
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {data && !data.kudosThisWeek.length && <div className="db-muted">No kudos yet this week.</div>}
+        {can('kudos.give') && (
+          <Link to="/kudos?give=1" className="btn btn-soft db-wide">
+            <Icon name="award" size={15} />
+            Give kudos
           </Link>
-        ))}
-        {data && !data.kudosThisWeek.length && <div className="wp-side-row faint">No kudos yet this week.</div>}
-      </div>
-      {can('kudos.give') && (
-        <Link to="/kudos?give=1" className="wp-link">
-          Give kudos
-        </Link>
-      )}
+        )}
+      </section>
+
+      <section className="pcard fd-side-card db-party">
+        <div className="pcard-h">
+          <IconTile name="cake" size={30} />
+          <h3>Birthdays &amp; anniversaries</h3>
+        </div>
+        {!!cel.data?.length && (
+          <ul className="db-events">
+            {cel.data.slice(0, 5).map((c) => (
+              <li key={c.id} className="db-event">
+                <span className={`db-event-ic k-${c.kind.toLowerCase()}`}>
+                  <Icon name={c.kind === 'ANNIVERSARY' ? 'award' : c.kind === 'BIRTHDAY' ? 'cake' : 'calendar'} size={16} />
+                </span>
+                <span className="db-event-what">{c.what}</span>
+                <span className="db-event-when">{c.when}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        {cel.data && !cel.data.length && <div className="db-muted">None in the next two weeks.</div>}
+      </section>
+
+      <section className="pcard fd-side-card">
+        <div className="pcard-h">
+          <IconTile name="calendar" size={30} />
+          <h3>Upcoming events</h3>
+          <Link to="/notices?tab=events" className="db-pill-link end">
+            See all
+            <Icon name="arrowRight" size={13} />
+          </Link>
+        </div>
+        {!!upcoming.length && (
+          <ul className="fd-events">
+            {upcoming.map((e) => (
+              <li key={e.id}>
+                <span className="fd-ev-ic" aria-hidden="true">
+                  <Icon name="calendar" size={15} />
+                </span>
+                <span className="fd-ev-main">
+                  <span className="fd-ev-title">{e.title}</span>
+                  <span className="fd-ev-when">{e.when}{e.location ? ` · ${e.location}` : ''}</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+        {events.data && !upcoming.length && <div className="db-muted">No events in the next 30 days.</div>}
+      </section>
     </aside>
   );
 }
 
 // ── Composer ───────────────────────────────────────────────────────────────
 
-type Draft = { id: string | null; title: string; kind: Kind; bodyHtml: string };
-const EMPTY: Draft = { id: null, title: '', kind: 'BLOG', bodyHtml: '' };
+type Draft = { id: string | null; title: string; kind: Kind; bodyHtml: string; pollOptions: string[]; pollClosesAt: string };
+const EMPTY: Draft = { id: null, title: '', kind: 'BLOG', bodyHtml: '', pollOptions: ['', ''], pollClosesAt: '' };
+/** Draft fields from a saved post (poll choices and closing time when it is a poll). */
+const draftOf = (p: FeedPostView): Draft => ({
+  id: p.id,
+  title: p.title,
+  kind: (p.kind as Kind) ?? 'BLOG',
+  bodyHtml: withFileTokens(p.bodyHtml),
+  pollOptions: p.poll?.options.length ? p.poll.options.map((o) => o.label) : ['', ''],
+  pollClosesAt: p.poll?.closesAt ? toLocalInput(p.poll.closesAt) : '',
+});
 
 /** New post / draft editor (and edit-in-place for published posts when `editing` is set). */
 function Composer({ drafts, editing, onDone }: { drafts: number; editing?: FeedPostView; onDone?: () => void }) {
   const qc = useQueryClient();
   const { toast, toastError } = useToast();
-  const [d, setD] = useState<Draft>(() => (editing ? { id: editing.id, title: editing.title, kind: (editing.kind as Kind) ?? 'BLOG', bodyHtml: withFileTokens(editing.bodyHtml) } : EMPTY));
+  const [d, setD] = useState<Draft>(() => (editing ? draftOf(editing) : EMPTY));
+  // Choices are locked once people have voted (votes point at them).
+  const pollLocked = !!editing?.poll && editing.poll.totalVotes > 0;
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState<'draft' | 'publish' | null>(null);
   const [menu, setMenu] = useState(false);
@@ -185,15 +352,28 @@ function Composer({ drafts, editing, onDone }: { drafts: number; editing?: FeedP
     setDirty(true);
   };
   const empty = !d.title.trim() && !htmlText(d.bodyHtml);
-  const payload = (action: 'draft' | 'publish') => ({ title: d.title.trim(), kind: d.kind, bodyHtml: d.bodyHtml, coverFileId: null, action });
+  const poll = d.kind === 'POLL';
+  const choices = d.pollOptions.map((x) => x.trim()).filter(Boolean);
+  const payload = (action: 'draft' | 'publish') => ({
+    title: d.title.trim(),
+    kind: d.kind,
+    bodyHtml: d.bodyHtml,
+    coverFileId: null,
+    action,
+    ...(poll ? { pollOptions: choices, pollClosesAt: fromLocalInput(d.pollClosesAt) ?? null } : {}),
+  });
 
   async function save(action: 'draft' | 'publish', silent = false) {
     if (!d.title.trim()) {
-      if (!silent) toastError(new Error('Add a title first'));
+      if (!silent) toastError(new Error(poll ? 'Write the question first' : 'Add a title first'));
       return;
     }
-    if (action === 'publish' && !htmlText(d.bodyHtml) && !/<img/i.test(d.bodyHtml)) {
+    if (action === 'publish' && !poll && !htmlText(d.bodyHtml) && !/<img/i.test(d.bodyHtml)) {
       toastError(new Error('Write something before publishing'));
+      return;
+    }
+    if ((action === 'publish' || live) && poll && !pollLocked && choices.length < 2) {
+      if (!silent) toastError(new Error('Add at least two choices to the poll'));
       return;
     }
     setBusy(action);
@@ -240,7 +420,7 @@ function Composer({ drafts, editing, onDone }: { drafts: number; editing?: FeedP
     setMenu(false);
     try {
       const p = await wpApi.post(id);
-      setD({ id: p.id, title: p.title, kind: (p.kind as Kind) ?? 'BLOG', bodyHtml: withFileTokens(p.bodyHtml) });
+      setD(draftOf(p));
       setEditorKey((k) => k + 1);
       setDirty(false);
       setAutosaved(null);
@@ -262,9 +442,16 @@ function Composer({ drafts, editing, onDone }: { drafts: number; editing?: FeedP
   return (
     <div className={live ? 'stack' : 'card wp-composer'} style={{ gap: 10 }}>
       <div className="wp-composer-head">
-        <input className="input" placeholder="Title" aria-label="Title" maxLength={150} value={d.title} onChange={(e) => set({ title: e.target.value })} />
-        <select className="input" aria-label="Kind" value={d.kind} onChange={(e) => set({ kind: e.target.value as Kind })} style={{ width: 'auto' }}>
-          {KINDS.map((k) => (
+        <input className="input" placeholder={poll ? 'Ask a question' : 'Title'} aria-label={poll ? 'Question' : 'Title'} maxLength={150} value={d.title} onChange={(e) => set({ title: e.target.value })} />
+        <select
+          className="input"
+          aria-label="Kind"
+          value={d.kind}
+          disabled={live && (editing?.kind === 'POLL' || false)}
+          onChange={(e) => set({ kind: e.target.value as Kind })}
+          style={{ width: 'auto' }}
+        >
+          {KINDS.filter((k) => !live || (editing?.kind === 'POLL') === (k.value === 'POLL')).map((k) => (
             <option key={k.value} value={k.value}>
               {k.label}
             </option>
@@ -292,7 +479,56 @@ function Composer({ drafts, editing, onDone }: { drafts: number; editing?: FeedP
           </div>
         )}
       </div>
-      <RichTextEditor key={editorKey} value={d.bodyHtml} onChange={(html) => set({ bodyHtml: html })} placeholder="Write a blog post, milestone or update…" tools={[...TOOLS]} minHeight={70} variant="plain" />
+      <RichTextEditor
+        key={editorKey}
+        value={d.bodyHtml}
+        onChange={(html) => set({ bodyHtml: html })}
+        placeholder={poll ? 'Add some context for the poll (optional)…' : 'Write a blog post, milestone or update…'}
+        tools={[...TOOLS]}
+        minHeight={poll ? 40 : 70}
+        variant="plain"
+      />
+      {poll && (
+        <div className="fd-poll-edit">
+          <div className="fd-poll-edit-h">
+            <Icon name="checkCircle" size={15} />
+            <span>Choices</span>
+            {pollLocked && <span className="faint">People have voted — the choices can’t be changed any more.</span>}
+          </div>
+          {d.pollOptions.map((o, i) => (
+            <div key={i} className="fd-poll-edit-row">
+              <span className="fd-poll-edit-n">{i + 1}</span>
+              <input
+                className="input"
+                placeholder={`Choice ${i + 1}`}
+                aria-label={`Choice ${i + 1}`}
+                maxLength={100}
+                value={o}
+                disabled={pollLocked}
+                onChange={(e) => set({ pollOptions: d.pollOptions.map((x, j) => (j === i ? e.target.value : x)) })}
+              />
+              {!pollLocked && d.pollOptions.length > 2 && (
+                <button type="button" className="db-icon-btn danger" aria-label={`Remove choice ${i + 1}`} onClick={() => set({ pollOptions: d.pollOptions.filter((_, j) => j !== i) })}>
+                  <Icon name="xCircle" size={15} />
+                </button>
+              )}
+            </div>
+          ))}
+          <div className="fd-poll-edit-foot">
+            {!pollLocked && d.pollOptions.length < POLL_MAX_OPTIONS && (
+              <button type="button" className="btn btn-soft btn-sm" onClick={() => set({ pollOptions: [...d.pollOptions, ''] })}>
+                <Icon name="plus" size={14} />
+                Add choice
+              </button>
+            )}
+            <label className="fd-poll-close">
+              <Icon name="clock" size={14} />
+              <span>Closes</span>
+              <input type="datetime-local" className="input" value={d.pollClosesAt} onChange={(e) => set({ pollClosesAt: e.target.value })} aria-label="Poll closes at" />
+            </label>
+          </div>
+        </div>
+      )}
       <div className="row" style={{ justifyContent: 'flex-end', gap: 8 }}>
         {!live && autosaved && <span className="faint" style={{ fontSize: 12, marginRight: 'auto' }}>Draft autosaved {ago(autosaved)}</span>}
         {!live && d.id && (
@@ -369,32 +605,62 @@ function PostCard({ p, highlight }: { p: FeedPostView; highlight?: boolean }) {
   const pin = useAction((on: boolean) => wpApi.pinPost(p.id, on), { success: (_r, on) => (on ? 'Pinned to the top of the feed' : 'Unpinned'), invalidate: inv });
   const archive = useAction(() => wpApi.archivePost(p.id), { success: 'Post archived', invalidate: inv, onSuccess: () => setConfirmArchive(false) });
 
+  const { toast } = useToast();
+  async function copyLink() {
+    const url = `${window.location.origin}${window.location.pathname}?post=${p.id}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      toast('Link copied');
+    } catch {
+      toastError(new Error('Couldn’t copy the link'));
+    }
+  }
+  const eotm = p.kind === 'EOTM';
+  const kudos = p.kind === 'KUDOS' && p.kudos;
+  const badge = kudos ? badgeStyle(p.kudos!.badge) : null;
+
   return (
-    <article id={`post-${p.id}`} className={`wp-post${highlight ? ' wp-post-focus' : ''}${p.kind === 'KUDOS' ? ' wp-post-kudos' : ''}`}>
-      <div className="row" style={{ gap: 10, flexWrap: 'nowrap' }}>
-        <span className="wp-post-avatar">{p.author.initials}</span>
+    <article id={`post-${p.id}`} className={`wp-post fd-post k-${p.kind.toLowerCase()}${highlight ? ' wp-post-focus' : ''}${p.kind === 'KUDOS' ? ' wp-post-kudos' : ''}${p.pinned ? ' pinned' : ''}`}>
+      {eotm && (
+        <div className="fd-eotm-art" aria-hidden="true">
+          <Medal size={92} />
+        </div>
+      )}
+      <div className="fd-post-head">
+        <span className="fd-avatar">{p.author.initials}</span>
         <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ fontSize: 14 }}>{p.author.name}</div>
-          <div style={{ fontSize: 11.5 }} className="faint">
+          <div className="fd-author">{p.author.name}</div>
+          <div className="fd-meta">
             {p.author.meta}
             {p.editedAt && ' · edited'}
-            {p.pinned && ' · Pinned'}
+            {p.pinned && (
+              <span className="nb-chip pin">
+                <Icon name="pin" size={11} />
+                Pinned
+              </span>
+            )}
           </div>
         </div>
-        <Tag tone="accent">{p.kindLabel}</Tag>
+        <span className={`fd-kind k-${p.kind.toLowerCase()}`}>
+          <Icon name={KIND_ICON[p.kind] ?? 'feed'} size={13} />
+          {p.kindLabel}
+        </span>
         {p.canModerate && (
           <div className="wp-menu-anchor" style={{ alignSelf: 'center' }}>
-            <button className="btn btn-ghost btn-sm" aria-label="Post actions" onClick={() => setMenu((m) => !m)}>
+            <button className="db-icon-btn" aria-label="Post actions" onClick={() => setMenu((m) => !m)}>
               ⋯
             </button>
             {menu && (
-              <div className="menu" style={{ right: 0, left: 'auto' }} onMouseLeave={() => setMenu(false)}>
+              <div className="menu pmenu" style={{ right: 0, left: 'auto' }} onMouseLeave={() => setMenu(false)}>
                 <button
                   onClick={() => {
                     setMenu(false);
                     pin.mutate(!p.pinned);
                   }}
                 >
+                  <span className="pmenu-ic" aria-hidden="true">
+                    <Icon name="pin" size={15} />
+                  </span>
                   {p.pinned ? 'Unpin' : 'Pin to top'}
                 </button>
                 {p.canEdit && (
@@ -404,6 +670,9 @@ function PostCard({ p, highlight }: { p: FeedPostView; highlight?: boolean }) {
                       setEdit(true);
                     }}
                   >
+                    <span className="pmenu-ic" aria-hidden="true">
+                      <Icon name="pen" size={15} />
+                    </span>
                     Edit post
                   </button>
                 )}
@@ -413,6 +682,9 @@ function PostCard({ p, highlight }: { p: FeedPostView; highlight?: boolean }) {
                     setConfirmArchive(true);
                   }}
                 >
+                  <span className="pmenu-ic" aria-hidden="true">
+                    <Icon name="archive" size={15} />
+                  </span>
                   Archive
                 </button>
               </div>
@@ -420,24 +692,76 @@ function PostCard({ p, highlight }: { p: FeedPostView; highlight?: boolean }) {
           </div>
         )}
       </div>
-      <div className="wp-post-title">{p.title}</div>
-      <div className={`wp-post-body${long && !expanded ? ' clamped' : ''}`}>
+      {p.kind === 'WELCOME' && p.welcome && (
+        <div className="fd-welcome">
+          <span className="fd-welcome-av" aria-hidden="true">
+            {p.welcome.name
+              .split(/\s+/)
+              .map((x) => x[0])
+              .slice(0, 2)
+              .join('')
+              .toUpperCase()}
+            <i className="fd-wave">👋</i>
+          </span>
+          <div className="fd-welcome-main">
+            <div className="fd-welcome-name">{p.welcome.name}</div>
+            <div className="fd-welcome-chips">
+              {p.welcome.designation && (
+                <span>
+                  <Icon name="briefcase" size={12} />
+                  {p.welcome.designation}
+                </span>
+              )}
+              {p.welcome.department && (
+                <span>
+                  <Icon name="building" size={12} />
+                  {p.welcome.department}
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+      {kudos && badge ? (
+        <div className={`fd-kudos ${badge.cls}`}>
+          <span className={`fd-emblem ${badge.cls}`} aria-hidden="true">
+            <Icon name={badge.icon} size={24} />
+            <i className="fd-emblem-star">
+              <Icon name="star" size={11} />
+            </i>
+          </span>
+          <div className="fd-kudos-title">{p.title}</div>
+        </div>
+      ) : (
+        <div className={`wp-post-title fd-title${eotm ? ' eotm' : ''}`}>{p.title}</div>
+      )}
+      <div className={`wp-post-body fd-body${long && !expanded ? ' clamped' : ''}`}>
         <SafeHtml html={html} />
       </div>
       {long && (
-        <button className="wp-link" style={{ alignSelf: 'flex-start' }} onClick={() => setExpanded((x) => !x)}>
+        <button className="db-more" style={{ alignSelf: 'flex-start' }} onClick={() => setExpanded((x) => !x)}>
           {expanded ? 'Show less' : 'Read more'}
+          <Icon name={expanded ? 'chevronDown' : 'arrowRight'} size={13} className={expanded ? 'fd-up' : undefined} />
         </button>
       )}
-      <div className="row" style={{ gap: 16, fontSize: 13 }}>
-        <button className="wp-link" aria-pressed={liked} onClick={() => void toggleLike()}>
+      {p.poll && <PollBlock p={p} poll={p.poll} />}
+      <div className="fd-actions">
+        <button className={`fd-act like${liked ? ' on' : ''}`} aria-pressed={liked} onClick={() => void toggleLike()}>
+          <Icon name="heart" size={15} />
           {liked ? 'Liked' : 'Like'} · {likes}
         </button>
-        <button className="wp-link wp-link-plain" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        <Reactions p={p} />
+        <button className={`fd-act${open ? ' on' : ''}`} aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+          <Icon name="chat" size={15} />
           {p.commentCount} comment{p.commentCount === 1 ? '' : 's'}
         </button>
+        <button className="fd-act" onClick={() => void copyLink()}>
+          <Icon name="link" size={15} />
+          Copy link
+        </button>
         {p.certificateId && (
-          <button className="wp-link" onClick={() => void download(wpApi.certificatePdfPath(p.certificateId!)).catch(toastError)}>
+          <button className="fd-act gold" onClick={() => void download(wpApi.certificatePdfPath(p.certificateId!)).catch(toastError)}>
+            <Icon name="trophy" size={15} />
             Download certificate
           </button>
         )}
@@ -459,6 +783,131 @@ function PostCard({ p, highlight }: { p: FeedPostView; highlight?: boolean }) {
         />
       )}
     </article>
+  );
+}
+
+// ── Reactions (👏 🎉 💡) ─────────────────────────────────────────────────────
+
+function Reactions({ p }: { p: FeedPostView }) {
+  const qc = useQueryClient();
+  const { toastError } = useToast();
+  const [counts, setCounts] = useState(p.reactions);
+  const [mine, setMine] = useState<FeedReaction[]>(p.myReactions);
+  const [busy, setBusy] = useState<FeedReaction | null>(null);
+  useEffect(() => {
+    setCounts(p.reactions);
+    setMine(p.myReactions);
+  }, [p.reactions, p.myReactions]);
+
+  async function toggle(r: FeedReaction) {
+    if (busy) return;
+    const on = !mine.includes(r);
+    setBusy(r);
+    // Optimistic: flip mine and the count, then settle with the server's numbers.
+    setMine((m) => (on ? [...m, r] : m.filter((x) => x !== r)));
+    setCounts((c) => ({ ...c, [r]: Math.max(0, c[r] + (on ? 1 : -1)) }));
+    try {
+      const res = await wpApi.react(p.id, r, on);
+      setCounts(res.reactions);
+      setMine(res.myReactions);
+      patchPost(qc, p.id, { reactions: res.reactions, myReactions: res.myReactions });
+    } catch (e) {
+      setCounts(p.reactions);
+      setMine(p.myReactions);
+      toastError(e);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <span className="fd-reacts" role="group" aria-label="Reactions">
+      {FEED_REACTIONS.map((r) => {
+        const on = mine.includes(r);
+        return (
+          <button key={r} type="button" className={`fd-react${on ? ' on' : ''}`} aria-pressed={on} title={FEED_REACTION_LABEL[r]} aria-label={`${FEED_REACTION_LABEL[r]} · ${counts[r]}`} onClick={() => void toggle(r)}>
+            <span className="fd-emoji" aria-hidden="true">
+              {FEED_REACTION_EMOJI[r]}
+            </span>
+            {counts[r] > 0 && <span className="fd-react-n">{counts[r]}</span>}
+          </button>
+        );
+      })}
+    </span>
+  );
+}
+
+// ── Poll ───────────────────────────────────────────────────────────────────
+
+/** Choices before I vote; results (bars, %, my choice) once I've voted or the poll is closed. Changing my vote is allowed while open. */
+function PollBlock({ p, poll: initial }: { p: FeedPostView; poll: FeedPoll }) {
+  const qc = useQueryClient();
+  const { toastError } = useToast();
+  const [poll, setPoll] = useState(initial);
+  const [busy, setBusy] = useState<string | null>(null);
+  useEffect(() => setPoll(initial), [initial]);
+  const showResults = !!poll.myVote || poll.closed;
+
+  async function vote(optionId: string) {
+    if (busy || poll.closed || optionId === poll.myVote) return;
+    setBusy(optionId);
+    try {
+      const next = await wpApi.vote(p.id, optionId);
+      setPoll(next);
+      patchPost(qc, p.id, { poll: next });
+    } catch (e) {
+      toastError(e);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <div className={`fd-poll${poll.closed ? ' closed' : ''}`}>
+      <div className="fd-poll-list" role={showResults ? undefined : 'radiogroup'} aria-label={p.title}>
+        {poll.options.map((o) => {
+          const pct = poll.totalVotes ? Math.round((o.votes / poll.totalVotes) * 100) : 0;
+          const mine = poll.myVote === o.id;
+          return (
+            <button
+              key={o.id}
+              type="button"
+              className={`fd-poll-opt${showResults ? ' results' : ''}${mine ? ' mine' : ''}`}
+              disabled={poll.closed || !!busy}
+              role={showResults ? undefined : 'radio'}
+              aria-checked={showResults ? undefined : mine}
+              onClick={() => void vote(o.id)}
+            >
+              {showResults && <i className="fd-poll-bar" style={{ width: `${pct}%` }} aria-hidden="true" />}
+              <span className="fd-poll-dot" aria-hidden="true">
+                {mine && <Icon name="checkCircle" size={16} />}
+              </span>
+              <span className="fd-poll-label">{o.label}</span>
+              {showResults && (
+                <span className="fd-poll-pct">
+                  {pct}% <small>· {o.votes}</small>
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+      <div className="fd-poll-foot">
+        <span>
+          <Icon name="users" size={13} />
+          {poll.totalVotes} vote{poll.totalVotes === 1 ? '' : 's'}
+        </span>
+        {poll.closed ? (
+          <span className="fd-poll-state closed">Poll closed</span>
+        ) : poll.closesAt ? (
+          <span>
+            <Icon name="clock" size={13} />
+            Closes {dayMonthTime(poll.closesAt)}
+          </span>
+        ) : null}
+        {!poll.closed && poll.myVote && <span className="fd-poll-state">You voted · tap another choice to change</span>}
+      </div>
+    </div>
   );
 }
 

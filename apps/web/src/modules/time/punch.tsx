@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { AttendanceToday, LatePrompt, PunchResult } from '@lexisora/shared';
 import { Modal } from '@/components/ui';
+import { Icon, IconTile, type IconName } from '@/components/icons';
 import { HttpError, api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { onRealtime } from '@/lib/socket';
@@ -12,6 +13,8 @@ import { requestIdlePermission } from './idle';
 // The dashboard's PunchCard uses time-* classes (timer, notes): load them with the card, not only
 // when an Attendance / Timesheet page happened to be opened first.
 import './time.css';
+// The Today card's look (db-today, round punch button) is shared with the dashboard.
+import '@/modules/workplace/workplace.css';
 
 /**
  * Punch controls owned by Time (ARCHITECTURE §8):
@@ -203,46 +206,95 @@ export function PunchButton() {
   const why = p.blocked || p.outElsewhere ? regionText(p.today.blockReason ?? (p.outElsewhere ? 'Punch out where you punched in' : 'Web punch is not allowed')) : undefined;
   return (
     <button
-      className={`btn btn-sm topbar-punch ${p.punchedIn ? 'btn-secondary' : 'btn-primary'}`}
+      className={`btn btn-sm topbar-punch tb-punch${p.punchedIn ? ' out' : ''}`}
       onClick={() => void p.toggle()}
       disabled={p.busy}
       aria-disabled={!!why}
       title={why ?? (p.punchedIn ? `Worked ${p.elapsed}` : `Shift ${p.today.shift.start} · late after ${p.today.late.lateAfter}`)}
     >
+      <Icon name={p.punchedIn ? 'logout' : 'login'} size={15} />
       {p.punchedIn ? `${p.label} · ${p.elapsed}` : p.label}
     </button>
   );
 }
 
 /** Dashboard "Today" card: state, live timer, shift + mode note, punch button. */
-export function PunchCard() {
+export function PunchCard({ showSource = false, compact = false }: { showSource?: boolean; compact?: boolean } = {}) {
   const p = usePunch();
   if (!p.enabled) return null;
   const t = p.today;
   const late = lateText(t);
+  // Compact (Attendance page): just the timer and the punch button, plus a reason when punching isn't possible.
+  if (compact)
+    return (
+      <section className="db-today compact" data-screen-label="Punch">
+        <div className="db-clock">{p.elapsed}</div>
+        {p.error && !t ? (
+          <div className="db-today-block">
+            Couldn't load today's attendance. <button className="btn btn-ghost btn-sm" style={{ color: '#fff' }} onClick={p.retry}>Retry</button>
+          </div>
+        ) : t && (p.blocked || p.outElsewhere) ? (
+          <div className="db-today-block">{regionText(t.blockReason ?? (p.outElsewhere ? 'Punch out where you punched in.' : 'Web punch is not allowed for you right now.'))}</div>
+        ) : (
+          <button type="button" className={`db-punch${p.punchedIn ? ' out' : ''}`} onClick={() => void p.toggle()} disabled={!t || p.busy}>
+            <span>
+              <Icon name="power" size={30} />
+              {p.busy ? 'Saving…' : p.label}
+            </span>
+          </button>
+        )}
+        {late && <div className="db-today-note">{late}{t?.late.reason ? ` · “${t.late.reason}”` : ''}</div>}
+      </section>
+    );
+  // Shift line as chips: "Shift 09:30 – 18:30", "late after 09:45", then each part of the mode note.
+  const chips: { icon: IconName; text: string }[] = t
+    ? [
+        { icon: 'clock', text: `Shift ${t.shift.start} – ${t.shift.end}` },
+        ...(t.late.workingDay ? [{ icon: 'alert' as IconName, text: `late after ${t.late.lateAfter}` }] : []),
+        ...t.modeNote
+          .split(' · ')
+          .filter(Boolean)
+          .map((text) => ({ icon: (/punch/i.test(text) ? 'globe' : 'mapPin') as IconName, text })),
+      ]
+    : [];
   return (
-    <div className="card" data-screen-label="Today">
-      <div className="card-kicker">Today</div>
-      <div className="card-title">{p.title}</div>
-      <div className="time-elapsed">{p.elapsed}</div>
-      {p.error && !t ? (
-        <div className="time-blocked">
-          Couldn't load today's attendance. <button className="btn btn-ghost btn-sm" onClick={p.retry}>Retry</button>
-        </div>
-      ) : (
-        <div className="card-meta">
-          {t ? `Shift ${t.shift.start} – ${t.shift.end}${t.late.workingDay ? ` · late after ${t.late.lateAfter}` : ''} · ${t.modeNote}` : 'Loading…'}
-        </div>
-      )}
-      {late && <div className="time-late-note">{late}{t?.late.reason ? ` · “${t.late.reason}”` : ''}</div>}
-      {t && (p.blocked || p.outElsewhere) ? (
-        <div className="time-blocked">{regionText(t.blockReason ?? (p.outElsewhere ? 'Punch out where you punched in.' : 'Web punch is not allowed for you right now.'))}</div>
-      ) : (
-        <button className="btn btn-primary" style={{ alignSelf: 'flex-start' }} onClick={() => void p.toggle()} disabled={!t || p.busy}>
-          {p.busy ? 'Saving…' : p.label}
-        </button>
-      )}
-    </div>
+    <section className="db-today" data-screen-label="Today">
+      <div className="db-h">
+        <IconTile name="clock" size={32} />
+        <h3>Today</h3>
+      </div>
+      <div className="db-today-main">
+        <span className={`db-status${p.punchedIn ? ' in' : ''}`}>
+          <i aria-hidden="true" />
+          {p.title}
+        </span>
+        <div className="db-clock">{p.elapsed}</div>
+        {late && <div className="db-today-note">{late}{t?.late.reason ? ` · “${t.late.reason}”` : ''}</div>}
+        {showSource && t?.openSessionSource && p.punchedIn && <div className="db-today-src">{regionText('Punched in via')} {t.openSessionSource.toLowerCase()}</div>}
+        {p.error && !t ? (
+          <div className="db-today-block">
+            Couldn't load today's attendance. <button className="btn btn-ghost btn-sm" style={{ color: '#fff' }} onClick={p.retry}>Retry</button>
+          </div>
+        ) : t && (p.blocked || p.outElsewhere) ? (
+          <div className="db-today-block">{regionText(t.blockReason ?? (p.outElsewhere ? 'Punch out where you punched in.' : 'Web punch is not allowed for you right now.'))}</div>
+        ) : (
+          <button type="button" className={`db-punch${p.punchedIn ? ' out' : ''}`} onClick={() => void p.toggle()} disabled={!t || p.busy}>
+            <span>
+              <Icon name="power" size={30} />
+              {p.busy ? 'Saving…' : p.label}
+            </span>
+          </button>
+        )}
+      </div>
+      <div className="db-chips">
+        {chips.length ? chips.map((c) => (
+          <span key={c.text}>
+            <Icon name={c.icon} size={13} />
+            {c.text}
+          </span>
+        )) : !p.error && <span>Loading…</span>}
+      </div>
+    </section>
   );
 }
 

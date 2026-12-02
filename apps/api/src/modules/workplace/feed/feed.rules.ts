@@ -40,7 +40,8 @@ export type PostState = { status: string; authorEmployeeId: string; kind: string
 
 /** Authors edit their drafts; publishers edit published posts (sets editedAt). System posts are not editable. */
 export function canEditPost(p: PostState, me: string | null, publisher: boolean): boolean {
-  if (p.kind === 'EOTM' || p.kind === 'KUDOS') return false;
+  // System posts (EOTM, Kudos, new-joiner Welcome) are generated, not edited; HR can still archive them.
+  if (p.kind === 'EOTM' || p.kind === 'KUDOS' || p.kind === 'WELCOME') return false;
   if (p.status === 'DRAFT') return !!me && p.authorEmployeeId === me && publisher;
   if (p.status === 'PUBLISHED') return publisher;
   return false;

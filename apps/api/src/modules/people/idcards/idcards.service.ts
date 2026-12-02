@@ -17,9 +17,11 @@ import { buildVcf, idCardMissing, MISSING_LABELS } from '../people.rules';
 import { pickTemplateId } from './template-choice';
 import { dbDateKey, fmt, fmtStamp } from '../people.util';
 import { renderScanPage } from './scan-page';
-import { brandedQrDataUrl, cardDate, cardMobile, classicPortrait, darkenHex, dataUrlSize, landscapeMinimal, PT_PER_MM, qrDataUrl, renderCardSvg, svgToPng, toDataUrl } from './card-render';
+import { brandDiagonal, brandedQrDataUrl, cardDate, cardMobile, classicPortrait, darkenHex, dataUrlSize, landscapeMinimal, PT_PER_MM, qrDataUrl, renderCardSvg, svgToPng, toDataUrl } from './card-render';
 
 const SETTINGS_KEY = 'people.idcard.settings';
+/** Set once the "Brand diagonal" template has been added for the company. */
+const BRAND_TEMPLATE_KEY = 'people.idcard.brandTemplateSeeded';
 /** employee id → the ID card template chosen for that person (everyone else uses the default). */
 const EMPLOYEE_TEMPLATES_KEY = 'people.idcard.employeeTemplates';
 /** role key → the ID card template for everyone in that role (unless they have their own). */
@@ -81,11 +83,18 @@ export class IdCardsService {
   // ── Templates ────────────────────────────────────────────────────────────
 
   async ensureTemplates() {
-    if (await this.prisma.idCardTemplate.count()) return;
-    const c = classicPortrait();
-    const l = landscapeMinimal();
-    await this.prisma.idCardTemplate.create({ data: { name: 'Classic portrait', orientation: 'PORTRAIT', widthMm: 53.98, heightMm: 85.6, front: c.front, back: c.back, isDefault: true } as unknown as Prisma.IdCardTemplateUncheckedCreateInput });
-    await this.prisma.idCardTemplate.create({ data: { name: 'Landscape minimal', orientation: 'LANDSCAPE', widthMm: 85.6, heightMm: 53.98, front: l.front, back: l.back, isDefault: false } as unknown as Prisma.IdCardTemplateUncheckedCreateInput });
+    if (!(await this.prisma.idCardTemplate.count())) {
+      const c = classicPortrait();
+      const l = landscapeMinimal();
+      await this.prisma.idCardTemplate.create({ data: { name: 'Classic portrait', orientation: 'PORTRAIT', widthMm: 53.98, heightMm: 85.6, front: c.front, back: c.back, isDefault: true } as unknown as Prisma.IdCardTemplateUncheckedCreateInput });
+      await this.prisma.idCardTemplate.create({ data: { name: 'Landscape minimal', orientation: 'LANDSCAPE', widthMm: 85.6, heightMm: 53.98, front: l.front, back: l.back, isDefault: false } as unknown as Prisma.IdCardTemplateUncheckedCreateInput });
+    }
+    // The "Brand diagonal" design is added once to every company (also existing ones); deleting it keeps it deleted.
+    if (!(await this.settingsSvc.get<boolean>(BRAND_TEMPLATE_KEY, false))) {
+      const b = brandDiagonal();
+      await this.prisma.idCardTemplate.create({ data: { name: 'Brand diagonal', orientation: 'PORTRAIT', widthMm: 53.98, heightMm: 85.6, front: b.front, back: b.back, isDefault: false } as unknown as Prisma.IdCardTemplateUncheckedCreateInput });
+      await this.settingsSvc.set(BRAND_TEMPLATE_KEY, true);
+    }
   }
 
   private tplDto(t: IdCardTemplate): IdCardTemplateDto {

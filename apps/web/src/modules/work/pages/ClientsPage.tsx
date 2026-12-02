@@ -5,10 +5,11 @@ import { CLIENT_GST_REG_TYPES, CLIENT_GST_STATES, PROJECT_STATUS_LABELS, UK_CLIE
 import { useMe } from '@/lib/auth';
 import { useAction } from '@/lib/query';
 import { FormModal, type FieldDef } from '@/components/form';
+import { Icon } from '@/components/icons';
 import { DataTable, Pager, type Column } from '@/components/table';
-import { ConfirmDialog, ErrorBlock, Loading, PageHeader, StatusTag, Tabs, Tag, humanize } from '@/components/ui';
+import { ConfirmDialog, ErrorBlock, Loading, StatusTag, Tag, humanize } from '@/components/ui';
 import { workApi, workKeys } from '../api';
-import { Drawer, DocumentsList } from '../components';
+import { CloseButton, DialogTitle, Drawer, DocumentsList, HealthPill, Monogram, PillTabs, SearchBox, WorkHero } from '../components';
 import '../work.css';
 
 type Status = 'ALL' | 'ACTIVE' | 'INACTIVE';
@@ -23,37 +24,60 @@ export default function ClientsPage() {
   const list = useQuery({ queryKey: [...workKeys.clients, status, q, page], queryFn: () => workApi.clients({ status, q: q || undefined, page, pageSize: 25 }) });
   const c = list.data?.counts;
   const columns: Column<ClientRow>[] = [
-    { key: 'n', header: 'Client', render: (r) => <div><div>{r.name}</div><div className="faint" style={{ fontSize: 11.5 }}>{r.code}{r.legalName ? ` · ${r.legalName}` : ''}</div></div> },
+    {
+      key: 'n',
+      header: 'Client',
+      render: (r) => (
+        <div className="wk-proj">
+          <Monogram text={r.code} seed={r.code} />
+          <div className="wk-proj-text">
+            <div className="wk-proj-name">{r.name}</div>
+            <div className="wk-proj-meta"><span className="wk-key">{r.code}</span>{r.legalName && <span>{r.legalName}</span>}</div>
+          </div>
+        </div>
+      ),
+    },
     gb
       ? { key: 'g', header: 'VAT number', render: (r) => (r.isInternal ? <Tag>Internal</Tag> : r.gstin ? (r.countryCode === 'GB' ? formatUkVatNumber(r.gstin) : r.gstin) : <span className="faint">Not VAT registered</span>) }
       : { key: 'g', header: 'GSTIN', render: (r) => (r.isInternal ? <Tag>Internal</Tag> : r.gstin ?? <span className="faint">{humanize(r.gstRegType)}</span>) },
     gb ? { key: 's', header: 'Country', render: (r) => ukCountryName(r.countryCode) } : { key: 's', header: 'State', render: (r) => r.stateName ?? (r.countryCode !== 'IN' ? r.countryCode : '—') },
     { key: 'e', header: 'Billing emails', render: (r) => (r.billingEmails.length ? r.billingEmails.join(', ') : '—') },
     { key: 'r', header: 'Rate / hour', num: true, render: (r) => (r.defaultRatePerHourPaise != null ? formatINR(r.defaultRatePerHourPaise) : '—') },
-    { key: 'p', header: 'Projects', num: true, render: (r) => `${r.activeProjects} / ${r.totalProjects}` },
-    { key: 'st', header: 'Status', render: (r) => <StatusTag status={r.status} /> },
+    { key: 'p', header: 'Projects', num: true, render: (r) => <span className="wk-hours tnum"><b>{r.activeProjects}</b><span className="wk-hours-sep">/</span><span>{r.totalProjects}</span></span> },
+    { key: 'st', header: 'Status', render: (r) => <HealthPill kind={r.status === 'ACTIVE' ? 'good' : 'idle'}>{humanize(r.status)}</HealthPill> },
+    { key: 'go', header: '', width: '40px', render: () => <span className="wk-row-go" aria-hidden="true"><Icon name="chevronRight" size={16} /></span> },
   ];
   return (
-    <div data-screen-label="Clients" className="stack" style={{ gap: 18 }}>
-      <PageHeader
+    <div data-screen-label="Clients" className="stack wk-page" style={{ gap: 20 }}>
+      <WorkHero
+        icon="building"
         title="Clients"
         sub={gb ? 'Client master for projects and VAT invoices: legal name, VAT number, country, billing emails and default hourly rate.' : 'Client master for projects and GST invoices: legal name, GSTIN, place of supply, billing emails and default hourly rate.'}
-        actions={<button className="btn btn-primary" onClick={() => setEditing('new')}>Add client</button>}
+        actions={<button className="btn btn-primary" onClick={() => setEditing('new')}><Icon name="plus" size={15} />Add client</button>}
       />
-      <div className="row-between" style={{ flexWrap: 'wrap', gap: 10 }}>
-        <Tabs<Status>
-          value={status}
-          onChange={(s) => { setStatus(s); setPage(1); }}
-          tabs={[
-            { value: 'ALL', label: `All${c ? ` · ${c.ALL}` : ''}` },
-            { value: 'ACTIVE', label: `Active${c ? ` · ${c.ACTIVE}` : ''}` },
-            { value: 'INACTIVE', label: `Inactive${c ? ` · ${c.INACTIVE}` : ''}` },
-          ]}
-        />
-        <input className="input wk-search" placeholder={gb ? 'Search name, code or VAT number' : 'Search name, code or GSTIN'} value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} />
+      <div className="pcard wk-list-card">
+        <div className="wk-filterbar">
+          <PillTabs<Status>
+            label="Client status"
+            value={status}
+            onChange={(s) => { setStatus(s); setPage(1); }}
+            tabs={[
+              { value: 'ALL', label: 'All', icon: 'grid', count: c?.ALL },
+              { value: 'ACTIVE', label: 'Active', icon: 'checkCircle', count: c?.ACTIVE },
+              { value: 'INACTIVE', label: 'Inactive', icon: 'pause', count: c?.INACTIVE },
+            ]}
+          />
+          <SearchBox placeholder={gb ? 'Search name, code or VAT number' : 'Search name, code or GSTIN'} value={q} onChange={(v) => { setQ(v); setPage(1); }} />
+        </div>
+        {list.error ? (
+          <ErrorBlock error={list.error} retry={() => void list.refetch()} />
+        ) : (
+          <div className={`ptable wk-ptable${list.isFetching && !list.isLoading ? ' busy' : ''}`}>
+            <DataTable columns={columns} rows={list.data?.items} loading={list.isLoading} rowKey={(r) => r.id} onRowClick={(r) => setOpenId(r.id)} empty="No clients yet." />
+          </div>
+        )}
+        {list.data && <div className="wk-list-foot"><Pager page={page} pageSize={list.data.pageSize} total={list.data.total} onPage={setPage} /></div>}
       </div>
-      {list.error ? <ErrorBlock error={list.error} retry={() => void list.refetch()} /> : <DataTable columns={columns} rows={list.data?.items} loading={list.isLoading} rowKey={(r) => r.id} onRowClick={(r) => setOpenId(r.id)} empty="No clients yet." />}
-      {list.data && <Pager page={page} pageSize={list.data.pageSize} total={list.data.total} onPage={setPage} />}
       {editing && <ClientForm client={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
       {openId && <ClientDrawer id={openId} onClose={() => setOpenId(null)} onEdit={(r) => setEditing(r)} />}
     </div>
@@ -107,7 +131,7 @@ function ClientForm({ client, onClose }: { client: ClientRow | null; onClose: ()
   ];
   return (
     <FormModal
-      title={client ? `Edit ${client.name}` : 'Add client'}
+      title={<DialogTitle icon={client ? 'pen' : 'building'}>{client ? `Edit ${client.name}` : 'Add client'}</DialogTitle>}
       submitLabel={client ? 'Save' : 'Add client'}
       wide
       fields={fields}
@@ -183,53 +207,59 @@ function ClientDrawer({ id, onClose, onEdit }: { id: string; onClose: () => void
       ) : (
         <>
           <div className="wk-drawer-head">
-            <div>
-              <div className="kicker">{c.code}{c.isInternal ? ' · Internal' : ''}</div>
-              <h3 className="serif" style={{ margin: '4px 0 0', fontSize: 22 }}>{c.name}</h3>
-              {c.legalName && <div className="faint" style={{ fontSize: 13 }}>{c.legalName}</div>}
+            <Monogram text={c.code} seed={c.code} size={46} />
+            <div className="wk-drawer-head-main">
+              <div className="wk-drawer-kicker"><span className="wk-key">{c.code}</span>{c.isInternal && <span>Internal</span>}</div>
+              <h3 className="wk-drawer-title">{c.name}</h3>
+              {c.legalName && <div className="faint" style={{ fontSize: 13, marginTop: 2 }}>{c.legalName}</div>}
             </div>
-            <button className="btn btn-ghost btn-sm" onClick={onClose} aria-label="Close">✕</button>
+            <CloseButton onClose={onClose} />
           </div>
-          <div className="wk-kv">
-            <span>Status</span><span><StatusTag status={c.status} /></span>
+          <div className="wk-kv wk-kv-premium">
+            <span><Icon name="activity" size={14} />Status</span><span><HealthPill kind={c.status === 'ACTIVE' ? 'good' : 'idle'}>{humanize(c.status)}</HealthPill></span>
             {gb ? (
               <>
-                <span>VAT number</span><span>{c.isInternal ? 'Not applicable' : c.gstin ? (c.countryCode === 'GB' ? formatUkVatNumber(c.gstin) : c.gstin) : 'Not VAT registered'}</span>
-                <span>Country</span><span>{ukCountryName(c.countryCode)}{!c.isInternal && c.countryCode !== 'GB' ? ' · outside the scope of UK VAT (reverse charge)' : ''}</span>
+                <span><Icon name="receipt" size={14} />VAT number</span><span>{c.isInternal ? 'Not applicable' : c.gstin ? (c.countryCode === 'GB' ? formatUkVatNumber(c.gstin) : c.gstin) : 'Not VAT registered'}</span>
+                <span><Icon name="globe" size={14} />Country</span><span>{ukCountryName(c.countryCode)}{!c.isInternal && c.countryCode !== 'GB' ? ' · outside the scope of UK VAT (reverse charge)' : ''}</span>
               </>
             ) : (
               <>
-                <span>GST</span><span>{c.isInternal ? 'Not applicable' : `${humanize(c.gstRegType)}${c.gstin ? ` · ${c.gstin}` : ''}`}</span>
-                <span>Place of supply</span><span>{c.stateName ? `${c.stateCode} · ${c.stateName}` : '—'}</span>
-                <span>PAN</span><span>{c.pan ?? '—'}</span>
+                <span><Icon name="receipt" size={14} />GST</span><span>{c.isInternal ? 'Not applicable' : `${humanize(c.gstRegType)}${c.gstin ? ` · ${c.gstin}` : ''}`}</span>
+                <span><Icon name="mapPin" size={14} />Place of supply</span><span>{c.stateName ? `${c.stateCode} · ${c.stateName}` : '—'}</span>
+                <span><Icon name="idCard" size={14} />PAN</span><span>{c.pan ?? '—'}</span>
               </>
             )}
-            <span>Address</span><span>{[c.address, c.city, c.pincode].filter(Boolean).join(', ') || '—'}</span>
-            <span>Billing emails</span><span>{c.billingEmails.join(', ') || '—'}</span>
-            <span>Default rate</span><span>{c.defaultRatePerHourPaise != null ? `${formatINR(c.defaultRatePerHourPaise)} / hour` : '—'}</span>
-            <span>Payment terms</span><span>{c.paymentTermsDays} days</span>
-            <span>Contact</span><span>{[c.contactName, c.contactPhone].filter(Boolean).join(' · ') || '—'}</span>
+            <span><Icon name="building" size={14} />Address</span><span>{[c.address, c.city, c.pincode].filter(Boolean).join(', ') || '—'}</span>
+            <span><Icon name="send" size={14} />Billing emails</span><span>{c.billingEmails.join(', ') || '—'}</span>
+            <span><Icon name="wallet" size={14} />Default rate</span><span>{c.defaultRatePerHourPaise != null ? `${formatINR(c.defaultRatePerHourPaise)} / hour` : '—'}</span>
+            <span><Icon name="calendar" size={14} />Payment terms</span><span>{c.paymentTermsDays} days</span>
+            <span><Icon name="phone" size={14} />Contact</span><span>{[c.contactName, c.contactPhone].filter(Boolean).join(' · ') || '—'}</span>
           </div>
-          <div>
-            <div className="wk-section-title">Projects · {c.projects.length}</div>
-            {c.projects.map((p) => (
-              <div key={p.id} className="list-row">
-                <Link to={p.status === 'ARCHIVED' ? '/archive' : `/projects/${p.id}`}>{p.name} · {p.key}</Link>
-                <StatusTag status={p.status} label={PROJECT_STATUS_LABELS[p.status]} />
-              </div>
-            ))}
-            {!c.projects.length && <div className="faint" style={{ fontSize: 13 }}>No projects yet.</div>}
+          <div className="wk-dsec">
+            <div className="wk-section-title"><Icon name="folder" size={14} />Projects · {c.projects.length}</div>
+            <div className="wk-git-list">
+              {c.projects.map((p) => (
+                <div key={p.id} className="wk-git-row">
+                  <Monogram text={p.key} seed={p.key} size={28} />
+                  <Link className="wk-git-title" to={p.status === 'ARCHIVED' ? '/archive' : `/projects/${p.id}`}>{p.name} · {p.key}</Link>
+                  <StatusTag status={p.status} label={PROJECT_STATUS_LABELS[p.status]} />
+                </div>
+              ))}
+            </div>
+            {!c.projects.length && <div className="wk-docs-empty"><Icon name="folder" size={16} />No projects yet.</div>}
           </div>
-          <div>
-            <div className="wk-section-title">Client vault (MSA, NDA, SOW)</div>
+          <div className="wk-dsec">
+            <div className="wk-section-title"><Icon name="lock" size={14} />Client vault (MSA, NDA, SOW)</div>
             <DocumentsList docs={c.vault} uploadCategory="client-vault" onUpload={(d) => addDoc.mutateAsync({ ...d, kind: d.kind === 'REQUIREMENT' ? 'CONTRACT' : d.kind })} onRemove={(d) => removeDoc.mutate(d.id)} removeClientDocs emptyText="No vault documents yet." />
           </div>
-          <div className="row">
-            <button className="btn btn-primary" onClick={() => onEdit(c)}>Edit</button>
-            <button className="btn btn-secondary" onClick={() => setStatus.mutate(c.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE')}>{c.status === 'ACTIVE' ? 'Deactivate' : 'Reactivate'}</button>
-            {c.totalProjects === 0 && <button className="btn btn-ghost" onClick={() => setConfirmDelete(true)}>Delete</button>}
+          <div className="wk-drawer-foot" style={{ gap: 8, flexWrap: 'wrap' }}>
+            <button className="btn btn-primary" onClick={() => onEdit(c)}><Icon name="pen" size={15} />Edit</button>
+            <button className="btn btn-secondary" onClick={() => setStatus.mutate(c.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE')}>
+              <Icon name={c.status === 'ACTIVE' ? 'pause' : 'play'} size={15} />{c.status === 'ACTIVE' ? 'Deactivate' : 'Reactivate'}
+            </button>
+            {c.totalProjects === 0 && <button className="btn btn-ghost wk-danger-ghost" onClick={() => setConfirmDelete(true)}><Icon name="trash" size={15} />Delete</button>}
           </div>
-          {confirmDelete && <ConfirmDialog title={`Delete ${c.name}?`} body="Only clients without projects or invoices can be deleted." danger confirmLabel="Delete" onClose={() => setConfirmDelete(false)} onConfirm={() => remove.mutate(undefined)} />}
+          {confirmDelete && <ConfirmDialog title={<DialogTitle icon="trash">{`Delete ${c.name}?`}</DialogTitle>} body="Only clients without projects or invoices can be deleted." danger confirmLabel="Delete" onClose={() => setConfirmDelete(false)} onConfirm={() => remove.mutate(undefined)} />}
         </>
       )}
     </Drawer>

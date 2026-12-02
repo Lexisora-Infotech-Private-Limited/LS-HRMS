@@ -4,10 +4,23 @@ import type { CallJoin } from '@lexisora/shared';
 import { onRealtime } from '@/lib/socket';
 import { useToast } from '@/lib/toast';
 import { hubApi } from '../api-b';
+import { Icon, type IconName } from '@/components/icons';
 
 type Props = { call: CallJoin; onClose: () => void };
 
 const KIND_LABEL: Record<string, string> = { AUDIO: 'Audio call', VIDEO: 'Video call', SCREEN: 'Screen share' };
+
+/** Round call control with its label underneath (red for Leave, highlighted when on/off). */
+function CtrlBtn({ icon, label, onClick, off, active, leave, rec, pressed }: { icon: IconName; label: string; onClick: () => void; off?: boolean; active?: boolean; leave?: boolean; rec?: boolean; pressed?: boolean }) {
+  return (
+    <button type="button" className={`wp-ctrl${off ? ' off' : ''}${active ? ' active' : ''}${leave ? ' leave' : ''}${rec ? ' rec' : ''}`} aria-pressed={pressed} onClick={onClick}>
+      <span className="wp-ctrl-ic" aria-hidden="true">
+        <Icon name={icon} size={20} />
+      </span>
+      <span className="wp-ctrl-label">{label}</span>
+    </button>
+  );
+}
 
 /**
  * Call window (spec §5.1): LiveKit when the API is configured with LIVEKIT_*, otherwise a local
@@ -207,45 +220,58 @@ export function CallPanel({ call: initial, onClose }: Props) {
 
   const mm = `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, '0')}`;
   return (
-    <div className="dialog-backdrop">
-      <div className="dialog dialog-wide wp-call" role="dialog" aria-modal aria-label={`${KIND_LABEL[call.kind] ?? 'Call'} in ${call.channelLabel}`}>
-        <div className="row-between">
-          <div>
-            <div className="kicker">{KIND_LABEL[call.kind] ?? 'Call'} · {mm} · {count} {count === 1 ? 'participant' : 'participants'}</div>
-            <div className="dialog-title" style={{ margin: '2px 0 0' }}>{call.channelLabel}</div>
+    <div className="dialog-backdrop wp-call-backdrop">
+      <div className="wp-call" role="dialog" aria-modal aria-label={`${KIND_LABEL[call.kind] ?? 'Call'} in ${call.channelLabel}`}>
+        <header className="wp-call-head">
+          <span className="wp-call-kind" aria-hidden="true">
+            <Icon name={call.kind === 'AUDIO' ? 'phone' : call.kind === 'SCREEN' ? 'monitor' : 'video'} size={20} />
+          </span>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div className="wp-call-title">{call.channelLabel}</div>
+            <div className="wp-call-chips">
+              <span>{KIND_LABEL[call.kind] ?? 'Call'}</span>
+              <span className="tnum"><Icon name="clock" size={12} />{mm}</span>
+              <span><Icon name="users" size={12} />{count} {count === 1 ? 'participant' : 'participants'}</span>
+            </div>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            {call.recording && <span className="wp-rec" role="status">REC</span>}
-            <button type="button" className="dialog-close" aria-label="Close" onClick={() => void leave()}>×</button>
-          </div>
-        </div>
-        {call.recording && <div className="note" style={{ marginTop: 10 }}>This call may be recorded</div>}
-        {call.notice && <div className="note" style={{ marginTop: 10 }}>{call.notice} — showing your local camera, microphone and screen preview only.</div>}
-        {error && <div className="field-error" role="alert" style={{ marginTop: 10 }}>{error}</div>}
+          {call.recording && <span className="wp-rec" role="status">REC</span>}
+          <button type="button" className="wp-call-x" aria-label="Close" onClick={() => void leave()}>×</button>
+        </header>
+        {call.recording && <div className="wp-call-note rec">This call may be recorded</div>}
+        {call.notice && <div className="wp-call-note">{call.notice} — showing your local camera, microphone and screen preview only.</div>}
+        {error && <div className="wp-call-note err" role="alert">{error}</div>}
         <div className="wp-call-grid">
-          <div className="wp-call-tile">
+          <div className="wp-call-tile me">
             {/* Video elements stay mounted so streams can attach before the tile is shown. */}
             <video ref={localVideo} autoPlay playsInline muted style={{ display: camOn ? 'block' : 'none' }} />
-            {!camOn && <div className="placeholder-media wp-call-off">{micOn ? 'Camera off' : 'Camera and mic off'}</div>}
-            <span className="wp-call-name">You{micOn ? '' : ' · muted'}</span>
+            {!camOn && (
+              <div className="wp-call-off">
+                <span className="wp-call-av">You</span>
+                <span>{micOn ? 'Camera off' : 'Camera and mic off'}</span>
+              </div>
+            )}
+            <span className="wp-call-name">{!micOn && <Icon name="micOff" size={12} />}You{micOn ? '' : ' · muted'}</span>
           </div>
           <div className="wp-call-tile" style={{ display: sharing ? undefined : 'none' }}>
             <video ref={screenVideo} autoPlay playsInline muted />
-            <span className="wp-call-name">Your screen</span>
+            <span className="wp-call-name"><Icon name="monitor" size={12} />Your screen</span>
           </div>
           <div ref={remoteGrid} style={{ display: 'contents' }} />
           {!live && count > 1 && (
             <div className="wp-call-tile">
-              <div className="placeholder-media wp-call-off">{count - 1} other {count - 1 === 1 ? 'person' : 'people'} in this call</div>
+              <div className="wp-call-off">
+                <span className="wp-call-av"><Icon name="users" size={22} /></span>
+                <span>{count - 1} other {count - 1 === 1 ? 'person' : 'people'} in this call</span>
+              </div>
             </div>
           )}
         </div>
-        <div className="dialog-actions" style={{ flexWrap: 'wrap' }}>
-          <button className="btn btn-secondary" onClick={() => void toggleMic()} aria-pressed={!micOn}>{micOn ? 'Mute' : 'Unmute'}</button>
-          <button className="btn btn-secondary" onClick={() => void toggleCam()} aria-pressed={camOn}>{camOn ? 'Stop camera' : 'Camera'}</button>
-          <button className="btn btn-secondary" onClick={() => void toggleScreen()} aria-pressed={sharing}>{sharing ? 'Stop sharing' : 'Share screen'}</button>
-          {call.canRecord && <button className="btn btn-secondary" onClick={() => void toggleRecording()}>{call.recording ? 'Stop recording' : 'Record'}</button>}
-          <button className="btn btn-danger" onClick={() => void leave()}>Leave</button>
+        <div className="wp-call-ctrls">
+          <CtrlBtn icon={micOn ? 'mic' : 'micOff'} label={micOn ? 'Mute' : 'Unmute'} off={!micOn} pressed={!micOn} onClick={() => void toggleMic()} />
+          <CtrlBtn icon={camOn ? 'video' : 'videoOff'} label={camOn ? 'Stop camera' : 'Camera'} off={!camOn} pressed={camOn} onClick={() => void toggleCam()} />
+          <CtrlBtn icon="monitor" label={sharing ? 'Stop sharing' : 'Share screen'} active={sharing} pressed={sharing} onClick={() => void toggleScreen()} />
+          {call.canRecord && <CtrlBtn icon="record" label={call.recording ? 'Stop recording' : 'Record'} active={call.recording} rec onClick={() => void toggleRecording()} />}
+          <CtrlBtn icon="phone" label="Leave" leave onClick={() => void leave()} />
         </div>
       </div>
     </div>

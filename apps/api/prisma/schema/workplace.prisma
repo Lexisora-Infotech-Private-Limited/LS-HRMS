@@ -133,6 +133,8 @@ enum WpPostKind {
   UPDATE
   EOTM
   KUDOS
+  POLL
+  WELCOME
 }
 
 enum WpPostStatus {
@@ -160,10 +162,17 @@ model Post {
   commentCount          Int           @default(0)
   eotmAwardId           String?       @unique
   kudosId               String?       @unique
+  /// WELCOME posts: the new joiner (one welcome post per person).
+  welcomeEmployeeId     String?       @unique
+  /// POLL posts: voting closes at this time (null = open until archived).
+  pollClosesAt          DateTime?
   editedAt              DateTime?
   deletedAt             DateTime?
   likes                 PostLike[]
   comments              PostComment[]
+  reactions             PostReaction[]
+  pollOptions           PostPollOption[]
+  pollVotes             PostPollVote[]
   createdAt             DateTime      @default(now())
   updatedAt             DateTime      @updatedAt
 
@@ -180,6 +189,49 @@ model PostLike {
 
   @@unique([postId, employeeId])
   @@index([tenantId, postId])
+}
+
+/// Emoji reactions besides Like (❤️ stays on PostLike): CLAP 👏, CELEBRATE 🎉, INSIGHT 💡.
+model PostReaction {
+  id         String   @id @default(cuid())
+  tenantId   String
+  postId     String
+  post       Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  employeeId String
+  reaction   String   @db.VarChar(16)
+  createdAt  DateTime @default(now())
+
+  @@unique([postId, employeeId, reaction])
+  @@index([tenantId, postId])
+}
+
+/// POLL post choices, in display order.
+model PostPollOption {
+  id        String         @id @default(cuid())
+  tenantId  String
+  postId    String
+  post      Post           @relation(fields: [postId], references: [id], onDelete: Cascade)
+  label     String         @db.VarChar(100)
+  position  Int
+  votes     PostPollVote[]
+
+  @@index([tenantId, postId])
+}
+
+/// One vote per person per poll (changing the choice updates it).
+model PostPollVote {
+  id         String         @id @default(cuid())
+  tenantId   String
+  postId     String
+  post       Post           @relation(fields: [postId], references: [id], onDelete: Cascade)
+  optionId   String
+  option     PostPollOption @relation(fields: [optionId], references: [id], onDelete: Cascade)
+  employeeId String
+  createdAt  DateTime       @default(now())
+  updatedAt  DateTime       @updatedAt
+
+  @@unique([postId, employeeId])
+  @@index([tenantId, optionId])
 }
 
 model PostComment {

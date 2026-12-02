@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useState, type CSSProperties } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { TASK_STATUS_LABELS, formatDate, type TaskDetail, type TaskStatusKey, activeTimezone } from '@lexisora/shared';
 import { useAction } from '@/lib/query';
+import { Icon } from '@/components/icons';
 import { ConfirmDialog, ErrorBlock, Loading, StatusTag, Tag } from '@/components/ui';
 import { hours, workApi, workKeys } from '../api';
-import { Drawer } from '../components';
+import { CloseButton, DialogTitle, Drawer, Person, STATUS_COLOR } from '../components';
 
 const when = (iso: string) => new Date(iso).toLocaleString('en-IN', { timeZone: activeTimezone(), day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
@@ -34,42 +35,49 @@ function Body({ t, onClose }: { t: TaskDetail; onClose: () => void }) {
   const ro = !t.canEdit;
   return (
     <>
-      <div className="wk-drawer-head">
-        <div>
-          <div className="kicker">{t.key} · {t.projectName}{t.departmentName ? ` · ${t.departmentName}` : ''}</div>
+      <div className="wk-drawer-head" style={{ '--sc': STATUS_COLOR[t.status] } as CSSProperties}>
+        <div className="wk-drawer-head-main">
+          <div className="wk-drawer-kicker">
+            <span className="wk-key">{t.key}</span>
+            <span>{t.projectName}</span>
+            {t.departmentName && <><span className="wk-dotsep" /><span>{t.departmentName}</span></>}
+          </div>
           {ro ? (
-            <h3 className="serif" style={{ margin: '4px 0 0', fontSize: 22 }}>{t.title}</h3>
+            <h3 className="wk-drawer-title">{t.title}</h3>
           ) : (
             <input
-              className="input serif"
-              style={{ fontSize: 20, marginTop: 4 }}
+              className="input wk-drawer-title-input"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               onBlur={() => title.trim() && title.trim() !== t.title && update.mutate({ title: title.trim() })}
+              aria-label="Title"
             />
           )}
         </div>
-        <button className="btn btn-ghost btn-sm" onClick={onClose} aria-label="Close">✕</button>
+        <CloseButton onClose={onClose} />
       </div>
 
-      <div className="row" style={{ gap: 8 }}>
+      <div className="wk-drawer-status">
         <StatusTag status={t.status} label={TASK_STATUS_LABELS[t.status]} />
         {t.overdue && <Tag tone="danger">Overdue</Tag>}
         {t.isStanding && <Tag>Standing task</Tag>}
         {/* Same steps as the board's ← / → links: one column at a time, and only the QA team passes QA. */}
         {!t.isStanding && t.allowedMoves.length > 0 && (
-          <select className="input" style={{ width: 'auto', padding: '4px 28px 4px 8px' }} value="" onChange={(e) => e.target.value && move.mutate(e.target.value as TaskStatusKey)} aria-label="Move to">
-            <option value="">Move to…</option>
-            {t.allowedMoves.map((s) => <option key={s} value={s}>{TASK_STATUS_LABELS[s]}</option>)}
-          </select>
+          <label className="wk-move-select">
+            <Icon name="move" size={14} />
+            <select className="input" value="" onChange={(e) => e.target.value && move.mutate(e.target.value as TaskStatusKey)} aria-label="Move to">
+              <option value="">Move to…</option>
+              {t.allowedMoves.map((s) => <option key={s} value={s}>{TASK_STATUS_LABELS[s]}</option>)}
+            </select>
+          </label>
         )}
-        {t.status === 'QA' && t.canMove && !t.allowedMoves.includes('DONE') && <span className="faint" style={{ fontSize: 12.5 }}>Waiting for the QA team to pass it</span>}
+        {t.status === 'QA' && t.canMove && !t.allowedMoves.includes('DONE') && <span className="tb-waiting"><Icon name="hourglass" size={12} />Waiting for the QA team to pass it</span>}
       </div>
 
-      <div className="wk-kv">
-        <span>Assignee</span>
+      <div className="wk-kv wk-kv-premium">
+        <span><Icon name="user" size={14} />Assignee</span>
         {ro ? (
-          <span>{t.assigneeName ?? '—'}</span>
+          <span><Person name={t.assigneeName} size={24} /></span>
         ) : (
           <span className="stack" style={{ gap: 3 }}>
             <select className="input" value={t.assigneeEmployeeId ?? ''} onChange={(e) => update.mutate({ assigneeEmployeeId: e.target.value || null })}>
@@ -79,7 +87,7 @@ function Body({ t, onClose }: { t: TaskDetail; onClose: () => void }) {
             {!t.canReassign && <span className="faint" style={{ fontSize: 12 }}>Only the board lead can give this task to someone else</span>}
           </span>
         )}
-        <span>Module</span>
+        <span><Icon name="layers" size={14} />Module</span>
         {ro ? (
           <span>{t.moduleName ?? '—'}</span>
         ) : (
@@ -88,7 +96,7 @@ function Body({ t, onClose }: { t: TaskDetail; onClose: () => void }) {
             {t.moduleOptions.map((m) => <option key={m} value={m}>{m}</option>)}
           </select>
         )}
-        <span>Estimate</span>
+        <span><Icon name="hourglass" size={14} />Estimate</span>
         {ro ? (
           <span>{hours(t.estimatedMinutes)}</span>
         ) : (
@@ -105,15 +113,15 @@ function Body({ t, onClose }: { t: TaskDetail; onClose: () => void }) {
             }}
           />
         )}
-        <span>Logged</span><span className="tnum">{hours(t.loggedMinutes, '0h')}</span>
-        <span>Due date</span>
+        <span><Icon name="clock" size={14} />Logged</span><span className="tnum">{hours(t.loggedMinutes, '0h')}</span>
+        <span><Icon name="calendar" size={14} />Due date</span>
         {ro ? <span>{t.dueDate ? formatDate(t.dueDate) : '—'}</span> : <input className="input" type="date" value={t.dueDate ?? ''} onChange={(e) => update.mutate({ dueDate: e.target.value || null })} />}
-        <span>Reporter</span><span>{t.reporterName ?? '—'}</span>
-        <span>Created</span><span>{formatDate(t.createdAt)}</span>
+        <span><Icon name="flag" size={14} />Reporter</span><span><Person name={t.reporterName} size={24} /></span>
+        <span><Icon name="calendarPlus" size={14} />Created</span><span>{formatDate(t.createdAt)}</span>
       </div>
 
-      <div>
-        <div className="wk-section-title">Description</div>
+      <div className="wk-dsec">
+        <div className="wk-section-title"><Icon name="fileText" size={14} />Description</div>
         {ro ? (
           <p style={{ margin: 0, whiteSpace: 'pre-wrap', fontSize: 13.5 }}>{t.description || <span className="faint">No description.</span>}</p>
         ) : (
@@ -121,53 +129,60 @@ function Body({ t, onClose }: { t: TaskDetail; onClose: () => void }) {
         )}
       </div>
 
-      <div>
-        <div className="wk-section-title">GitLab</div>
-        <div className="wk-kv">
-          <span>Branch</span>
-          <span>{t.gitBranch ? (t.gitBranchUrl ? <a href={t.gitBranchUrl} target="_blank" rel="noreferrer">{t.gitBranch}</a> : t.gitBranch) : <span className="faint">Created when the card moves to WIP</span>}</span>
-          <span>Merge request</span>
-          <span>{t.gitMrUrl ? <a href={t.gitMrUrl} target="_blank" rel="noreferrer">!{t.gitMrIid ?? ''} · {t.gitMrState ?? 'opened'}</a> : <span className="faint">Opened at Dev Completed</span>}</span>
-          {t.pipelineStatus && (<><span>Pipeline</span><span><StatusTag status={t.pipelineStatus} /></span></>)}
-          <span>Sync</span>
+      <div className="wk-dsec">
+        <div className="wk-section-title"><Icon name="gitBranch" size={14} />GitLab</div>
+        <div className="wk-kv wk-kv-premium">
+          <span><Icon name="gitBranch" size={14} />Branch</span>
+          <span>{t.gitBranch ? (t.gitBranchUrl ? <a className="wk-code" href={t.gitBranchUrl} target="_blank" rel="noreferrer">{t.gitBranch}</a> : <code className="wk-code">{t.gitBranch}</code>) : <span className="faint">Created when the card moves to WIP</span>}</span>
+          <span><Icon name="gitMerge" size={14} />Merge request</span>
+          <span>{t.gitMrUrl ? <a className="wk-mr" href={t.gitMrUrl} target="_blank" rel="noreferrer"><Icon name="gitMerge" size={12} />!{t.gitMrIid ?? ''} · {t.gitMrState ?? 'opened'}</a> : <span className="faint">Opened at Dev Completed</span>}</span>
+          {t.pipelineStatus && (<><span><Icon name="activity" size={14} />Pipeline</span><span><StatusTag status={t.pipelineStatus} /></span></>)}
+          <span><Icon name="refresh" size={14} />Sync</span>
           <span className="row" style={{ gap: 6 }}>
             <StatusTag status={t.gitSyncStatus === 'NONE' ? 'Not synced' : t.gitSyncStatus} />
-            {t.gitSyncStatus === 'FAILED' && <button className="btn btn-ghost btn-sm" disabled={retry.isPending} onClick={() => retry.mutate(undefined)}>Retry</button>}
+            {t.gitSyncStatus === 'FAILED' && <button className="btn btn-soft btn-sm" disabled={retry.isPending} onClick={() => retry.mutate(undefined)}><Icon name="refresh" size={13} />Retry</button>}
           </span>
-          {t.gitSyncError && (<><span>Error</span><span className="field-error">{t.gitSyncError}</span></>)}
+          {t.gitSyncError && (<><span><Icon name="alert" size={14} />Error</span><span className="field-error">{t.gitSyncError}</span></>)}
         </div>
         {t.commits.length > 0 && (
-          <div style={{ marginTop: 8 }}>
+          <div className="wk-commits">
             {t.commits.map((c) => (
-              <div key={c.sha} className="list-row" style={{ fontSize: 12.5 }}>
-                <span>{c.url ? <a href={c.url} target="_blank" rel="noreferrer"><code>{c.sha.slice(0, 8)}</code></a> : <code>{c.sha.slice(0, 8)}</code>} {c.message}</span>
-                <span className="faint">{c.authorName ?? ''} · {when(c.committedAt)}</span>
+              <div key={c.sha} className="wk-commit">
+                {c.url ? <a className="wk-sha" href={c.url} target="_blank" rel="noreferrer">{c.sha.slice(0, 8)}</a> : <code className="wk-sha">{c.sha.slice(0, 8)}</code>}
+                <span className="wk-commit-msg">{c.message}</span>
+                <span className="faint wk-commit-by">{c.authorName ?? ''} · {when(c.committedAt)}</span>
               </div>
             ))}
           </div>
         )}
       </div>
 
-      <div>
-        <div className="wk-section-title">Comments · {t.comments.length}</div>
-        <div className="stack" style={{ gap: 6 }}>
+      <div className="wk-dsec">
+        <div className="wk-section-title"><Icon name="chat" size={14} />Comments · {t.comments.length}</div>
+        <div className="stack" style={{ gap: 10 }}>
           {t.comments.map((c) => (
             <div key={c.id} className="wk-comment">
-              <div className="faint">{c.authorName} · {when(c.createdAt)}</div>
-              <div style={{ whiteSpace: 'pre-wrap' }}>{c.body}</div>
+              <Person name={c.authorName} size={28} sub={when(c.createdAt)} />
+              <div className="wk-comment-body">{c.body}</div>
             </div>
           ))}
-          <textarea className="input" rows={2} placeholder="Write a comment" value={comment} onChange={(e) => setComment(e.target.value)} />
-          <div className="row"><button className="btn btn-secondary btn-sm" disabled={!comment.trim() || addComment.isPending} onClick={() => addComment.mutate(undefined)}>Comment</button></div>
+          <div className="wk-composer">
+            <textarea className="input" rows={2} placeholder="Write a comment" value={comment} onChange={(e) => setComment(e.target.value)} />
+            <div className="row" style={{ justifyContent: 'flex-end' }}>
+              <button className="btn btn-primary btn-sm" disabled={!comment.trim() || addComment.isPending} onClick={() => addComment.mutate(undefined)}>
+                <Icon name="send" size={13} />Comment
+              </button>
+            </div>
+          </div>
         </div>
       </div>
 
-      <div>
-        <div className="wk-section-title">History</div>
+      <div className="wk-dsec">
+        <div className="wk-section-title"><Icon name="history" size={14} />History</div>
         <div className="wk-history">
           {t.history.map((h) => (
             <div key={h.id}>
-              <span>{h.byName}</span>{' '}
+              <span className="wk-history-by">{h.byName}</span>{' '}
               <span className="muted">
                 {h.fromStatus || h.toStatus ? `${h.fromStatus ? TASK_STATUS_LABELS[h.fromStatus as TaskStatusKey] ?? h.fromStatus : '—'} → ${h.toStatus ? TASK_STATUS_LABELS[h.toStatus as TaskStatusKey] ?? h.toStatus : '—'}` : ''}
                 {h.note ? `${h.fromStatus || h.toStatus ? ' · ' : ''}${h.note}` : ''}
@@ -180,15 +195,15 @@ function Body({ t, onClose }: { t: TaskDetail; onClose: () => void }) {
       </div>
 
       {t.canCancel ? (
-        <div className="row">
-          <button className="btn btn-ghost btn-sm" onClick={() => setCancelling(true)}>Cancel task</button>
+        <div className="wk-drawer-foot">
+          <button className="btn btn-ghost btn-sm wk-danger-ghost" onClick={() => setCancelling(true)}><Icon name="xCircle" size={14} />Cancel task</button>
         </div>
       ) : (
-        t.canEdit && !t.isStanding && t.status !== 'CANCELLED' && <p className="faint" style={{ margin: 0, fontSize: 12.5 }}>Only the board lead can cancel this task. Ask them if it is no longer needed.</p>
+        t.canEdit && !t.isStanding && t.status !== 'CANCELLED' && <div className="wk-hint"><Icon name="shield" size={14} />Only the board lead can cancel this task. Ask them if it is no longer needed.</div>
       )}
       {cancelling && (
         <ConfirmDialog
-          title={`Cancel ${t.key}?`}
+          title={<DialogTitle icon="xCircle">{`Cancel ${t.key}?`}</DialogTitle>}
           body="The card leaves the board. Logged time stays on the project."
           confirmLabel="Cancel task"
           danger
