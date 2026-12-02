@@ -122,6 +122,10 @@ export class AuthService {
       include: { role: true, employee: { include: { designation: true, department: true } } },
     });
     const t = await this.prisma.raw.tenant.findUniqueOrThrow({ where: { id: u.tenantId } });
+    // A theme someone published (Branding → Publish theme / Set default) is applied exactly as
+    // published. A workspace that only has the automatic v1 from sign-up (no publisher) keeps the
+    // app's built-in theme (session branding null).
+    const published = (await this.prisma.raw.brandingVersion.count({ where: { tenantId: t.id, status: 'PUBLISHED', OR: [{ publishedById: { not: null } }, { version: { gt: 1 } }] } })) > 0;
     const e = u.employee;
     const name = e?.fullName ?? u.name;
     const title = e ? [e.designation?.name, e.department?.name].filter(Boolean).join(' · ') || null : null;
@@ -141,11 +145,14 @@ export class AuthService {
       permissions: await applyVcardAccess(this.prisma, u.tenantId, { roleKey: u.role.key, employeeId: e?.id ?? null }, u.role.permissions),
       isPlatformAdmin: u.isPlatformAdmin,
       workMode: e?.workMode ?? null,
-      branding: {
-        accent: t.brandAccent,
-        accent2: t.brandAccent2,
-        logoUrl: t.logoFileId ? `/api/v1/files/${t.logoFileId}/public` : null,
-      },
+      branding:
+        published || t.logoFileId
+          ? {
+              accent: t.brandAccent,
+              accent2: t.brandAccent2,
+              logoUrl: t.logoFileId ? `/api/v1/files/${t.logoFileId}/public` : null,
+            }
+          : null,
       region: t.region === 'GB' ? 'GB' : 'IN',
     };
   }
