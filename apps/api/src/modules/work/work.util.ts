@@ -1,4 +1,4 @@
-import { istDateKey } from '@lexisora/shared';
+import { activeTimezone, istDateKey } from '@lexisora/shared';
 
 /** YYYY-MM-DD (IST business day) → Date at UTC midnight (how @db.Date columns are stored). */
 export function dateOnly(key: string): Date {
@@ -36,10 +36,13 @@ export function monthYearLabel(d: Date | null | undefined): string {
   return d.toLocaleString('en-US', { month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' });
 }
 
-/** Minutes of the IST clock right now (for "after 18:30" style rules). */
-export function istMinuteOfDay(now = new Date()): number {
-  const parts = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(now);
-  const h = Number(parts.find((p) => p.type === 'hour')?.value ?? 0);
+/**
+ * Minutes of the tenant's business clock right now (for "after 18:30" style rules): Asia/Kolkata for
+ * India tenants (unchanged), Europe/London for UK tenants.
+ */
+export function minuteOfDay(now = new Date(), tz: string = activeTimezone()): number {
+  const parts = new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(now);
+  const h = Number(parts.find((p) => p.type === 'hour')?.value ?? 0) % 24;
   const m = Number(parts.find((p) => p.type === 'minute')?.value ?? 0);
   return h * 60 + m;
 }

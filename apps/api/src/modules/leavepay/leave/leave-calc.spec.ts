@@ -4,12 +4,15 @@ import {
   compOffEarned,
   compOffUnitsFor,
   consumeCompOff,
+  creditPerPeriod,
   expandLeaveDays,
   planAutoCompOff,
   leaveSummaryLabel,
+  markLop,
   monthlyCreditMonths,
   prorateYearly,
   scheduledAnnual,
+  mergeSessions,
   sessionsConflict,
   splitPaid,
   yearEndSplit,
@@ -95,6 +98,19 @@ describe('leave day counting', () => {
     expect(sessionsConflict('FIRST_HALF', 'FIRST_HALF')).toBe(true);
     expect(sessionsConflict('FULL', 'SECOND_HALF')).toBe(true);
   });
+
+  it('a first half and a second half already booked fill the date: no third half day (T1)', () => {
+    // Priya: CL first half + SL second half on 12 Nov → the date is fully booked.
+    let cov = mergeSessions(undefined, 'FIRST_HALF');
+    expect(cov).toBe('FIRST_HALF');
+    cov = mergeSessions(cov, 'SECOND_HALF');
+    expect(cov).toBe('FULL');
+    expect(sessionsConflict(cov, 'FIRST_HALF')).toBe(true);
+    expect(sessionsConflict(cov, 'SECOND_HALF')).toBe(true);
+    // One half only: the other half is still free.
+    expect(sessionsConflict(mergeSessions('FIRST_HALF', 'FIRST_HALF'), 'SECOND_HALF')).toBe(false);
+    expect(mergeSessions('FULL', 'FIRST_HALF')).toBe('FULL');
+  });
 });
 
 describe('balance checks', () => {
@@ -112,6 +128,33 @@ describe('balance checks', () => {
   });
   it('LWP is always unpaid', () => {
     expect(splitPaid(2, 0, { isPaidType: false })).toEqual({ paid: 0, lop: 2, blocked: false });
+  });
+  it('2.5 days available, 4-day request converted: the boundary day is split ½ paid + ½ unpaid', () => {
+    const s = splitPaid(4, 2.5, { isPaidType: true, excessAction: 'CONVERT_TO_LOP' });
+    expect(s).toEqual({ paid: 2.5, lop: 1.5, blocked: false });
+    const days = markLop(expandLeaveDays({ ...base, from: '2026-10-12', to: '2026-10-15' }).days, s.lop);
+    const paid = days.filter((d) => d.isPaid).reduce((a, d) => a + d.units, 0);
+    const unpaid = days.filter((d) => !d.isPaid).reduce((a, d) => a + d.units, 0);
+    expect(paid).toBe(2.5); // what approval deducts: balance 2.5 → 0, never −0.5
+    expect(unpaid).toBe(1.5); // what payroll sees as unpaid, same as the request
+    expect(days.map((d) => [d.date, d.session, d.units, d.isPaid])).toEqual([
+      ['2026-10-12', 'FULL', 1, true],
+      ['2026-10-13', 'FULL', 1, true],
+      ['2026-10-14', 'FIRST_HALF', 0.5, true],
+      ['2026-10-14', 'SECOND_HALF', 0.5, false],
+      ['2026-10-15', 'FULL', 1, false],
+    ]);
+  });
+  it('credit-rule amount follows the annual quota per frequency', () => {
+    expect(creditPerPeriod('YEARLY', 25)).toBe(25);
+    expect(creditPerPeriod('MONTHLY', 18)).toBe(1.5);
+    expect(creditPerPeriod('QUARTERLY', 10)).toBe(2.5);
+    expect(creditPerPeriod('ON_APPROVAL', 10)).toBeNull();
+  });
+  it('whole-day LOP still marks whole days unpaid (no split)', () => {
+    const days = markLop(expandLeaveDays({ ...base, from: '2026-10-12', to: '2026-10-14' }).days, 1);
+    expect(days.map((d) => d.isPaid)).toEqual([true, true, false]);
+    expect(days).toHaveLength(3);
   });
   it('available = opening + accrued + credited − availed − lapsed − encashed − pending', () => {
     expect(availableOf({ opening: 0.5, accrued: 13.5, credited: 0, availed: 0, pending: 3, lapsed: 0, encashed: 0 })).toBe(11);

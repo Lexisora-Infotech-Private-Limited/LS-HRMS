@@ -23,7 +23,8 @@ import { WorkMetricsService } from './work-metrics.service';
 import { WorkDocsService } from './work-docs.service';
 import { GitService } from '../git/git.service';
 import { WorkEvents } from '../work-events.service';
-import { projectStatusLabel, suggestKey, type ProjectHealth, type ProjectStatus } from '../work.rules';
+import { TasksService } from '../tasks/tasks.service';
+import { billableTotals, projectStatusLabel, suggestKey, type ProjectHealth, type ProjectStatus } from '../work.rules';
 import { dateKey, dateOnly, iso, monthRange } from '../work.util';
 
 type ProjectWithClient = Prisma.ProjectGetPayload<{ include: { client: true } }>;
@@ -50,6 +51,7 @@ export class ProjectsService {
     private readonly notifications: NotificationsService,
     private readonly git: GitService,
     private readonly events: WorkEvents,
+    private readonly tasks: TasksService,
   ) {}
 
   // ── Mapping ─────────────────────────────────────────────────────────────
@@ -123,22 +125,14 @@ export class ProjectsService {
     const scope = await this.access.projectScope(v);
     const projects = await this.prisma.project.findMany({ where: { AND: [scope, { isSystem: false }] }, include: { client: true } });
     const active = projects.filter((p) => p.status === 'ACTIVE');
-    const billable = projects.filter((p) => p.billable && !p.isInternal && ['ACTIVE', 'ON_HOLD', 'COMPLETED'].includes(p.status));
+    // Any status: hours logged this month on a project that has since been cancelled / archived still count (M5).
+    const billable = projects.filter((p) => p.billable && !p.isInternal);
     const { byProject, source } = await this.metrics.billableMinutes(billable.map((p) => p.id), start, end);
     const seeMoney = this.canSeeBilling();
-    let minutes = 0;
-    let paise = 0;
-    const rateMissing: string[] = [];
-    for (const p of billable) {
-      const min = byProject.get(p.id) ?? 0;
-      const rate = p.ratePerHourPaise ?? p.client?.defaultRatePerHourPaise ?? null;
-      minutes += min;
-      if (rate == null) {
-        if (min > 0) rateMissing.push(p.name);
-        continue;
-      }
-      paise += Math.round((min * rate) / 60);
-    }
+    const { minutes, paise, rateMissing } = billableTotals(
+      billable.map((p) => ({ id: p.id, name: p.name, billable: p.billable, isInternal: p.isInternal, ratePerHourPaise: p.ratePerHourPaise, clientRatePerHourPaise: p.client?.defaultRatePerHourPaise ?? null })),
+      byProject,
+    );
     return {
       month: m,
       monthLabel: label,
@@ -374,7 +368,14 @@ export class ProjectsService {
     if (input.description !== undefined) data.description = input.description;
     if (input.gitTargetBranch !== undefined) data.gitTargetBranch = input.gitTargetBranch;
     const repoChanged = input.gitRepoUrl !== undefined && input.gitRepoUrl !== p.gitRepoUrl;
-    if (repoChanged) data.gitRepoUrl = input.gitRepoUrl;
+    if (repoChanged) {
+      // The resolved GitLab id belongs to the old URL; clear it with the URL so nothing keeps using the
+      // old repo if linking the new one fails (linkProject sets it again on success).
+      data.gitRepoUrl = input.gitRepoUrl;
+      data.gitProjectId = null;
+      data.gitLinkStatus = 'UNLINKED';
+      data.gitLinkError = null;
+    }
     if (input.boardDepartmentIds !== undefined) {
       const removed = p.boardDepartmentIds.filter((d) => !input.boardDepartmentIds!.includes(d));
       if (removed.length) {
@@ -396,7 +397,17 @@ export class ProjectsService {
     if (from === to) return this.detail(id);
     if (!STATUS_FLOW[from].includes(to)) throw new AppError(422, 'BAD_TRANSITION', `A ${PROJECT_STATUS_LABELS[from].toLowerCase()} project cannot move to ${PROJECT_STATUS_LABELS[to].toLowerCase()}`);
     if (from === 'COMPLETED' && to === 'ACTIVE' && !v.viewAll) throw forbidden('Only a manager can reopen a completed project');
-    const openTasks = await this.prisma.task.findMany({ where: { projectId: id, isStanding: false, status: { in: [...OPEN_TASK_STATUSES] } }, select: { id: true, status: true } });
+    // Same rule as create / edit (L25): no active project under an inactive client — deactivating a
+    // client only checks ACTIVE projects, so a held / planned one must not be resumed under it.
+    if (to === 'ACTIVE' && p.clientId) {
+      const client = await this.prisma.client.findFirst({ where: { id: p.clientId }, select: { name: true, status: true } });
+      if (client && client.status !== 'ACTIVE') throw new AppError(422, 'CLIENT_INACTIVE', `${client.name} is inactive — reactivate the client before making ${p.name} active`);
+    }
+    const openTasks = await this.prisma.task.findMany({
+      where: { projectId: id, isStanding: false, status: { in: [...OPEN_TASK_STATUSES] } },
+      select: { id: true, key: true, status: true, departmentId: true, assigneeEmployeeId: true },
+    });
+    let cancelledTasks: typeof openTasks = [];
     if ((to === 'COMPLETED' || to === 'CANCELLED') && openTasks.length) {
       if (to === 'COMPLETED' && !cancelRemaining) {
         throw conflict(`${openTasks.length} task${openTasks.length === 1 ? ' is' : 's are'} still open — close them or cancel the remaining tasks`, 'OPEN_TASKS');
@@ -409,6 +420,7 @@ export class ProjectsService {
       await this.prisma.taskTransition.createMany({
         data: openTasks.map((t) => ({ tenantId: currentTenantId(), taskId: t.id, fromStatus: t.status, toStatus: 'CANCELLED' as const, kind: 'MOVE', note: reason ?? `Project ${to.toLowerCase()}`, byEmployeeId: v.employeeId, byName: v.name })),
       });
+      cancelledTasks = openTasks;
     }
     await this.prisma.project.update({
       where: { id },
@@ -416,6 +428,8 @@ export class ProjectsService {
     });
     await this.audit.record({ action: 'project.status_changed', entity: 'Project', entityId: id, meta: { from, to, reason: reason ?? null, cancelled: openTasks.length && (to === 'COMPLETED' || to === 'CANCELLED') ? openTasks.length : 0 } });
     this.events.emit('project.statusChanged', { projectId: id, from, to });
+    // Cancelled open tasks: stop their timers and refresh boards / trackers, as a single cancel does (M1).
+    await this.tasks.tasksCancelled(id, cancelledTasks, v.name);
     await this.metrics.recomputeProject(id);
     return this.detail(id);
   }

@@ -60,6 +60,8 @@ type Acc = { tracked: number; idleAsWork: number; pending: number };
 const ACC_FIELDS = ['tracked', 'idleAsWork', 'pending'] as const;
 const ACTIVE = ['ACTIVE', 'NOTICE_PERIOD'] as const;
 const L1_SLA_HOURS = 48;
+/** Who may take the final (Reporting Manager) step. */
+export const TIMESHEET_L2_PERMS = ['timesheet.approve.l2'] as const;
 /** Time a cell holds for the day: counted + waiting for review. */
 const claimedOf = (c: TimesheetCell) => c.finalMinutes + c.pendingAdjustmentMinutes + c.pendingOutsideMinutes;
 
@@ -907,10 +909,15 @@ export class TimesheetService {
     return { status, message: submitMessage([...new Set(pendingNames)], l2Name, status) };
   }
 
-  /** Create the Level-2 step (RM → any admin). Returns null when nobody can approve (auto-approve). */
+  /**
+   * Create the Level-2 step (first manager up the reporting line who holds timesheet.approve.l2 → any
+   * admin). A manager without the permission (e.g. a Team Lead) is skipped, so the step never waits on
+   * someone who can't approve it. Returns null when nobody can approve (auto-approve).
+   */
   async createL2(ts: Timesheet, cycle: number, emp: { id: string; managerId: string | null }, l1ApprovedBy: string[]) {
     const admins = await this.prisma.employee.findMany({ where: { status: { in: [...ACTIVE] }, user: { role: { key: 'admin' } } }, select: { id: true } });
-    const plan = planL2({ employeeId: emp.id, managerId: emp.managerId, adminEmployeeIds: admins.map((a) => a.id), l1ApprovedBy, skipDuplicateApprover: false });
+    const rm = (await this.org.approverUpChain(emp.id, emp.managerId, TIMESHEET_L2_PERMS))?.id ?? null;
+    const plan = planL2({ employeeId: emp.id, managerId: rm, adminEmployeeIds: admins.map((a) => a.id), l1ApprovedBy, skipDuplicateApprover: false });
     if (!plan) return null;
     // NULL projectIds are distinct in the unique index, so find/create instead of upsert.
     const found = await this.prisma.timesheetApprovalStep.findFirst({ where: { timesheetId: ts.id, cycle, level: 2 } });

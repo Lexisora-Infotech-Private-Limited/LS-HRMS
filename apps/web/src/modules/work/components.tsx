@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { WORK_DOC_KINDS, formatDate, istDateKey, type ProjectDocumentRow, type TaskStatusKey } from '@lexisora/shared';
@@ -249,7 +249,11 @@ export function AddTaskModal({
     onSuccess: () => onClose(),
   });
   const set = (k: string) => (x: string) => setV((s) => ({ ...s, [k]: x }));
+  // Enter submits the form directly (the button's disabled state doesn't cover it): one save at a time,
+  // so a double Enter can't create the task twice. A ref, as two key presses can land before a re-render.
+  const saving = useRef(false);
   function submit() {
+    if (saving.current || add.isPending) return;
     if (v.title.trim().length < 2) return setErr('Title is required');
     const raw = (v.estimatedHours ?? '').trim().replace(/h$/i, '');
     const est = Number(raw);
@@ -257,15 +261,19 @@ export function AddTaskModal({
     if (est > 16) return setErr('Estimate cannot be more than 16 hours — split the task');
     if (v.dueDate && v.dueDate < istDateKey(new Date())) return setErr('Due date cannot be in the past');
     setErr(null);
-    add.mutate({
-      title: v.title.trim(),
-      projectId,
-      departmentId,
-      moduleName: v.moduleName || null,
-      assigneeEmployeeId: v.assigneeEmployeeId || null,
-      estimatedHours: est,
-      dueDate: v.dueDate || null,
-    });
+    saving.current = true;
+    add.mutate(
+      {
+        title: v.title.trim(),
+        projectId,
+        departmentId,
+        moduleName: v.moduleName || null,
+        assigneeEmployeeId: v.assigneeEmployeeId || null,
+        estimatedHours: est,
+        dueDate: v.dueDate || null,
+      },
+      { onSettled: () => { saving.current = false; } },
+    );
   }
   const f = (name: string, label: string, type: FieldDef['type'], extra: Partial<FieldDef> = {}) => (
     <div className={`field${extra.span === 2 ? ' span-2' : ''}`}>

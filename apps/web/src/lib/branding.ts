@@ -14,6 +14,37 @@ const STOCK_ACCENT = '#b68235';
 const STOCK_ACCENT2 = '#2d2b2b';
 
 export function applyBranding(b: { accent: string; accent2: string } | null | undefined) {
+  rememberBranding(b);
+  paint(b);
+}
+
+type Brand = { accent: string; accent2: string };
+const STORE_KEY = 'lx.branding';
+const HEX = /^#[0-9a-f]{6}$/i;
+
+/**
+ * Keep the last tenant theme in the browser so the login page (shown before any session exists)
+ * uses the same colours as the app. Without this the login page always showed the stock navy
+ * theme while the app switched to the published brand after sign-in.
+ */
+function rememberBranding(b: Brand | null | undefined) {
+  try {
+    if (b) localStorage.setItem(STORE_KEY, JSON.stringify({ accent: b.accent, accent2: b.accent2 }));
+    else localStorage.removeItem(STORE_KEY);
+  } catch {}
+}
+
+/** Paint the remembered theme at startup, before the session is restored. */
+export function restoreBranding() {
+  try {
+    const raw = localStorage.getItem(STORE_KEY);
+    if (!raw) return;
+    const b = JSON.parse(raw) as Partial<Brand>;
+    if (typeof b.accent === 'string' && typeof b.accent2 === 'string' && HEX.test(b.accent) && HEX.test(b.accent2)) paint({ accent: b.accent, accent2: b.accent2 });
+  } catch {}
+}
+
+function paint(b: Brand | null | undefined) {
   const root = document.documentElement.style;
   for (const k of BRAND_KEYS) root.removeProperty(k);
   if (!b) return;

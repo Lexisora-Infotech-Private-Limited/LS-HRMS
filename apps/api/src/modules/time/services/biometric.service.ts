@@ -6,8 +6,8 @@ import { AuditService } from '../../../core/audit/audit.service';
 import { NotificationsService } from '../../../core/notifications/notifications.service';
 import { requireContext, runAsTenant } from '../../../core/context/request-context';
 import { AppError, notFound } from '../../../core/http/errors';
-import { directionFromStatus, localToInstant, parseAttLog } from '../lib/adms';
-import { IST_OFFSET_MIN } from '../lib/time-utils';
+import { deviceTimeZoneMinutes, directionFromStatus, instantToLocal, localToInstant, parseAttLog } from '../lib/adms';
+import { istHm, istMinuteOf } from '../lib/time-utils';
 import { AttendanceService } from './attendance.service';
 
 export { directionFromStatus, localToInstant, parseAttLog, type AttLogLine } from '../lib/adms';
@@ -144,9 +144,9 @@ export class BiometricService {
     };
   }
 
-  /** Device health (spec-time I6): during 06:00–22:00 IST alert HR once when a device is silent for 30+ min. */
+  /** Device health (spec-time I6): during 06:00–22:00 tenant time (IST / UK) alert HR once when a device is silent for 30+ min. */
   async offlineCheck(now = new Date()) {
-    const minute = (now.getUTCHours() * 60 + now.getUTCMinutes() + IST_OFFSET_MIN) % 1440;
+    const minute = istMinuteOf(now);
     if (minute < 6 * 60 || minute >= 22 * 60) return 0;
     const silent = await this.prisma.biometricDevice.findMany({ where: { status: 'ACTIVE', lastSeenAt: { not: null, lt: new Date(now.getTime() - 30 * 60_000) } } });
     let n = 0;
@@ -154,7 +154,7 @@ export class BiometricService {
       const link = `/attendance?view=devices&device=${d.id}`;
       const already = await this.prisma.notification.count({ where: { type: 'biometric.offline', link, createdAt: { gte: d.lastSeenAt! } } });
       if (already) continue;
-      const since = new Date(d.lastSeenAt!.getTime() + IST_OFFSET_MIN * 60_000).toISOString().slice(11, 16);
+      const since = istHm(d.lastSeenAt);
       await this.notifications.notify({
         userIds: await this.notifications.usersWithPermission('attendance.manage'),
         type: 'biometric.offline',
@@ -174,7 +174,7 @@ export class BiometricService {
     const ctx = requireContext();
     const d = await this.prisma.biometricDevice.findFirst({ where: { serialNumber: input.serialNumber.toUpperCase() } });
     if (!d) throw notFound('Device');
-    const at = input.at ? (input.at.length === 16 ? `${input.at}:00` : input.at).replace('T', ' ') : istLocalNow();
+    const at = input.at ? (input.at.length === 16 ? `${input.at}:00` : input.at).replace('T', ' ') : instantToLocal(new Date());
     const line = [input.pin, at, input.status ?? '', 1, 0].join('\t');
     const res = await this.ingest(d, line);
     await this.audit.record({ action: 'biometric.simulated', entity: 'BiometricDevice', entityId: d.id, meta: { pin: input.pin, at, by: ctx.userName ?? null } });
@@ -199,6 +199,8 @@ export class BiometricService {
   }
 
   handshake(d: BiometricDevice): string {
+    // Device clock offset = the tenant's current UTC offset in minutes (IST 330; UK 0, or 60 in BST).
+    const tzMin = runAsTenant(d.tenantId, () => deviceTimeZoneMinutes());
     return [
       `GET OPTION FROM: ${d.serialNumber}`,
       `ATTLOGStamp=${d.attLogStamp ?? 'None'}`,
@@ -209,7 +211,7 @@ export class BiometricService {
       'TransTimes=00:00;14:05',
       'TransInterval=1',
       'TransFlag=TransData AttLog',
-      'TimeZone=330',
+      `TimeZone=${tzMin}`,
       'Realtime=1',
       'Encrypt=None',
     ].join('\n');
@@ -266,10 +268,5 @@ export class BiometricService {
       return false;
     }
   }
-}
-
-function istLocalNow(): string {
-  const d = new Date(Date.now() + IST_OFFSET_MIN * 60_000);
-  return d.toISOString().slice(0, 19).replace('T', ' ');
 }
 

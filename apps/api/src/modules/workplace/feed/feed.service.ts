@@ -26,7 +26,7 @@ import { badRequest, conflict, forbidden, notFound } from '../../../core/http/er
 import { AudienceService } from '../common/audience';
 import { excerptOf, htmlToText, imageFileIds, sanitizeHtml } from '../common/html';
 import { addDaysKey, istInstant, monthLabel, todayKey, weekStartKey } from '../common/dates';
-import { ALERT_BATCH_MS, canEditPost, MAX_PINNED, postMeta, resolveMentions, threadParent } from './feed.rules';
+import { ALERT_BATCH_MS, canEditPost, FEED_IMAGE_MAX_BYTES, FEED_ORDER_BY, isFeedImageType, MAX_PINNED, postMeta, postUsesFile, resolveMentions, threadParent } from './feed.rules';
 import { shortName } from '../kudos/kudos.rules';
 
 type ListQuery = z.infer<typeof feedListQuery>;
@@ -64,7 +64,7 @@ export class FeedService {
     const v = this.viewer();
     const where: Prisma.PostWhereInput = { status: 'PUBLISHED', deletedAt: null, ...(q.kind ? { kind: q.kind } : {}) };
     const [rows, total, drafts] = await Promise.all([
-      this.prisma.post.findMany({ where, orderBy: [{ pinned: 'desc' }, { publishedAt: 'desc' }], skip: (q.page - 1) * q.pageSize, take: q.pageSize }),
+      this.prisma.post.findMany({ where, orderBy: [...FEED_ORDER_BY], skip: (q.page - 1) * q.pageSize, take: q.pageSize }),
       this.prisma.post.count({ where }),
       v.publisher && v.me ? this.prisma.post.count({ where: { status: 'DRAFT', deletedAt: null, authorEmployeeId: v.me } }) : Promise.resolve(0),
     ]);
@@ -198,8 +198,8 @@ export class FeedService {
     const files = await this.prisma.fileObject.findMany({ where: { id: { in: ids } }, select: { id: true, mime: true, size: true } });
     if (files.length !== ids.length) throw badRequest('One of the images could not be found — upload it again', 'FEED_IMAGE');
     for (const f of files) {
-      if (!/^image\/(png|jpe?g|webp|gif)$/.test(f.mime)) throw badRequest('Images must be PNG, JPG or WebP', 'FEED_IMAGE_TYPE');
-      if (f.size > 5 * 1024 * 1024) throw badRequest('Images can be up to 5 MB', 'FEED_IMAGE_SIZE');
+      if (!isFeedImageType(f.mime)) throw badRequest('Images must be PNG, JPG or WebP', 'FEED_IMAGE_TYPE');
+      if (f.size > FEED_IMAGE_MAX_BYTES) throw badRequest('Images can be up to 5 MB', 'FEED_IMAGE_SIZE');
     }
   }
 
@@ -455,7 +455,8 @@ export class FeedService {
     const p = await this.prisma.post.findFirst({ where: { id, deletedAt: null } });
     if (!p || (p.status !== 'PUBLISHED' && p.status !== 'ARCHIVED')) throw notFound('Post');
     if (p.status === 'ARCHIVED') throw conflict('This post is archived — comments are closed', 'FEED_ARCHIVED');
-    const parent = parentId ? await this.prisma.postComment.findFirst({ where: { id: parentId, postId: id } }) : null;
+    // A reply to a deleted comment is rejected (its thread is closed; it only lingers as a placeholder).
+    const parent = parentId ? await this.prisma.postComment.findFirst({ where: { id: parentId, postId: id, deletedAt: null } }) : null;
     if (parentId && !parent) throw badRequest('The comment you replied to was removed', 'FEED_PARENT');
     const people = await this.prisma.employee.findMany({ where: { status: { in: ['ACTIVE', 'NOTICE_PERIOD'] } }, select: { id: true, fullName: true, firstName: true } });
     const mentions = resolveMentions(body, people).filter((x) => x !== v.me);
@@ -486,8 +487,10 @@ export class FeedService {
     const mine = !!v.me && c.authorEmployeeId === v.me;
     if (!mine && !v.publisher) throw forbidden('Only the author or HR can delete this comment');
     const commentCount = await this.prisma.$transaction(async (tx) => {
-      await tx.postComment.update({ where: { id: commentId }, data: { deletedAt: new Date() } });
-      return (await tx.post.update({ where: { id: c.postId }, data: { commentCount: { decrement: 1 } }, select: { commentCount: true } })).commentCount;
+      // Two deletes racing (author + HR, or a double click): only the one that flips deletedAt decrements.
+      const r = await tx.postComment.updateMany({ where: { id: commentId, deletedAt: null }, data: { deletedAt: new Date() } });
+      if (r.count === 1) return (await tx.post.update({ where: { id: c.postId }, data: { commentCount: { decrement: 1 } }, select: { commentCount: true } })).commentCount;
+      return (await tx.post.findUniqueOrThrow({ where: { id: c.postId }, select: { commentCount: true } })).commentCount;
     });
     if (!mine) await this.audit.record({ action: 'feed.comment.delete', entity: 'PostComment', entityId: commentId, meta: { postId: c.postId } });
     this.realtime.toTenant(currentTenantId(), 'feed:comment', { postId: c.postId, commentCount });
@@ -517,12 +520,23 @@ export class FeedService {
 
   // ── Registry hooks ───────────────────────────────────────────────────────
 
-  /** Images and covers of published posts are visible to everyone in the tenant. */
+  /**
+   * Images and covers of published posts are visible to everyone in the tenant (and an author
+   * sees those of their own drafts). Only a real cover / <img src="/api/v1/files/:id"> reference
+   * counts (not a text mention or a longer id that merely contains this one), and only for a
+   * file of the type checkImages accepts — so a post can't be used to expose a payslip or ID.
+   */
   async canOpenFile(fileId: string): Promise<boolean> {
     const ctx = requireContext();
     if (!hasPerm(ctx, 'feed.view')) return false;
-    const n = await this.prisma.post.count({ where: { deletedAt: null, OR: [{ status: 'PUBLISHED' }, { authorEmployeeId: ctx.employeeId ?? '__none__' }], AND: [{ OR: [{ coverFileId: fileId }, { bodyHtml: { contains: `/files/${fileId}` } }] }] } });
-    return n > 0;
+    const rows = await this.prisma.post.findMany({
+      where: { deletedAt: null, OR: [{ status: 'PUBLISHED' }, { authorEmployeeId: ctx.employeeId ?? '__none__' }], AND: [{ OR: [{ coverFileId: fileId }, { bodyHtml: { contains: `/api/v1/files/${fileId}` } }] }] },
+      select: { coverFileId: true, bodyHtml: true },
+      take: 20,
+    });
+    if (!rows.some((p) => postUsesFile(p, fileId))) return false;
+    const f = await this.prisma.fileObject.findFirst({ where: { id: fileId }, select: { mime: true, size: true } });
+    return !!f && isFeedImageType(f.mime) && f.size <= FEED_IMAGE_MAX_BYTES;
   }
 
   async search(q: string) {

@@ -188,10 +188,13 @@ function ArchiveDrawer({ id, onClose }: { id: string; onClose: () => void }) {
               </div>
             )}
           </div>
-          <div className="wk-dsec">
-            <div className="wk-section-title"><Icon name="lock" size={14} />Client vault · {d.clientDocuments.length}</div>
-            <DocList docs={d.clientDocuments} onDownload={dl} />
-          </div>
+          {/* Client vault files only come back for people who may open them (CLIENT_VAULT_PERMS); hide the empty section. */}
+          {d.clientDocuments.length > 0 && (
+            <div className="wk-dsec">
+              <div className="wk-section-title"><Icon name="lock" size={14} />Client vault · {d.clientDocuments.length}</div>
+              <DocList docs={d.clientDocuments} onDownload={dl} />
+            </div>
+          )}
           {d.canManage && (
             <div className="wk-drawer-foot">
               <button className="btn btn-secondary" onClick={() => setRestore(true)}><Icon name="rotate" size={15} />Restore to Completed</button>

@@ -88,6 +88,37 @@ export class WorkMetricsService {
     return { byTask, byTaskEmpDay };
   }
 
+  /**
+   * Does any tracker / timesheet row point at this task (read-only; those tables keep taskId as a
+   * plain column)? Used before hard-deleting a task: the cached Task.loggedMinutes lags behind
+   * (recomputed with a delay), so a 0 there doesn't mean nobody worked on it. A read error counts as
+   * "yes" so a failed check never deletes a task with time on it.
+   */
+  async hasTimeRecords(taskId: string): Promise<boolean> {
+    const sources = ['activitySegment', 'trackerEvent', 'idleClaim', 'screenshot', 'timesheetLine', 'outsideHoursEntry'];
+    for (const name of sources) {
+      const d = this.delegate(name);
+      if (!d) continue;
+      try {
+        if ((await d.findMany({ where: { taskId }, select: { id: true }, take: 1 })).length) return true;
+      } catch (e) {
+        this.log.warn(`${name} read failed for task ${taskId}: ${(e as Error).message}`);
+        return true;
+      }
+    }
+    // A tracker timing the task right now (its segment isn't synced yet).
+    const device = this.delegate('trackerDevice');
+    if (device) {
+      try {
+        if ((await device.findMany({ where: { liveTaskId: taskId }, select: { id: true }, take: 1 })).length) return true;
+      } catch (e) {
+        this.log.warn(`trackerDevice read failed for task ${taskId}: ${(e as Error).message}`);
+        return true;
+      }
+    }
+    return false;
+  }
+
   /** Spent minutes per task (and per task+employee+date for interns), without openingLoggedMinutes. */
   async trackedByTask(taskIds: string[]): Promise<{ byTask: Map<string, number>; byTaskEmpDay: Map<string, number> }> {
     const s = await this.spentSecondsByTask(taskIds);

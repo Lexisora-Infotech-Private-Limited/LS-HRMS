@@ -59,7 +59,8 @@ export function NoticeDrawer({ id, onClose, onEdit }: { id: string; onClose: () 
   const inv = [wpKeys.notices, wpKeys.dashboard];
   // Ask the server first (force=false); an empty audience comes back as 409 and we confirm, like the form does (L8).
   const publish = useMutation({
-    mutationFn: (force: boolean) => wpApi.publishNotice(id, force),
+    // "Publish now" means now: the server skips a future publish time instead of re-scheduling.
+    mutationFn: (force: boolean) => wpApi.publishNotice(id, force, true),
     onSuccess: (r) => {
       for (const k of inv) void qc.invalidateQueries({ queryKey: k });
       toast(r.status === 'SCHEDULED' ? 'Notice scheduled' : 'Notice published');

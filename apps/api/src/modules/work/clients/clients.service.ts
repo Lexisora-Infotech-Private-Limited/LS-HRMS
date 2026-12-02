@@ -164,7 +164,13 @@ export class ClientsService {
     const c = await this.prisma.client.findFirst({ where: { id }, include: { projects: { select: { id: true } } } });
     if (!c) throw notFound('Client');
     if (c.isInternal) throw conflict('The internal client cannot be deleted');
-    if (c.projects.length) throw conflict(`${c.name} has projects — deactivate it instead`, 'CLIENT_IN_USE');
+    if (c.projects.length) throw conflict(`${c.name} has projects · only clients without projects or invoices can be deleted — deactivate it instead`, 'CLIENT_IN_USE');
+    // Invoices keep clientId as a plain column (no FK), so deleting would orphan them — any invoice,
+    // draft or cancelled included, blocks the delete. Read-only count; the finance module owns invoices.
+    const invoices = await this.prisma.invoice.count({ where: { clientId: id } });
+    if (invoices) {
+      throw conflict(`${c.name} has ${invoices} invoice${invoices === 1 ? '' : 's'} · only clients without projects or invoices can be deleted — deactivate it instead`, 'CLIENT_IN_USE');
+    }
     await this.prisma.projectDocument.deleteMany({ where: { clientId: id, projectId: null } });
     await this.prisma.client.delete({ where: { id } });
     await this.audit.record({ action: 'client.deleted', entity: 'Client', entityId: id, meta: { name: c.name } });

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { INTERN_TASK_STATUSES, type InternSheetRow, type InternTaskRow, type InternWeek } from '@lexisora/shared';
+import { useMe } from '@/lib/auth';
 import { useAction } from '@/lib/query';
 import { FormModal } from '@/components/form';
 import { DataTable, type Column } from '@/components/table';
@@ -108,8 +109,10 @@ function MentorView({ today, lastSheetDate, canAssign, mentees, canViewAll }: { 
 
 /** The intern's own dashboard section: today's tasks + this week. */
 function MySheet({ today, lastSheetDate }: { today: string; lastSheetDate: string | null }) {
+  const myId = useMe().employeeId;
   const sheet = useQuery({ queryKey: [...workKeys.interns, 'mine', today], queryFn: () => workApi.internSheet({ date: today }) });
-  const me = sheet.data?.[0];
+  // The sheet lists every intern the viewer can see (an HR intern sees all, alphabetically): pick their own row.
+  const me = myId ? sheet.data?.find((r) => r.internEmployeeId === myId) : undefined;
   return (
     <>
       <PageHeader title="My task sheet" sub="Your daily tasks from your mentor. Update status and hours as you go; your mentor scores the week." />

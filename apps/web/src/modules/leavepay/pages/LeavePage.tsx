@@ -539,7 +539,7 @@ function ApplyModal({ onClose }: { onClose: () => void }) {
               {p.days.some((d) => d.kind !== 'WORKING' || d.isSandwich) && (
                 <div className="lp-days">
                   {p.days.map((d) => (
-                    <span key={d.date} className={`lp-day ${d.units > 0 ? 'on' : ''}`} title={d.holidayName ?? d.kind.replace('_', ' ').toLowerCase()}>
+                    <span key={`${d.date}-${d.session}`} className={`lp-day ${d.units > 0 ? 'on' : ''}`} title={d.holidayName ?? d.kind.replace('_', ' ').toLowerCase()}>
                       {d.date.slice(8)}
                       <small>{d.units > 0 ? (d.units === 1 ? (d.isSandwich ? 'sandwich' : 'leave') : '½') : d.kind === 'HOLIDAY' ? 'holiday' : 'off'}</small>
                     </span>
@@ -585,8 +585,8 @@ function RequestModal({ id, onClose }: { id: string; onClose: () => void }) {
             {(r.can.cancel || r.can.requestCancel) && <button className="btn btn-danger" disabled={cancel.isPending} onClick={() => cancel.mutate(undefined)}>{r.can.cancel ? 'Cancel leave' : 'Request cancellation'}</button>}
             {r.can.decideCancellation && (
               <>
-                <button className="btn btn-secondary" onClick={() => decideCancel.mutate(false)}>Keep leave</button>
-                {!r.payrollClosed && <button className="btn btn-primary" onClick={() => decideCancel.mutate(true)}>Approve cancellation</button>}
+                <button className="btn btn-secondary" disabled={decideCancel.isPending} onClick={() => decideCancel.mutate(false)}>Keep leave</button>
+                {!r.payrollClosed && <button className="btn btn-primary" disabled={decideCancel.isPending} onClick={() => decideCancel.mutate(true)}>Approve cancellation</button>}
               </>
             )}
             {r.can.reject && <button className="btn btn-secondary" onClick={() => setRejecting(true)}>Reject</button>}
@@ -616,7 +616,7 @@ function RequestModal({ id, onClose }: { id: string; onClose: () => void }) {
           {r.breakdown.length > 0 && (
             <div className="lp-days">
               {r.breakdown.map((d) => (
-                <span key={d.date} className={`lp-day ${d.units > 0 ? 'on' : ''}`} title={d.holidayName ?? d.kind.toLowerCase()}>
+                <span key={`${d.date}-${d.session}`} className={`lp-day ${d.units > 0 ? 'on' : ''}`} title={d.holidayName ?? d.kind.toLowerCase()}>
                   {d.date.slice(8)}
                   <small>{d.units > 0 ? (d.units === 1 ? (d.isSandwich ? 'sandwich' : 'leave') : '½') : d.kind === 'HOLIDAY' ? 'holiday' : 'off'}</small>
                 </span>

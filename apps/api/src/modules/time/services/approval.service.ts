@@ -10,6 +10,7 @@ import { hasPerm } from '../../../core/auth/decorators';
 import { requireContext, type RequestContext } from '../../../core/context/request-context';
 import { AppError, forbidden, notFound } from '../../../core/http/errors';
 import { CrossReader } from '../cross';
+import { claimsInStepScope } from '../lib/timesheet-calc';
 import { dayLabel, hm, istHm, keyOf, weekLabel } from '../lib/time-utils';
 import { PolicyService } from './policy.service';
 import { RegularizationService } from './regularization.service';
@@ -104,13 +105,20 @@ export class ApprovalService {
     };
   }
 
+  /** "To review" on a row: the items the step's detail lists as pending — a Project Lead's own project only. */
   private async flagCount(s: TimesheetApprovalStep & { timesheet: { id: string; employeeId: string; weekStart: Date; weekEnd: Date } }) {
-    const ohWhere: any = { timesheetId: s.timesheetId, reviewStatus: 'PENDING_PL', ...(s.level === 1 ? { projectId: s.projectId } : {}) };
+    const scopeProjectId = s.level === 1 ? s.projectId : undefined;
+    const ohWhere: any = { timesheetId: s.timesheetId, reviewStatus: 'PENDING_PL', ...(scopeProjectId !== undefined ? { projectId: scopeProjectId } : {}) };
+    // Manual increases sit on cells; an L1 step counts only cells of its project's rows (as detail shows).
+    const scopedCells =
+      scopeProjectId !== undefined ? (await this.prisma.timesheetCell.findMany({ where: { line: { timesheetId: s.timesheetId, projectId: scopeProjectId } }, select: { id: true } })).map((c) => c.id) : null;
     const [oh, adj] = await Promise.all([
       this.prisma.outsideHoursEntry.count({ where: ohWhere }),
-      this.prisma.timesheetAdjustment.count({ where: { timesheetId: s.timesheetId, reviewStatus: 'PENDING_PL' } }),
+      this.prisma.timesheetAdjustment.count({ where: { timesheetId: s.timesheetId, kind: 'MANUAL_INCREASE', reviewStatus: 'PENDING_PL', ...(scopedCells ? { cellId: { in: scopedCells } } : {}) } }),
     ]);
-    const pending = (await this.cross.idleClaims(s.timesheet.employeeId, keyOf(s.timesheet.weekStart), keyOf(s.timesheet.weekEnd))).filter((c) => c.status === 'PENDING');
+    const claims = (await this.cross.idleClaims(s.timesheet.employeeId, keyOf(s.timesheet.weekStart), keyOf(s.timesheet.weekEnd))).filter((c) => c.status === 'PENDING');
+    const tasks = scopeProjectId !== undefined ? await this.cross.taskMap(claims.map((c) => c.taskId).filter((x): x is string => !!x)) : new Map();
+    const pending = claimsInStepScope(claims, (id) => tasks.get(id)?.projectId, scopeProjectId);
     const decided = pending.length ? await this.prisma.timesheetItemDecision.count({ where: { itemType: 'IDLE_CLAIM', refId: { in: pending.map((c) => c.id) } } }) : 0;
     return oh + adj + pending.length - decided;
   }
@@ -155,12 +163,7 @@ export class ApprovalService {
     const claimDecisions = new Map(
       claims.length ? (await this.prisma.timesheetItemDecision.findMany({ where: { itemType: 'IDLE_CLAIM', refId: { in: claims.map((c) => c.id) } }, select: { refId: true, decision: true } })).map((d) => [d.refId, d.decision] as const) : [],
     );
-    for (const c of claims) {
-      if (scopeProjectId !== undefined) {
-        const task = c.taskId ? tasks.get(c.taskId) : undefined;
-        const proj = task?.projectId ?? (c as any).projectId ?? null;
-        if (proj !== scopeProjectId) continue;
-      }
+    for (const c of claimsInStepScope(claims, (id) => tasks.get(id)?.projectId, scopeProjectId)) {
       const d = keyOf(c.workDate);
       items.push({ type: 'IDLE_AS_WORK', id: c.id, date: d, dateLabel: `${dayLabel(d)} · ${istHm(c.startAt)}–${istHm(c.endAt)}`, minutes: c.minutes, task: (c.taskId && tasks.get(c.taskId)?.key) || 'Idle marked as work', reason: c.note ?? '', status: claimDecisions.get(c.id) ?? c.status });
     }
@@ -228,29 +231,48 @@ export class ApprovalService {
     if (t.employeeId === ctx.employeeId) throw forbidden("You can't approve your own timesheet");
     if (step.status !== 'PENDING') throw new AppError(409, 'STEP_DECIDED', 'This step has already been decided');
     const actor = ctx.userName ?? 'Approver';
-    await this.applyDecisions(step, input.decisions ?? [], actor);
     const now = new Date();
-    await this.prisma.timesheetApprovalStep.update({ where: { id: step.id }, data: { status: 'APPROVED', actedByName: actor, actedAt: now, comment: input.comment ?? null } });
+    // Claim the step first (only while it is still pending): a double click / two tabs / an admin and the
+    // approver at the same time → exactly one approval, the other gets STEP_DECIDED.
+    const claimed = await this.prisma.timesheetApprovalStep.updateMany({ where: { id: step.id, status: 'PENDING' }, data: { status: 'APPROVED', actedByName: actor, actedAt: now, comment: input.comment ?? null } });
+    if (!claimed.count) throw new AppError(409, 'STEP_DECIDED', 'This step has already been decided');
+    try {
+      await this.applyDecisions(step, input.decisions ?? [], actor);
+    } catch (e) {
+      // The item decisions failed: give the step back so it can be approved again.
+      await this.prisma.timesheetApprovalStep.updateMany({ where: { id: step.id, status: 'APPROVED', actedAt: now }, data: { status: 'PENDING', actedByName: step.actedByName, actedAt: step.actedAt, comment: step.comment } });
+      throw e;
+    }
     await this.prisma.timesheetEvent.create({ data: { timesheetId: t.id, type: 'approved', actorName: actor, level: step.level, comment: input.comment ?? null } as any });
     const emp = (await this.policies.employee(t.employeeId))!;
     const label = weekLabel(keyOf(t.weekStart), keyOf(t.weekEnd), true);
     let message: string;
     let notifyApprover: string | null = null;
     if (step.level === 1) {
-      const remaining = await this.prisma.timesheetApprovalStep.count({ where: { timesheetId: t.id, cycle: t.cycle, level: 1, status: 'PENDING' } });
-      if (remaining) {
-        message = `${emp.fullName} → your review is done · waiting on other Project Leads`;
-      } else {
+      // One at a time per sheet: when the last two Project Leads approve together, only one of them
+      // sees "no L1 left" with no manager step yet, so exactly one L2 step is created.
+      const next = await this.sheets.withSheetLock(t.id, async (): Promise<{ kind: 'WAIT' | 'ALREADY' | 'FINAL' } | { kind: 'L2'; approverEmployeeId: string }> => {
+        const remaining = await this.prisma.timesheetApprovalStep.count({ where: { timesheetId: t.id, cycle: t.cycle, level: 1, status: 'PENDING' } });
+        if (remaining) return { kind: 'WAIT' };
+        if (await this.prisma.timesheetApprovalStep.count({ where: { timesheetId: t.id, cycle: t.cycle, level: 2 } })) return { kind: 'ALREADY' };
         const l1By = (await this.prisma.timesheetApprovalStep.findMany({ where: { timesheetId: t.id, cycle: t.cycle, level: 1, status: 'APPROVED' }, select: { approverEmployeeId: true } })).map((s) => s.approverEmployeeId);
         const l2 = await this.sheets.createL2(t, t.cycle, emp, l1By);
         if (l2 && l2.status === 'PENDING') {
           await this.prisma.timesheet.update({ where: { id: t.id }, data: { status: 'PENDING_RM' } });
-          notifyApprover = l2.approverEmployeeId;
-          message = `${emp.fullName} → forwarded to Reporting Manager`;
-        } else {
-          await this.finalApprove(t.id, emp, label);
-          message = `${emp.fullName} → approved, sent to payroll`;
+          return { kind: 'L2', approverEmployeeId: l2.approverEmployeeId };
         }
+        return { kind: 'FINAL' };
+      });
+      if (next.kind === 'WAIT') {
+        message = `${emp.fullName} → your review is done · waiting on other Project Leads`;
+      } else if (next.kind === 'L2') {
+        notifyApprover = next.approverEmployeeId;
+        message = `${emp.fullName} → forwarded to Reporting Manager`;
+      } else if (next.kind === 'ALREADY') {
+        message = `${emp.fullName} → your review is done · already with the Reporting Manager`;
+      } else {
+        await this.finalApprove(t.id, emp, label);
+        message = `${emp.fullName} → approved, sent to payroll`;
       }
     } else {
       await this.finalApprove(t.id, emp, label);
@@ -270,7 +292,10 @@ export class ApprovalService {
   private async finalApprove(timesheetId: string, emp: { id: string; userId: string | null; fullName: string }, label: string) {
     // Anything no step covered (e.g. time on internal work when there is no Reporting Manager step) is accepted with the sheet.
     await this.sheets.applyReview(timesheetId, {}, [], requireContext().userName ?? 'Approver');
-    const t = await this.prisma.timesheet.update({ where: { id: timesheetId }, data: { status: 'APPROVED', approvedAt: new Date() } });
+    // Only once: two approvals finishing together must not send the sheet to payroll twice.
+    const done = await this.prisma.timesheet.updateMany({ where: { id: timesheetId, status: { notIn: ['APPROVED', 'LOCKED'] } }, data: { status: 'APPROVED', approvedAt: new Date() } });
+    if (!done.count) return;
+    const t = await this.prisma.timesheet.findFirstOrThrow({ where: { id: timesheetId } });
     this.events.emit('timesheet.approved', { timesheetId, employeeId: emp.id, weekStart: keyOf(t.weekStart) });
     if (emp.userId) {
       await this.notifications.notify({ userIds: [emp.userId], type: 'timesheet', title: `Timesheet ${label} approved, sent to payroll`, link: '/timesheet', from: requireContext().userName ?? 'Approver' });
@@ -284,7 +309,8 @@ export class ApprovalService {
     if (step.status !== 'PENDING') throw new AppError(409, 'STEP_DECIDED', 'This step has already been decided');
     const actor = ctx.userName ?? 'Approver';
     const now = new Date();
-    await this.prisma.timesheetApprovalStep.update({ where: { id: step.id }, data: { status: 'RETURNED', actedByName: actor, actedAt: now, comment } });
+    const claimed = await this.prisma.timesheetApprovalStep.updateMany({ where: { id: step.id, status: 'PENDING' }, data: { status: 'RETURNED', actedByName: actor, actedAt: now, comment } });
+    if (!claimed.count) throw new AppError(409, 'STEP_DECIDED', 'This step has already been decided');
     const others = await this.prisma.timesheetApprovalStep.findMany({ where: { timesheetId: t.id, cycle: t.cycle, status: 'PENDING', id: { not: step.id } }, select: { approverEmployeeId: true } });
     await this.prisma.timesheetApprovalStep.updateMany({ where: { timesheetId: t.id, cycle: t.cycle, status: 'PENDING', id: { not: step.id } }, data: { status: 'CANCELLED' } });
     await this.prisma.timesheet.update({ where: { id: t.id }, data: { status: 'RETURNED', returnedComment: comment, returnedByName: actor, version: { increment: 1 } } });

@@ -5,7 +5,8 @@
  *      - internal projects (INT stand-ups, training) have no L1 — the RM reviews them at L2
  *      - a project without a lead has no L1 (falls to L2)
  *      - when the lead is the employee: SKIPPED_SELF
- *  L2: approver = employee.managerId → fallback approver → any admin.
+ *  L2: approver = the first manager up the reporting line who holds timesheet.approve.l2 (resolved by
+ *      TimesheetService.createL2 and passed in as `managerId`) → fallback approver → any admin.
  *      - skipDuplicateApprover: when the RM already approved an L1 step this cycle → SKIPPED_DUPLICATE
  */
 

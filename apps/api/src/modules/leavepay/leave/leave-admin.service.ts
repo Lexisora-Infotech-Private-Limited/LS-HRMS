@@ -31,7 +31,7 @@ import { SettingsService } from '../../../core/settings/settings.service';
 import { OrgService } from '../../../core/org/org.service';
 import { addDays, dayMonth, dd, diffDays, dk, MONTHS_SHORT, monthBounds, nextPeriod, todayKey, yearOf, type DateKey } from '../common/dates';
 import { DEFAULT_SHIFT_NET_MINUTES, WorkCalendarService } from '../common/calendar.service';
-import { compOffEarned, fmtDays, monthlyCreditMonths, planAutoCompOff, prorateYearly, round2, yearEndSplit, type CompOffRule } from './leave-calc';
+import { compOffEarned, creditPerPeriod, fmtDays, monthlyCreditMonths, planAutoCompOff, prorateYearly, round2, yearEndSplit, type CompOffRule } from './leave-calc';
 import { LeaveLedgerService, type LedgerPost } from './leave-ledger.service';
 import { DEFAULT_LEAVE_SETTINGS, LEAVE_SETTINGS_KEY } from './leave.common';
 import { LeaveRequestsService } from './leave-requests.service';
@@ -186,7 +186,7 @@ export class LeaveAdminService {
     });
     // A YEARLY/MONTHLY type gets a default credit rule per applicable employment type.
     if (['YEARLY', 'MONTHLY', 'QUARTERLY'].includes(input.accrualFrequency) && input.annualQuota > 0) {
-      const per = input.accrualFrequency === 'MONTHLY' ? round2(input.annualQuota / 12) : input.accrualFrequency === 'QUARTERLY' ? round2(input.annualQuota / 4) : input.annualQuota;
+      const per = creditPerPeriod(input.accrualFrequency, input.annualQuota)!;
       for (const et of input.appliesTo) {
         await this.prisma.leaveCreditRule.create({ data: { leaveTypeId: t.id, employmentType: et, frequency: input.accrualFrequency as any, daysPerPeriod: per, effectiveFrom: dd(`${yearOf(todayKey())}-01-01`) } as any });
       }
@@ -205,7 +205,24 @@ export class LeaveAdminService {
     const cf = parseCarryForward(input.carryForward);
     if (cf !== undefined) data.carryForwardMax = cf;
     const saved = await this.prisma.leaveType.update({ where: { id }, data });
-    await this.audit.record({ action: input.active === false ? 'leave.type.deactivated' : 'leave.type.updated', entity: 'LeaveType', entityId: id, meta: { changes: Object.keys(data) } });
+    // The annual quota is the one source for what is credited: keep the type's credit rules (used by
+    // credit runs and the balance entitlement) in step with it, per each rule's own frequency.
+    let rulesSynced = 0;
+    if (input.annualQuota !== undefined && input.annualQuota !== t.annualQuota && !saved.isCompOff) {
+      const rules = await this.prisma.leaveCreditRule.findMany({ where: { leaveTypeId: id } });
+      for (const r of rules) {
+        const per = creditPerPeriod(r.frequency, saved.annualQuota);
+        if (per === null || per === r.daysPerPeriod) continue;
+        await this.prisma.leaveCreditRule.update({ where: { id: r.id }, data: { daysPerPeriod: per } });
+        rulesSynced++;
+      }
+      if (rulesSynced) {
+        const year = yearOf(todayKey());
+        const balances = await this.prisma.leaveBalance.findMany({ where: { leaveTypeId: id, year }, select: { employeeId: true } });
+        for (const b of balances) await this.ledger.recompute(b.employeeId, id, year);
+      }
+    }
+    await this.audit.record({ action: input.active === false ? 'leave.type.deactivated' : 'leave.type.updated', entity: 'LeaveType', entityId: id, meta: { changes: Object.keys(data), ...(rulesSynced ? { creditRulesSynced: rulesSynced, quotaFrom: t.annualQuota, quotaTo: saved.annualQuota } : {}) } });
     return toLeaveTypeRow(saved);
   }
 

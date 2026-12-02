@@ -20,6 +20,11 @@ export function todayKey(now = new Date()): string {
   return istDateKey(now);
 }
 
+/** Calendar day of an instant in the tenant zone (IST for India, UK time with BST for GB). */
+export function localDateKey(d: Date): string {
+  return istDateKey(d);
+}
+
 export function addDaysKey(key: string, days: number): string {
   return keyOf(new Date(dateOnly(key).getTime() + days * DAY_MS));
 }

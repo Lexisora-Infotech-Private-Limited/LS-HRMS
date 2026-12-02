@@ -79,7 +79,8 @@ export function classifyDays(inp: DayClassInput): DayClassResult {
       if (att) {
         if (att.status === 'ABSENT') lop = rest;
         else if (att.status === 'HALF_DAY') lop = Math.max(0, rest - Math.max(0.5, att.presentFraction || 0.5));
-        else if (att.status === 'HALF_DAY_LEAVE' && paid + unpaid < 0.5) lop = Math.max(0, 0.5 - paid - unpaid);
+        // Half-day leave: whatever the leave does not cover is paid only if it was worked (an absent other half is LOP).
+        else if (att.status === 'HALF_DAY_LEAVE') lop = Math.max(0, rest - (att.presentFraction || 0));
       }
       absent += lop;
       present += Math.max(0, rest - lop);

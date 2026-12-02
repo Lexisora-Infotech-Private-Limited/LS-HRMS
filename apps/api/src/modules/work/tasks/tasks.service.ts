@@ -442,6 +442,7 @@ export class TasksService {
   async comment(id: string, body: string) {
     const v = await this.access.viewer();
     const { task: t, project } = await this.access.requireTask(v, id);
+    this.assertWritable(project);
     const c = await this.prisma.taskComment.create({ data: { tenantId: currentTenantId(), taskId: id, authorEmployeeId: v.employeeId, authorName: v.name, body } });
     await this.audit.record({ action: 'task.commented', entity: 'Task', entityId: id, meta: { key: t.key } });
     const recipients = [t.assigneeEmployeeId, t.reporterEmployeeId].filter((x) => x && x !== v.employeeId);
@@ -455,6 +456,7 @@ export class TasksService {
   async retryGit(id: string) {
     const v = await this.access.viewer();
     const { task: t, project, rights } = await this.access.requireTask(v, id);
+    this.assertWritable(project);
     if (!rights.canManage && t.assigneeEmployeeId !== v.employeeId) throw forbidden('Only the assignee or the board lead can retry the GitLab sync');
     if (!project.gitRepoUrl) throw new AppError(422, 'NO_REPO', `${project.name} has no Git repository linked`);
     const action = t.status === 'DEV_COMPLETED' || t.status === 'QA' ? 'mr' : 'branch';
@@ -468,6 +470,37 @@ export class TasksService {
     return { ...r, message };
   }
 
+  /**
+   * Tasks leaving the board (cancelled, deleted, project completed / cancelled): the same stop a move
+   * out of In progress sends (work.rules timerAction) — to whoever's tracker is timing the card and to
+   * its assignee, only if that task is still their active one (ifActive).
+   */
+  async stopTimers(tasks: { id: string; key: string; status: string; assigneeEmployeeId: string | null }[], by: string | null) {
+    if (!tasks.length) return;
+    const running = await this.timer.running(tasks.map((t) => t.id));
+    for (const t of tasks) {
+      const r = running.get(t.id) ?? null;
+      if (timerAction(t.status as TaskStatus, 'CANCELLED', !!r) !== 'stop') continue;
+      for (const e of new Set([r?.employeeId, t.assigneeEmployeeId].filter((x): x is string => !!x))) {
+        this.events.timerCommand(e, { taskId: null, ifActive: t.id, key: t.key, by });
+      }
+    }
+  }
+
+  /**
+   * Tasks cancelled in bulk (project completed / cancelled with open tasks): the same events a single
+   * cancel sends — timer stop, status change, board refresh and the assignees' tracker task lists.
+   */
+  async tasksCancelled(projectId: string, tasks: { id: string; key: string; status: string; departmentId: string | null; assigneeEmployeeId: string | null }[], by: string | null) {
+    if (!tasks.length) return;
+    await this.stopTimers(tasks, by);
+    for (const t of tasks) {
+      this.events.taskStatusChanged(t.id, t.status, 'CANCELLED');
+      this.events.boardChanged(projectId, t.departmentId, t.id);
+    }
+    this.events.trackerTasksChanged(await this.userIds(tasks.map((t) => t.assigneeEmployeeId)));
+  }
+
   // ── Cancel / delete ─────────────────────────────────────────────────────
   async remove(id: string, reason?: string) {
     const v = await this.access.viewer();
@@ -478,7 +511,10 @@ export class TasksService {
     if (!canCancelTask({ canManage: rights.canManage, me: v.employeeId, reporterEmployeeId: t.reporterEmployeeId, status: t.status as TaskStatus, isStanding: t.isStanding })) {
       throw forbidden(`Only the board lead can cancel ${t.key} · ask your lead if it is no longer needed`);
     }
-    if ((t.status === 'OPEN' || t.status === 'ALLOTTED') && t.loggedMinutes === 0) {
+    // Hard delete only an untouched card: the cached loggedMinutes lags, and tracker / timesheet rows
+    // keep the task id as a plain column — any time against it means cancel (keep the row) instead.
+    const untouched = (t.status === 'OPEN' || t.status === 'ALLOTTED') && t.loggedMinutes === 0 && t.openingLoggedMinutes === 0;
+    if (untouched && !(await this.metrics.hasTimeRecords(id))) {
       await this.prisma.task.delete({ where: { id } });
       await this.audit.record({ action: 'task.deleted', entity: 'Task', entityId: id, meta: { key: t.key, title: t.title } });
     } else {
@@ -487,6 +523,8 @@ export class TasksService {
       await this.audit.record({ action: 'task.cancelled', entity: 'Task', entityId: id, meta: { key: t.key, reason: reason ?? null } });
       this.events.taskStatusChanged(id, t.status, 'CANCELLED');
     }
+    // The assignee's desktop timer stops, as when the card leaves In progress (M1).
+    await this.stopTimers([t], v.name);
     this.events.boardChanged(project.id, t.departmentId, id);
     this.events.trackerTasksChanged(await this.userIds([t.assigneeEmployeeId]));
     this.recompute(project.id);

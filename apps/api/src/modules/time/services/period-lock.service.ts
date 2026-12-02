@@ -5,7 +5,8 @@ import { AuditService } from '../../../core/audit/audit.service';
 import { EventsService } from '../../../core/registry/events.service';
 import { getContext } from '../../../core/context/request-context';
 import { AppError } from '../../../core/http/errors';
-import { dateOf, keyOf, monthOf, monthRange } from '../lib/time-utils';
+import { clampLockUpTo, firstLockedDate } from '../lib/compliance';
+import { dateOf, istKeyOf, keyOf, monthOf, monthRange } from '../lib/time-utils';
 
 /**
  * Attendance / payroll period locks (MASTER D9: one PeriodLock, owned by Time; error code
@@ -30,11 +31,28 @@ export class PeriodLockService {
     if (await this.isLocked(date)) throw new AppError(409, 'PERIOD_LOCKED', `${what} is in a locked attendance period`);
   }
 
+  /** The earliest of these IST dates ("YYYY-MM-DD") in an active lock, or null (leave uses it). */
+  async firstLocked(dates: string[]): Promise<string | null> {
+    if (!dates.length) return null;
+    const months = [...new Set(dates.map(monthOf))];
+    const locks = await this.prisma.periodLock.findMany({ where: { month: { in: months }, unlockedAt: null }, select: { month: true, lockedUpTo: true } });
+    return firstLockedDate(dates, locks.map((l) => ({ month: l.month, lockedUpTo: keyOf(l.lockedUpTo) })));
+  }
+
+  /** Last locked day of a month ("YYYY-MM-DD"), or null when nothing of it is locked. */
+  async lockedUpTo(month: string): Promise<string | null> {
+    const lock = await this.prisma.periodLock.findFirst({ where: { month, unlockedAt: null }, select: { lockedUpTo: true } });
+    return lock ? keyOf(lock.lockedUpTo) : null;
+  }
+
   /** Lock a month up to (and including) `upTo` (default: month end). */
   async lock(month: string, upTo?: Date | string, payrollRunId?: string): Promise<PeriodLockRow> {
     const range = monthRange(month);
-    const upKey = upTo ? (typeof upTo === 'string' ? upTo : keyOf(upTo)) : range.to;
-    if (monthOf(upKey) !== month) throw new AppError(422, 'LOCK_RANGE', 'Lock date must fall in the chosen month');
+    const asked = upTo ? (typeof upTo === 'string' ? upTo : keyOf(upTo)) : range.to;
+    if (monthOf(asked) !== month) throw new AppError(422, 'LOCK_RANGE', 'Lock date must fall in the chosen month');
+    // Never lock today or later: open sessions of today must still be able to punch out.
+    const upKey = clampLockUpTo(month, asked, istKeyOf(new Date()));
+    if (!upKey) throw new AppError(422, 'LOCK_RANGE', 'Nothing to lock yet · no finished day in this month');
     const ctx = getContext();
     const row = await this.prisma.periodLock.upsert({
       where: { tenantId_month: { tenantId: ctx!.tenantId, month } },
