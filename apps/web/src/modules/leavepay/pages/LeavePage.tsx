@@ -8,9 +8,11 @@ import { useAction } from '@/lib/query';
 import { FileDrop } from '@/components/form';
 import { useLookups, opts } from '@/components/lookups';
 import { DataTable, type Column } from '@/components/table';
-import { Check, Empty, ErrorBlock, Loading, Modal, PageHeader, Seg, Tabs, Tag } from '@/components/ui';
+import { Check, Empty, ErrorBlock, Loading, Modal, Seg, Tabs, Tag, rt } from '@/components/ui';
+import { Icon, IconTile, type IconName } from '@/components/icons';
 import { LEAVE_ALL, fmtDays, lpApi, lpKeys } from '../api';
 import { LeaveDocument, RejectModal } from '../components';
+import { BalanceRing } from '../widgets';
 import '../leavepay.css';
 
 type Tab = 'mine' | 'team';
@@ -42,11 +44,28 @@ export default function LeavePage() {
 
   return (
     <div data-screen-label="Time off" className="stack" style={{ gap: 20 }}>
-      <PageHeader
-        title="Time off"
-        sub="Requests route to your Reporting Manager, or the next manager up who can approve leave; approved leave flows into payroll."
-        actions={<button className="btn btn-primary" onClick={() => setApplyOpen(true)}>Apply time off</button>}
-      />
+      <section className="phero">
+        <svg className="phero-art" viewBox="0 0 220 180" aria-hidden="true">
+          <g fill="none" stroke="currentColor" strokeWidth="1.2">
+            <circle cx="150" cy="70" r="38" />
+            <circle cx="150" cy="70" r="66" />
+            <circle cx="150" cy="70" r="94" strokeDasharray="3 6" />
+          </g>
+        </svg>
+        <div className="phero-main">
+          <span className="phero-ic" aria-hidden="true">
+            <Icon name="sun" size={26} />
+          </span>
+          <div className="phero-text">
+            <h2>{rt('Time off')}</h2>
+            <p>{rt('Requests route to your Reporting Manager, or the next manager up who can approve leave; approved leave flows into payroll.')}</p>
+          </div>
+          <button className="btn btn-primary" onClick={() => setApplyOpen(true)}>
+            <Icon name="calendarPlus" size={17} />
+            Apply time off
+          </button>
+        </div>
+      </section>
       {canApprove && (
         <Tabs<Tab>
           tabs={[
@@ -68,24 +87,46 @@ export default function LeavePage() {
 
 function MyTimeOff({ onOpen }: { onOpen: (id: string) => void }) {
   const balances = useQuery({ queryKey: lpKeys.balances, queryFn: lpApi.balances });
-  const history = useQuery({ queryKey: lpKeys.myRequests, queryFn: () => lpApi.myRequests({ pageSize: 50 }) });
+  const [filter, setFilter] = useState<HistoryFilter>('all');
+  const [page, setPage] = useState(1);
+  const status = HISTORY_FILTERS.find((f) => f.value === filter)?.status;
+  const history = useQuery({
+    queryKey: [...lpKeys.myRequests, 'page', filter, page],
+    queryFn: () => lpApi.myRequests({ page, pageSize: HISTORY_PAGE, ...(status ? { status } : {}) }),
+    placeholderData: (prev) => prev,
+  });
+  const total = history.data?.total ?? 0;
   const upcoming = useQuery({ queryKey: lpKeys.upcoming, queryFn: lpApi.upcoming });
   const cols: Column<LeaveRequestRow>[] = [
     {
       key: 't',
       header: 'Type',
       render: (r) => (
-        <span>
-          {r.typeName}
-          {r.autoReason === 'LATE_ARRIVAL' && <> <Tag tone="outline" title="Booked by attendance: you were very late, or late more times this month than allowed. Excusing the late mark removes it.">Late arrival</Tag></>}
-          {r.hasAttachment && <> <LeaveDocument row={r} /></>}
+        <span className="lp-type">
+          <span className="lp-type-ic" aria-hidden="true">
+            <Icon name={typeIcon(r.typeName)} size={15} />
+          </span>
+          <span>
+            {r.typeName}
+            {r.autoReason === 'LATE_ARRIVAL' && <> <Tag tone="outline" title="Booked by attendance: you were very late, or late more times this month than allowed. Excusing the late mark removes it.">Late arrival</Tag></>}
+            {r.hasAttachment && <> <LeaveDocument row={r} /></>}
+          </span>
         </span>
       ),
     },
-    { key: 'd', header: 'Dates', render: (r) => r.dates },
-    { key: 'n', header: 'Days', render: (r) => fmtDays(r.days) },
+    {
+      key: 'd',
+      header: 'Dates',
+      render: (r) => (
+        <span className="lp-dates">
+          <Icon name="calendar" size={14} />
+          {r.dates}
+        </span>
+      ),
+    },
+    { key: 'n', header: 'Days', render: (r) => <span className="lp-days-chip">{fmtDays(r.days)}</span> },
     { key: 'r', header: 'Reason', render: (r) => r.reason ?? <span className="faint">—</span> },
-    { key: 's', header: 'Status', render: (r) => <Tag tone={LEAVE_STATUS_TONE[r.status]}>{r.statusLabel}</Tag> },
+    { key: 's', header: 'Status', render: (r) => <StatusPill status={r.status} label={r.statusLabel} /> },
   ];
   return (
     <>
@@ -94,44 +135,157 @@ function MyTimeOff({ onOpen }: { onOpen: (id: string) => void }) {
       ) : (
         <div className="lp-balances">
           {balances.isLoading && <Loading />}
-          {(balances.data ?? []).map((b) => (
-            <div key={b.leaveTypeId} className="card">
-              <div className="card-kicker">{b.name}</div>
-              <div className="lp-big">
-                {fmtDays(b.available)}
-                <span> / {fmtDays(b.total)}</span>
+          {(balances.data ?? []).map((b, i) => (
+            <div key={b.leaveTypeId} className={`lp-bal r${i % 4}`}>
+              <svg className="lp-bal-art" viewBox="0 0 100 100" aria-hidden="true">
+                <circle cx="80" cy="20" r="34" />
+                <circle cx="80" cy="20" r="52" />
+              </svg>
+              <div className="lp-bal-head">
+                <span className="lp-bal-ic" aria-hidden="true">
+                  <Icon name={typeIcon(b.name)} size={17} />
+                </span>
+                <span className="lp-bal-name">{b.name}</span>
               </div>
-              <div className="card-meta">days available{b.meta ? ` · ${b.meta}` : ''}</div>
+              <div className="lp-bal-body">
+                <BalanceRing available={b.available} total={b.total} />
+                <div className="lp-bal-meta">
+                  <span className="lp-bal-label">days available</span>
+                  {b.meta && <span>{b.meta}</span>}
+                </div>
+              </div>
             </div>
           ))}
         </div>
       )}
-      <div className="grid-2-1">
-        <div className="stack" style={{ gap: 0 }}>
-          <h4 style={{ margin: '0 0 8px' }}>History</h4>
+      <div className="lp-stack">
+        <div className="lp-side">
+          <section className="pcard">
+            <div className="pcard-h">
+              <IconTile name="calendar" size={32} />
+              <h3>Upcoming</h3>
+            </div>
+            {upcoming.isLoading && <Loading />}
+            {!!upcoming.data?.length && (
+              <ul className="lp-rows">
+                {upcoming.data.map((u, i) => (
+                  <li key={`${u.kind}-${u.date}-${i}`} className={u.kind === 'HOLIDAY' ? 'k-holiday' : 'k-leave'}>
+                    <span className="lp-row-ic" aria-hidden="true">
+                      <Icon name={u.kind === 'HOLIDAY' ? 'sparkle' : 'sun'} size={16} />
+                    </span>
+                    <span className="lp-row-main">
+                      {u.label}
+                      {u.status && u.status !== 'Approved' && <span className="faint"> · {u.status}</span>}
+                    </span>
+                    <span className="lp-row-end">{u.dates}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {upcoming.data && !upcoming.data.length && <div className="faint" style={{ fontSize: 13.5 }}>No holidays or leave in the next four months.</div>}
+          </section>
+          <CompOffList />
+        </div>
+        <section className="pcard">
+          <div className="pcard-h lp-hist-h">
+            <IconTile name="history" size={32} />
+            <h3>History</h3>
+            <div className="lp-filters" role="tablist" aria-label="Filter history by status">
+              {HISTORY_FILTERS.map((f) => (
+                <button
+                  key={f.value}
+                  type="button"
+                  role="tab"
+                  aria-selected={filter === f.value}
+                  className={`lp-filter${filter === f.value ? ' on' : ''} f-${f.value}`}
+                  onClick={() => {
+                    setFilter(f.value);
+                    setPage(1);
+                  }}
+                >
+                  <i aria-hidden="true" />
+                  {f.label}
+                </button>
+              ))}
+            </div>
+          </div>
           {history.error ? (
             <ErrorBlock error={history.error} retry={() => history.refetch()} />
           ) : (
-            <DataTable columns={cols} rows={history.data?.items} loading={history.isLoading} rowKey={(r) => r.id} onRowClick={(r) => onOpen(r.id)} empty="No time off requests yet." />
-          )}
-        </div>
-        <div className="stack" style={{ gap: 8 }}>
-          <h4 style={{ margin: 0 }}>Upcoming</h4>
-          {upcoming.isLoading && <Loading />}
-          {(upcoming.data ?? []).map((u, i) => (
-            <div key={`${u.kind}-${u.date}-${i}`} className="list-row">
-              <span>
-                {u.label}
-                {u.status && u.status !== 'Approved' && <span className="faint"> · {u.status}</span>}
-              </span>
-              <span>{u.dates}</span>
+            <div className={`ptable${history.isFetching && !history.isLoading ? ' busy' : ''}`}>
+              <DataTable
+                columns={cols}
+                rows={history.data?.items}
+                loading={history.isLoading}
+                rowKey={(r) => r.id}
+                onRowClick={(r) => onOpen(r.id)}
+                empty={filter === 'all' ? 'No time off requests yet.' : 'No requests with this status.'}
+              />
             </div>
-          ))}
-          {upcoming.data && !upcoming.data.length && <div className="list-row faint">No holidays or leave in the next four months.</div>}
-          <CompOffList />
-        </div>
+          )}
+          {total > HISTORY_PAGE && <HistoryPager page={page} total={total} onPage={setPage} />}
+        </section>
       </div>
     </>
+  );
+}
+
+const HISTORY_PAGE = 10;
+type HistoryFilter = 'all' | 'pending' | 'approved' | 'rejected' | 'cancelled';
+const HISTORY_FILTERS: { value: HistoryFilter; label: string; status?: string }[] = [
+  { value: 'all', label: 'All' },
+  { value: 'pending', label: 'Pending', status: 'PENDING,CANCELLATION_PENDING' },
+  { value: 'approved', label: 'Approved', status: 'APPROVED' },
+  { value: 'rejected', label: 'Rejected', status: 'REJECTED' },
+  { value: 'cancelled', label: 'Cancelled', status: 'CANCELLED,WITHDRAWN' },
+];
+
+/** "11–20 of 23" with previous / numbered / next buttons. */
+function HistoryPager({ page, total, onPage }: { page: number; total: number; onPage: (p: number) => void }) {
+  const pages = Math.max(1, Math.ceil(total / HISTORY_PAGE));
+  // Up to 5 numbers around the current page.
+  const start = Math.max(1, Math.min(page - 2, pages - 4));
+  const nums = Array.from({ length: Math.min(5, pages) }, (_, i) => start + i);
+  return (
+    <nav className="lp-pager" aria-label="History pages">
+      <span className="lp-pager-info">
+        {(page - 1) * HISTORY_PAGE + 1}–{Math.min(total, page * HISTORY_PAGE)} of {total}
+      </span>
+      <div className="lp-pager-btns">
+        <button type="button" className="lp-pg" disabled={page <= 1} onClick={() => onPage(page - 1)} aria-label="Previous page">
+          <Icon name="arrowRight" size={14} className="flip" />
+        </button>
+        {nums.map((n) => (
+          <button key={n} type="button" className={`lp-pg${n === page ? ' on' : ''}`} aria-current={n === page ? 'page' : undefined} onClick={() => onPage(n)}>
+            {n}
+          </button>
+        ))}
+        <button type="button" className="lp-pg" disabled={page >= pages} onClick={() => onPage(page + 1)} aria-label="Next page">
+          <Icon name="arrowRight" size={14} />
+        </button>
+      </div>
+    </nav>
+  );
+}
+
+/** Glyph for a leave type by its name (Earned, Casual, Sick, Comp-off…); anything else gets a calendar. */
+function typeIcon(name: string): IconName {
+  const n = name.toLowerCase();
+  if (n.includes('sick') || n.includes('medical')) return 'heart';
+  if (n.includes('casual')) return 'sun';
+  if (n.includes('comp')) return 'award';
+  if (n.includes('earned') || n.includes('privilege') || n.includes('annual')) return 'leaf';
+  return 'calendar';
+}
+
+/** Leave status as a coloured pill: pending amber, approved green, the rest grey. */
+function StatusPill({ status, label }: { status: string; label: string }) {
+  const cls = status === 'PENDING' || status === 'CANCELLATION_PENDING' ? 'st-pending' : status === 'APPROVED' ? 'st-approved' : 'st-other';
+  return (
+    <span className={`lp-st ${cls}`}>
+      <i aria-hidden="true" />
+      {label}
+    </span>
   );
 }
 
@@ -146,18 +300,29 @@ function CompOffList() {
   const state = (g: CompOffRow) =>
     g.status === 'PENDING' ? 'Pending approval' : g.status === 'USED' ? 'Used' : g.status === 'EXPIRED' ? 'Expired' : `${fmtDays(g.remaining)} left · use by ${shortDate(g.expiresOn)}`;
   return (
-    <>
-      <h4 style={{ margin: '12px 0 0' }}>Comp-off</h4>
-      {rows.map((g) => (
-        <div key={g.id} className="list-row" title={g.reason ?? undefined}>
-          <span>
-            {fmtDays(g.units)} day · worked {shortDate(g.workedDate)}
-            <span className="faint"> · {COMP_OFF_SOURCE[g.source] ?? g.source.toLowerCase()}</span>
-          </span>
-          <span className={g.status === 'EXPIRED' || g.status === 'USED' ? 'faint' : undefined}>{state(g)}</span>
-        </div>
-      ))}
-    </>
+    <section className="pcard">
+      <div className="pcard-h">
+        <IconTile name="award" size={32} />
+        <h3>Comp-off</h3>
+      </div>
+      <ul className="lp-rows">
+        {rows.map((g) => {
+          const done = g.status === 'EXPIRED' || g.status === 'USED';
+          return (
+            <li key={g.id} title={g.reason ?? undefined} className={done ? 'k-done' : g.status === 'PENDING' ? 'k-pending' : 'k-live'}>
+              <span className="lp-row-ic" aria-hidden="true">
+                <Icon name={done ? 'xCircle' : g.status === 'PENDING' ? 'hourglass' : 'checkCircle'} size={16} />
+              </span>
+              <span className="lp-row-main">
+                {fmtDays(g.units)} day · worked {shortDate(g.workedDate)}
+                <span className="faint"> · {COMP_OFF_SOURCE[g.source] ?? g.source.toLowerCase()}</span>
+              </span>
+              <span className="lp-row-end">{state(g)}</span>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
 
@@ -275,10 +440,10 @@ function ApplyModal({ onClose }: { onClose: () => void }) {
   return (
     <Modal
       title={
-        <div className="row-between" style={{ flexWrap: 'nowrap' }}>
+        <>
+          <IconTile name="calendarPlus" size={34} />
           <span>Apply time off</span>
-          <button className="btn btn-ghost btn-sm" onClick={onClose} aria-label="Close">✕</button>
-        </div>
+        </>
       }
       onClose={onClose}
       wide
@@ -286,12 +451,13 @@ function ApplyModal({ onClose }: { onClose: () => void }) {
         <>
           <button className="btn btn-secondary" onClick={onClose}>Cancel</button>
           <button className="btn btn-primary" disabled={blocked || submit.isPending} onClick={() => submit.mutate(undefined)}>
+            {!submit.isPending && <Icon name="arrowRight" size={16} />}
             {submit.isPending ? 'Sending…' : 'Submit request'}
           </button>
         </>
       }
     >
-      <form className="form-grid" onSubmit={(e) => e.preventDefault()}>
+      <form className="form-grid lp-apply" onSubmit={(e) => e.preventDefault()}>
         <div className="field span-2">
           <label htmlFor="lv-type">Leave type</label>
           <select
@@ -308,7 +474,12 @@ function ApplyModal({ onClose }: { onClose: () => void }) {
               <option key={t.value} value={t.value}>{t.label}</option>
             ))}
           </select>
-          {bal && <div className="field-hint">{fmtDays(bal.available)} of {fmtDays(bal.total)} available{bal.meta ? ` · ${bal.meta}` : ''}</div>}
+          {bal && (
+            <div className="lp-balhint">
+              <Icon name="leaf" size={15} />
+              <span>{fmtDays(bal.available)} of {fmtDays(bal.total)} available{bal.meta ? ` · ${bal.meta}` : ''}</span>
+            </div>
+          )}
         </div>
         <div className="field">
           <label htmlFor="lv-from">From</label>

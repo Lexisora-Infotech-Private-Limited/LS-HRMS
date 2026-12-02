@@ -2,8 +2,8 @@ import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { alertCategory, alertWhenLabel, type AlertDto, type AlertTab } from '@lexisora/shared';
-import { ErrorBlock, PageHeader, Tabs } from '@/components/ui';
-import { DataTable, type Column } from '@/components/table';
+import { ErrorBlock, Loading } from '@/components/ui';
+import { Icon, type IconName } from '@/components/icons';
 import { useAction } from '@/lib/query';
 import { useToast } from '@/lib/toast';
 import { alertsApi, useAlerts } from '../api';
@@ -55,24 +55,6 @@ export default function AlertsPage() {
     if (a.link) nav(a.link);
   }
 
-  const columns: Column<AlertDto>[] = [
-    {
-      key: 'alert',
-      header: 'Alert',
-      render: (a) => (
-        <div>
-          <div className={`pf-alert-title${a.readAt ? '' : ' unread'}`}>
-            {!a.readAt && <span className="pf-dot" aria-label="Unread" />}
-            <span>{a.title}</span>
-          </div>
-          {a.body && a.body !== a.title && <div className="pf-alert-body">{a.body}</div>}
-        </div>
-      ),
-    },
-    { key: 'from', header: 'From', width: '140px', render: (a) => a.fromLabel },
-    { key: 'when', header: 'When', width: '120px', render: (a) => <span className="tnum">{alertWhenLabel(a.createdAt)}</span> },
-  ];
-
   const emptyCopy: Record<AlertTab, string> = {
     all: 'You’re all caught up. New reminders and approvals will appear here.',
     unread: 'No unread alerts.',
@@ -81,34 +63,105 @@ export default function AlertsPage() {
     other: 'No other updates.',
   };
 
+  const tabs: { value: AlertTab; label: string; icon: IconName }[] = [
+    { value: 'all', label: 'All', icon: 'bell' },
+    { value: 'unread', label: 'Unread', icon: 'dot' },
+    { value: 'approvals', label: 'Approvals', icon: 'checkCircle' },
+    { value: 'reminders', label: 'Reminders', icon: 'clock' },
+    { value: 'other', label: 'Other', icon: 'sparkle' },
+  ];
+
   return (
-    <div className="stack" style={{ '--gap': '18px' } as React.CSSProperties} data-screen-label="Alerts">
-      <PageHeader
-        title="Alerts"
-        sub="Reminders and approvals that need your attention."
-        actions={
-          <button className="btn btn-secondary" disabled={!counts.unread || readAll.isPending} onClick={() => readAll.mutate(undefined)}>
+    <div className="al" data-screen-label="Alerts">
+      <section className="al-hero">
+        <svg className="al-hero-art" viewBox="0 0 220 180" aria-hidden="true">
+          <g fill="none" stroke="currentColor" strokeWidth="1.2">
+            <circle cx="150" cy="70" r="38" />
+            <circle cx="150" cy="70" r="66" />
+            <circle cx="150" cy="70" r="94" strokeDasharray="3 6" />
+          </g>
+        </svg>
+        <div className="al-hero-main">
+          <span className="al-hero-ic" aria-hidden="true">
+            <Icon name="bell" size={24} />
+            {!!counts.unread && <i />}
+          </span>
+          <div className="al-hero-text">
+            <h2>Alerts</h2>
+            <p>Reminders and approvals that need your attention.</p>
+          </div>
+          <button className="btn btn-soft al-readall" disabled={!counts.unread || readAll.isPending} onClick={() => readAll.mutate(undefined)}>
+            <Icon name="checkCircle" size={16} />
             Mark all read
           </button>
-        }
-      />
-      <Tabs<AlertTab>
-        tabs={[
-          { value: 'all', label: `All · ${counts.all}` },
-          { value: 'unread', label: `Unread · ${counts.unread}` },
-          { value: 'approvals', label: `Approvals · ${counts.approvals}` },
-          { value: 'reminders', label: `Reminders · ${counts.reminders}` },
-          { value: 'other', label: `Other · ${counts.other}` },
-        ]}
-        value={tab}
-        onChange={setTab}
-      />
+        </div>
+      </section>
+
+      <div className="al-tabs" role="tablist" aria-label="Filter alerts">
+        {tabs.map((t) => (
+          <button
+            key={t.value}
+            type="button"
+            role="tab"
+            aria-selected={tab === t.value}
+            className={`al-tab${tab === t.value ? ' on' : ''}`}
+            onClick={() => setTab(t.value)}
+          >
+            <Icon name={t.icon} size={15} />
+            <span>{t.label}</span>
+            <span className="al-count">{counts[t.value]}</span>
+          </button>
+        ))}
+      </div>
+
       {alerts.error ? (
         <ErrorBlock error={alerts.error} retry={() => void alerts.refetch()} />
+      ) : alerts.isLoading && !alerts.data ? (
+        <Loading label="Loading alerts…" />
+      ) : shown.length ? (
+        <ul className="al-list">
+          {shown.map((a) => {
+            const c = cat.get(a.id) ?? 'info';
+            return (
+              <li key={a.id}>
+                <button type="button" className={`al-item c-${c}${a.readAt ? '' : ' unread'}`} onClick={() => void open(a)}>
+                  <span className="al-ic" aria-hidden="true">
+                    <Icon name={CAT_ICON[c] ?? 'bell'} size={19} />
+                  </span>
+                  <span className="al-main">
+                    <span className="al-title">
+                      {!a.readAt && <span className="al-dot" aria-label="Unread" />}
+                      {a.title}
+                    </span>
+                    {a.body && a.body !== a.title && <span className="al-body">{a.body}</span>}
+                  </span>
+                  <span className="al-meta">
+                    <span className="al-from">{a.fromLabel}</span>
+                    <span className="al-when">
+                      <Icon name="calendar" size={13} />
+                      {alertWhenLabel(a.createdAt)}
+                    </span>
+                  </span>
+                  <span className="al-go" aria-hidden="true">
+                    <Icon name="arrowRight" size={14} />
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
       ) : (
-        <DataTable columns={columns} rows={alerts.data ? shown : undefined} rowKey={(a) => a.id} loading={alerts.isLoading} onRowClick={(a) => void open(a)} empty={emptyCopy[tab]} />
+        <div className="al-empty">
+          <span className="al-empty-ic" aria-hidden="true">
+            <Icon name="bell" size={30} />
+          </span>
+          <p>{emptyCopy[tab]}</p>
+        </div>
       )}
       {rows.length >= 50 && <div className="faint" style={{ fontSize: 12 }}>Showing your 50 most recent alerts.</div>}
     </div>
   );
 }
+
+/** Category → icon on the alert card (colours come from the c-* class). */
+const CAT_ICON: Record<string, IconName> = { approval: 'checkCircle', reminder: 'clock', info: 'bell' };

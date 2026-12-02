@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { RegularizationRow } from '@lexisora/shared';
-import { Card, ConfirmDialog, Empty, ErrorBlock, Loading, Modal, Pills, Tag, toneFor } from '@/components/ui';
+import { ConfirmDialog, Empty, ErrorBlock, Loading, Modal, Pills, Tag, toneFor } from '@/components/ui';
+import { IconTile } from '@/components/icons';
 import { fileUrl, post } from '@/lib/api';
 import { useAction } from '@/lib/query';
 import { stamp, tk, useMyRegs, useRegs } from '../api';
@@ -136,9 +137,13 @@ export function MyCorrections() {
   if (!q.data?.length) return null;
   const shown = all ? q.data : q.data.slice(0, 6);
   return (
-    <Card kicker="My correction requests">
+    <section className="pcard">
+      <div className="pcard-h">
+        <IconTile name="pen" size={32} />
+        <h3>My correction requests</h3>
+      </div>
       {shown.map((r) => (
-        <div key={r.id} className="time-item" style={{ alignItems: 'center' }}>
+        <div key={r.id} className="time-item att-corr" style={{ alignItems: 'center' }}>
           <span>
             {r.dateLabel} · {r.typeLabel}
             {(r.requestedIn || r.requestedOut) && <span className="faint"> · {r.requestedIn ?? '—'}–{r.requestedOut ?? '—'}</span>}
@@ -165,6 +170,6 @@ export function MyCorrections() {
           onClose={() => setCancel(null)}
         />
       )}
-    </Card>
+    </section>
   );
 }

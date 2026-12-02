@@ -14,11 +14,13 @@ import { PrismaService } from '../../../core/prisma/prisma.service';
 import { buildVcf, slugify, whatsappLink } from '../people.rules';
 import { IdCardsService } from '../idcards/idcards.service';
 import { PT_PER_MM, dataUrlSize, qrDataUrl, renderCardSvg, svgToPng } from '../idcards/card-render';
-import { H_MM, W_MM, defaultVisitingFront } from './vcard-default';
+import { H_MM, W_MM, brandVisiting, defaultVisitingFront } from './vcard-default';
 
 const TEMPLATES_KEY = 'people.vcard.templates';
 /** The earlier single-template setting, read once to carry an existing design over. */
 const OLD_TEMPLATE_KEY = 'people.vcard.template';
+/** Set once the "Brand diagonal" visiting card has been added for the company. */
+const BRAND_TEMPLATE_KEY = 'people.vcard.brandTemplateSeeded';
 type StoredTemplate = { id: string; name: string; front: IdCardElement[]; frontBgFileId: string | null; frontBgFit: IdCardBgFit; /** older saves have no back */ back?: IdCardElement[]; backBgFileId?: string | null; backBgFit?: IdCardBgFit; version: number };
 const hasBackSide = (t: { back: IdCardElement[]; backBgFileId?: string | null }) => t.back.length > 0 || !!t.backBgFileId;
 type StoredTemplates = { items: StoredTemplate[]; defaultId: string };
@@ -72,6 +74,19 @@ export class VcardService {
   // ── Templates (designed in the visiting card designer; one is the default every card uses) ──
 
   private async loadTemplates(): Promise<StoredTemplates> {
+    const cur = await this.loadSavedTemplates();
+    // The "Brand diagonal" design is added once to every company (also existing ones); deleting it keeps it deleted.
+    if (cur.items.length < 20 && !(await this.settings.get<boolean>(BRAND_TEMPLATE_KEY, false))) {
+      const b = brandVisiting();
+      const next = { items: [...cur.items, { id: 'brand-diagonal', name: 'Brand diagonal', front: b.front, frontBgFileId: null, frontBgFit: DEFAULT_ID_CARD_BG_FIT, back: b.back, backBgFileId: null, backBgFit: DEFAULT_ID_CARD_BG_FIT, version: 1 }], defaultId: cur.defaultId };
+      await this.saveTemplates(next);
+      await this.settings.set(BRAND_TEMPLATE_KEY, true);
+      return next;
+    }
+    return cur;
+  }
+
+  private async loadSavedTemplates(): Promise<StoredTemplates> {
     const saved = await this.settings.get<StoredTemplates | null>(TEMPLATES_KEY, null);
     if (saved?.items?.length) return saved;
     // First use (or a company that saved the single-template version): start with one template.

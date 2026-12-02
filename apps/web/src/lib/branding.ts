@@ -5,17 +5,24 @@ import { sidebarForeground } from '@lexisora/shared';
  *  - primary colour (`accent`)  → accent ramp (links, tags, highlights) and filled primary buttons;
  *  - secondary colour (`accent2`) → the sidebar, with readable text picked by contrast.
  * Ramps are derived with color-mix so every component that uses the tokens follows the palette.
- * No branding clears every override. The default gold palette is applied like any other
- * (gold primary buttons, ink sidebar) so the app matches the Branding preview; it only keeps
- * the stock hand-tuned gold ramp instead of a computed one.
+ * No branding clears every override. The stock "Default · gold & ink" palette (which every tenant
+ * is created with) also counts as no branding: the app then shows its built-in theme from
+ * design-system.css (cobalt accent, royal navy sidebar). Only colours a tenant actually changed
+ * are applied on top of it.
  */
+const STOCK_ACCENT = '#b68235';
+const STOCK_ACCENT2 = '#2d2b2b';
+
 export function applyBranding(b: { accent: string; accent2: string } | null | undefined) {
   const root = document.documentElement.style;
   for (const k of BRAND_KEYS) root.removeProperty(k);
   if (!b) return;
   const a = b.accent;
-  if (a.toLowerCase() === '#b68235') {
-    applyButtonsAndSidebar(root, a, b.accent2);
+  const stockAccent = a.toLowerCase() === STOCK_ACCENT;
+  const stockSidebar = b.accent2.toLowerCase() === STOCK_ACCENT2;
+  if (stockAccent) {
+    // Primary left at the stock value: keep the built-in accent and buttons; recolour the sidebar only if it was changed.
+    if (!stockSidebar) applySidebar(root, b.accent2);
     return;
   }
   root.setProperty('--color-accent', a);
@@ -29,23 +36,27 @@ export function applyBranding(b: { accent: string; accent2: string } | null | un
   root.setProperty('--color-accent-700', `color-mix(in srgb, ${a} 70%, black)`);
   root.setProperty('--color-accent-800', `color-mix(in srgb, ${a} 52%, black)`);
   root.setProperty('--color-accent-900', `color-mix(in srgb, ${a} 35%, black)`);
-  applyButtonsAndSidebar(root, a, b.accent2);
-}
-
-/** Filled primary buttons in the primary colour and the sidebar in the secondary colour, as in the preview. */
-function applyButtonsAndSidebar(root: CSSStyleDeclaration, a: string, s: string) {
   // Filled primary buttons ("Primary action" in the preview).
   root.setProperty('--color-btn-primary', a);
+  // A sidebar left at the stock ink keeps the built-in navy one.
+  if (!stockSidebar) applySidebar(root, b.accent2);
+}
 
-  // Sidebar in the secondary colour ("Secondary (sidebar)" in the preview).
+/** Sidebar in the secondary colour ("Secondary (sidebar)" in the preview), with readable text picked by contrast. */
+function applySidebar(root: CSSStyleDeclaration, s: string) {
   const fg = sidebarForeground(s);
   root.setProperty('--color-sidebar-bg', s);
   root.setProperty('--color-sidebar-text', `color-mix(in srgb, ${fg} 92%, ${s})`);
   root.setProperty('--color-sidebar-text-muted', `color-mix(in srgb, ${fg} 62%, ${s})`);
   root.setProperty('--color-sidebar-active-text', fg);
   root.setProperty('--color-sidebar-hover', `color-mix(in srgb, ${fg} 10%, transparent)`);
-  root.setProperty('--color-sidebar-active-bg', `color-mix(in srgb, ${fg} 16%, transparent)`);
+  root.setProperty('--color-sidebar-active-bg', `color-mix(in srgb, ${fg} 18%, transparent)`);
   root.setProperty('--color-sidebar-border', `color-mix(in srgb, ${fg} 14%, transparent)`);
+  // Accent Rail details (active rail, icon, group titles, monogram/badge) in the readable foreground.
+  root.setProperty('--color-sidebar-active-icon', fg);
+  root.setProperty('--color-sidebar-rail', fg);
+  root.setProperty('--color-sidebar-rail-strong', `color-mix(in srgb, ${fg} 30%, ${s})`);
+  root.setProperty('--color-sidebar-group', `color-mix(in srgb, ${fg} 62%, ${s})`);
 }
 
 const BRAND_KEYS = [
@@ -60,4 +71,8 @@ const BRAND_KEYS = [
   '--color-sidebar-hover',
   '--color-sidebar-active-bg',
   '--color-sidebar-border',
+  '--color-sidebar-active-icon',
+  '--color-sidebar-rail',
+  '--color-sidebar-rail-strong',
+  '--color-sidebar-group',
 ];

@@ -1,48 +1,56 @@
 /* Classical — design-system tokens and component classes, ported from the wireframe.
    Tenant branding overrides --color-accent / --color-accent-2 at runtime (see lib/branding.ts). */
 
+/* "Cobalt Crisp": white ground, near-black ink, cobalt blue accent; deep navy "Accent Rail" sidebar. */
 :root {
-  --color-bg: #f3f2f2;
-  --color-surface: #eae9e9;
-  --color-text: #201f1d;
-  --color-accent: #b68235;
-  --color-accent-2: #ac803e;
-  --color-divider: color-mix(in srgb, #201f1d 16%, transparent);
+  --color-bg: #ffffff;
+  --color-surface: #f5f8fc;
+  --color-text: #111827;
+  --color-accent: #0047ab;
+  --color-accent-2: #0059d6;
+  --color-divider: color-mix(in srgb, #0f172a 12%, transparent);
 
-  --color-neutral-100: #f8f4f4;
-  --color-neutral-200: #eae7e7;
-  --color-neutral-300: #d7d3d3;
-  --color-neutral-400: #bab6b6;
-  --color-neutral-500: #9b9797;
-  --color-neutral-600: #7d7979;
-  --color-neutral-700: #605d5d;
-  --color-neutral-800: #444141;
-  --color-neutral-900: #2d2b2b;
+  --color-neutral-100: #f8fafc;
+  --color-neutral-200: #eef2f6;
+  --color-neutral-300: #dbe1ea;
+  --color-neutral-400: #b8c1cf;
+  --color-neutral-500: #94a0b2;
+  --color-neutral-600: #6b7688;
+  --color-neutral-700: #4b5565;
+  --color-neutral-800: #344050;
+  --color-neutral-900: #1e293b;
 
-  --color-accent-100: #fff3e4;
-  --color-accent-200: #ffe3bf;
-  --color-accent-300: #facb8d;
-  --color-accent-400: #e1ad66;
-  --color-accent-500: #c28d41;
-  --color-accent-600: #a06f24;
-  --color-accent-700: #7d5411;
-  --color-accent-800: #5a3b0a;
-  --color-accent-900: #3a270d;
+  --color-accent-100: #e8effa;
+  --color-accent-200: #cbdcf4;
+  --color-accent-300: #9dbbe9;
+  --color-accent-400: #6593d8;
+  --color-accent-500: #2563c4;
+  --color-accent-600: #0052c4;
+  --color-accent-700: #0047ab;
+  --color-accent-800: #003a8c;
+  --color-accent-900: #0a2556;
 
-  --color-accent-2-100: #fff3e4;
-  --color-accent-2-800: #573d14;
+  --color-accent-2-100: #e6eefa;
+  --color-accent-2-800: #003a8c;
 
-  --color-danger: #a33a2c;
-  --color-danger-100: #fbe9e6;
-  --color-success: #4d7a3a;
+  --color-danger: #b42318;
+  --color-danger-100: #fdecea;
+  --color-success: #1e7b45;
 
-  --color-sidebar-bg: #0c1530;
-  --color-sidebar-border: color-mix(in srgb, #ffffff 10%, transparent);
-  --color-sidebar-text: #eef0f6;
-  --color-sidebar-text-muted: color-mix(in srgb, #eef0f6 55%, transparent);
+  --color-btn-primary: #0047ab;
+
+  --color-sidebar-bg: #061533;
+  --color-sidebar-border: color-mix(in srgb, #ffffff 8%, transparent);
+  --color-sidebar-text: #e9eefb;
+  --color-sidebar-text-muted: color-mix(in srgb, #e9eefb 55%, transparent);
   --color-sidebar-hover: color-mix(in srgb, #ffffff 8%, transparent);
-  --color-sidebar-active-bg: color-mix(in srgb, #ffffff 12%, transparent);
+  /* Active tab: glow that fades out to the right (start colour), the left rail, and the icon tint. */
+  --color-sidebar-active-bg: rgba(47, 116, 255, 0.42);
   --color-sidebar-active-text: #ffffff;
+  --color-sidebar-active-icon: #9cc2ff;
+  --color-sidebar-rail: #6fa3ff;
+  --color-sidebar-rail-strong: #2f74ff;
+  --color-sidebar-group: #6fa3ff;
 
   --font-heading: 'Cormorant Garamond', Georgia, serif;
   --font-heading-weight: 600;
@@ -55,13 +63,13 @@
   --space-6: 27.6px;
   --space-8: 36.8px;
 
-  --radius-sm: 2px;
-  --radius-md: 4px;
-  --radius-lg: 7px;
+  --radius-sm: 3px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
 
-  --shadow-sm: 0 1px 2px color-mix(in srgb, #2d2b2b 14%, transparent);
-  --shadow-md: 0 3px 10px color-mix(in srgb, #2d2b2b 16%, transparent);
-  --shadow-lg: 0 12px 32px color-mix(in srgb, #2d2b2b 22%, transparent);
+  --shadow-sm: 0 1px 2px color-mix(in srgb, #0f172a 8%, transparent);
+  --shadow-md: 0 4px 12px color-mix(in srgb, #0f172a 12%, transparent);
+  --shadow-lg: 0 12px 32px color-mix(in srgb, #0f172a 18%, transparent);
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -109,18 +117,38 @@ figure { margin: 0; }
   padding: var(--space-2) calc(var(--space-3) * 1.2);
   border-radius: var(--radius-md);
   white-space: nowrap;
+  transition: transform 0.12s ease, box-shadow 0.12s ease, background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
-.btn svg { display: block; }
+.btn svg { display: block; flex: none; }
 .btn:disabled { opacity: 0.45; cursor: not-allowed; }
-/* Filled primary buttons: navy by default; a published brand sets --color-btn-primary to its primary colour (lib/branding.ts). */
-.btn-primary { color: #ffffff; background: var(--color-btn-primary, var(--color-sidebar-bg)); border-color: var(--color-btn-primary, var(--color-sidebar-bg)); }
-.btn-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--color-btn-primary, var(--color-sidebar-bg)) 85%, #000 15%); border-color: color-mix(in srgb, var(--color-btn-primary, var(--color-sidebar-bg)) 85%, #000 15%); }
-.btn-primary:active:not(:disabled) { background: color-mix(in srgb, var(--color-btn-primary, var(--color-sidebar-bg)) 70%, #000 30%); border-color: color-mix(in srgb, var(--color-btn-primary, var(--color-sidebar-bg)) 70%, #000 30%); }
-.btn-secondary { background: var(--color-bg); border-color: var(--color-divider); }
-.btn-secondary:hover:not(:disabled) { background: color-mix(in srgb, var(--color-text) 7%, transparent); }
-.btn-secondary:active:not(:disabled) { background: color-mix(in srgb, var(--color-text) 14%, transparent); }
+/* Raised 3D: filled and outlined buttons sit on a darker "base" edge; they lift on hover and press down on click.
+   Filled primary buttons: cobalt by default; a published brand sets --color-btn-primary (lib/branding.ts). */
+.btn-primary {
+  --btn-c: var(--color-btn-primary, var(--color-accent));
+  --btn-base: color-mix(in srgb, var(--btn-c) 62%, #000 38%);
+  color: #ffffff; background: var(--btn-c); border-color: var(--btn-c);
+  box-shadow: 0 3px 0 var(--btn-base);
+}
+.btn-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--btn-c) 88%, #000 12%); border-color: color-mix(in srgb, var(--btn-c) 88%, #000 12%); transform: translateY(-1px); box-shadow: 0 4px 0 var(--btn-base); }
+.btn-primary:active:not(:disabled) { transform: translateY(3px); box-shadow: 0 0 0 var(--btn-base); }
+.btn-secondary { background: var(--color-bg); border-color: var(--color-neutral-300); box-shadow: 0 2px 0 var(--color-neutral-300); }
+.btn-secondary:hover:not(:disabled) { color: var(--color-accent-700); border-color: var(--color-accent-300); transform: translateY(-1px); box-shadow: 0 3px 0 var(--color-accent-300); }
+.btn-secondary:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 0 0 var(--color-neutral-300); }
 .btn-ghost { color: var(--color-accent-700); padding-inline: var(--space-1); }
 .btn-ghost:hover:not(:disabled) { background: color-mix(in srgb, var(--color-accent) 10%, transparent); }
+/* Soft: tinted accent button with the same raised edge (card actions such as "Apply time off"). */
+.btn-soft { color: var(--color-accent-700); background: var(--color-accent-100); border-color: var(--color-accent-200); box-shadow: 0 2px 0 var(--color-accent-200); }
+.btn-soft:hover:not(:disabled) { background: var(--color-accent-200); transform: translateY(-1px); box-shadow: 0 3px 0 var(--color-accent-300); }
+.btn-soft:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 0 0 var(--color-accent-200); }
+@media (prefers-reduced-motion: reduce) { .btn { transition: none; } .btn:hover, .btn:active { transform: none !important; } }
+
+/* Icons (components/icons.tsx) */
+.icon { display: inline-block; flex: none; vertical-align: middle; }
+.ic-tile {
+  display: inline-grid; place-items: center; flex: none; border-radius: var(--radius-md);
+  background: var(--color-accent); color: #ffffff;
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--color-accent) 30%, transparent);
+}
 .btn-danger { color: var(--color-danger); border-color: color-mix(in srgb, var(--color-danger) 60%, transparent); }
 .btn-danger:hover:not(:disabled) { background: var(--color-danger-100); }
 .btn-icon { width: 36px; height: 36px; padding: 0; }
@@ -174,10 +202,12 @@ textarea.input { min-height: 90px; resize: vertical; }
 /* — cards — */
 .card {
   display: flex; flex-direction: column; gap: var(--space-2);
-  padding: var(--space-3); border-radius: var(--radius-md); background: transparent; border: 1px solid var(--color-divider);
+  padding: var(--space-3); border-radius: var(--radius-lg); background: var(--color-bg); border: 1px solid var(--color-divider);
+  box-shadow: var(--shadow-sm);
   min-width: 0;
 }
-.card-kicker { font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--color-accent-700); }
+.card-kicker { font-size: 10.5px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: var(--color-accent-700); }
+.card-kicker:has(.ic-tile) { display: flex; align-items: center; gap: 10px; color: var(--color-neutral-800); margin-bottom: 2px; }
 .card-title { font-family: var(--font-heading); font-weight: var(--font-heading-weight); font-size: 17px; line-height: 1.2; }
 .card-body { margin: 0; font-size: 13px; opacity: 0.8; flex: 1; }
 .card-meta { display: flex; align-items: center; gap: 6px; font-size: 11px; color: color-mix(in srgb, var(--color-text) 50%, transparent); }
@@ -190,7 +220,7 @@ textarea.input { min-height: 90px; resize: vertical; }
 .tag-accent { background: var(--color-accent-100); color: var(--color-accent-800); }
 .tag-accent-2 { background: var(--color-accent-2-100); color: var(--color-accent-2-800); }
 .tag-neutral { background: var(--color-neutral-100); color: var(--color-neutral-800); }
-.tag-outline { border: 1px solid var(--color-accent); color: var(--color-accent-700); }
+.tag-outline { border: 1px solid var(--color-accent-400); color: var(--color-accent-700); background: var(--color-bg); }
 .tag-danger { background: var(--color-danger-100); color: var(--color-danger); }
 
 .count-badge {
@@ -215,24 +245,45 @@ textarea.input { min-height: 90px; resize: vertical; }
 .dialog-backdrop {
   position: fixed; inset: 0; display: grid; place-items: center; z-index: 50;
   padding: var(--space-4);
-  background: color-mix(in srgb, var(--color-neutral-900) 50%, transparent);
+  background: color-mix(in srgb, #0b1530 45%, transparent); backdrop-filter: blur(3px);
 }
 .dialog {
   width: min(560px, 100%); max-height: 90vh; overflow: auto;
   display: flex; flex-direction: column; gap: var(--space-3);
-  padding: var(--space-4); border-radius: var(--radius-lg);
-  background: var(--color-surface); box-shadow: var(--shadow-lg); border: 1px solid var(--color-divider);
+  padding: 0 22px; border-radius: 16px; scrollbar-width: thin;
+  background: var(--color-bg); border: 1px solid var(--color-neutral-200);
+  box-shadow: 0 24px 60px color-mix(in srgb, #0b1530 28%, transparent), 0 2px 6px rgba(15, 23, 42, 0.06);
 }
 .dialog-wide { width: min(880px, 100%); }
-.dialog-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); }
-.dialog-title { font-family: var(--font-heading); font-weight: var(--font-heading-weight); font-size: 20px; }
-.dialog-close {
-  flex: none; width: 28px; height: 28px; display: grid; place-items: center; font-size: 20px; line-height: 1;
-  border: 0; background: transparent; cursor: pointer; color: var(--color-neutral-600); border-radius: var(--radius-md);
+/* Header sticks to the top while the body scrolls, with a fine rule under it. */
+.dialog-head {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--space-3);
+  position: sticky; top: 0; z-index: 2; margin: 0 -22px; padding: 16px 22px 14px;
+  background: linear-gradient(180deg, var(--color-bg), color-mix(in srgb, var(--color-accent) 3%, var(--color-bg)));
+  border-bottom: 1px solid var(--color-neutral-200);
 }
-.dialog-close:hover { background: color-mix(in srgb, var(--color-text) 8%, transparent); color: var(--color-text); }
+.dialog-title { font-family: var(--font-heading); font-weight: var(--font-heading-weight); font-size: 22px; display: flex; align-items: center; gap: 10px; }
+.dialog-close {
+  flex: none; width: 32px; height: 32px; display: grid; place-items: center; font-size: 20px; line-height: 1;
+  border: 1px solid var(--color-neutral-200); background: var(--color-bg); cursor: pointer; color: var(--color-neutral-600); border-radius: 50%;
+  transition: background-color .15s ease, color .15s ease, transform .15s ease;
+}
+.dialog-close:hover { background: var(--color-danger-100); color: var(--color-danger); border-color: color-mix(in srgb, var(--color-danger) 25%, transparent); transform: rotate(90deg); }
 .dialog-body { font-size: 14px; opacity: 0.85; }
-.dialog-actions { display: flex; justify-content: flex-end; gap: var(--space-2); flex-wrap: wrap; margin-top: var(--space-2); }
+/* Footer stays in view at the bottom while a long form scrolls. */
+.dialog-actions {
+  display: flex; justify-content: flex-end; gap: var(--space-2); flex-wrap: wrap;
+  position: sticky; bottom: 0; z-index: 2; margin: var(--space-2) -22px 0; padding: 14px 22px 16px;
+  background: color-mix(in srgb, var(--color-neutral-100) 70%, var(--color-bg)); border-top: 1px solid var(--color-neutral-200);
+}
+/* A dialog without a footer still ends with breathing room. */
+.dialog > :last-child:not(.dialog-actions) { margin-bottom: 20px; }
+/* Scrollbars app-wide: thin thumb in the accent blue (scrollbar-color inherits; the sidebar sets its own). */
+:root { scrollbar-color: var(--color-accent-400) transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--color-accent-400); border-radius: 999px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background-color: var(--color-accent-600); }
 @media (max-width: 560px) {
   /* Phones: the buttons stack at full width, the main action on top, so none runs off the dialog. */
   .dialog-actions { flex-direction: column-reverse; align-items: stretch; }

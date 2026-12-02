@@ -3,13 +3,14 @@ import { useSearchParams } from 'react-router-dom';
 import { DAY_STATUS_LABEL, REGULARIZATION_TYPES, REGULARIZATION_TYPE_LABEL, type AttendanceDayRow, type AttendanceMonthSummary, type AttendanceTimeline, type TeamTodayRow, type TimelineSegment, regionText } from '@lexisora/shared';
 import { FormModal, type FieldDef } from '@/components/form';
 import { DataTable } from '@/components/table';
-import { ErrorBlock, Kpis, Loading, PageHeader, Seg, Tabs, Tag, toneFor } from '@/components/ui';
+import { ErrorBlock, Kpis, Loading, Tag } from '@/components/ui';
+import { Icon, IconTile, type IconName } from '@/components/icons';
 import { post, put } from '@/lib/api';
 import { useCan } from '@/lib/auth';
 import { useAction } from '@/lib/query';
 import { dayKeyLabel, dur, istToday, monthLabel, shiftMonth, timeOf, tk, useMonth, useMyIdCheck, useTeam, useTimeline } from '../api';
 import { useIdlePending, type PendingIdle } from '../idle';
-import { lateText, usePunch } from '../punch';
+import { PunchCard, usePunch } from '../punch';
 import '../time.css';
 import { BiometricPanel } from './BiometricPanel';
 import { CorrectionsPanel, MyCorrections } from './CorrectionsPanel';
@@ -21,12 +22,12 @@ export default function AttendancePage() {
   const can = useCan();
   const [params, setParams] = useSearchParams();
   const [who, setWho] = useState<{ id: string; name: string; date: string } | null>(null);
-  const options: { value: View; label: string }[] = [
-    { value: 'mine', label: 'My attendance' },
-    ...(can(['attendance.team', 'attendance.manage']) ? [{ value: 'team' as View, label: 'Team' }] : []),
-    ...(can(['attendance.regularize.approve', 'attendance.manage']) ? [{ value: 'corrections' as View, label: 'Corrections' }] : []),
-    ...(can('attendance.lock') ? [{ value: 'locks' as View, label: 'Period locks' }] : []),
-    ...(can('attendance.manage') ? [{ value: 'devices' as View, label: 'Biometric devices' }] : []),
+  const options: { value: View; label: string; icon: IconName }[] = [
+    { value: 'mine', label: 'My attendance', icon: 'user' },
+    ...(can(['attendance.team', 'attendance.manage']) ? [{ value: 'team' as View, label: 'Team', icon: 'users' as IconName }] : []),
+    ...(can(['attendance.regularize.approve', 'attendance.manage']) ? [{ value: 'corrections' as View, label: 'Corrections', icon: 'pen' as IconName }] : []),
+    ...(can('attendance.lock') ? [{ value: 'locks' as View, label: 'Period locks', icon: 'lock' as IconName }] : []),
+    ...(can('attendance.manage') ? [{ value: 'devices' as View, label: 'Biometric devices', icon: 'idCard' as IconName }] : []),
   ];
   const asked = params.get('view') as View | null;
   const view: View = asked && options.some((o) => o.value === asked) ? asked : 'mine';
@@ -36,13 +37,35 @@ export default function AttendancePage() {
   };
 
   return (
-    <div data-screen-label="Attendance" className="stack" style={{ gap: 22 }}>
-      <PageHeader
-        title="Attendance"
-        sub="Punch rules follow HR policy and your shift: late after shift start + grace, half day when very late."
-        actions={options.length === 2 ? <Seg options={options} value={view} onChange={setView} /> : undefined}
-      />
-      {options.length > 2 && <Tabs<View> tabs={options} value={view} onChange={setView} />}
+    <div data-screen-label="Attendance" className="stack" style={{ gap: 20 }}>
+      <section className="phero">
+        <svg className="phero-art" viewBox="0 0 220 180" aria-hidden="true">
+          <g fill="none" stroke="currentColor" strokeWidth="1.2">
+            <circle cx="150" cy="70" r="38" />
+            <circle cx="150" cy="70" r="66" />
+            <circle cx="150" cy="70" r="94" strokeDasharray="3 6" />
+          </g>
+        </svg>
+        <div className="phero-main">
+          <span className="phero-ic" aria-hidden="true">
+            <Icon name="calendarCheck" size={26} />
+          </span>
+          <div className="phero-text">
+            <h2>{regionText('Attendance')}</h2>
+            <p>{regionText('Punch rules follow HR policy and your shift: late after shift start + grace, half day when very late.')}</p>
+          </div>
+        </div>
+      </section>
+      {options.length > 1 && (
+        <div className="ptabs" role="tablist" aria-label="Attendance views">
+          {options.map((o) => (
+            <button key={o.value} type="button" role="tab" aria-selected={view === o.value} className={`ptab${view === o.value ? ' on' : ''}`} onClick={() => setView(o.value)}>
+              <Icon name={o.icon} size={15} />
+              <span>{o.label}</span>
+            </button>
+          ))}
+        </div>
+      )}
       {view === 'mine' && <MyAttendance />}
       {view === 'team' && !who && <TeamView onOpen={(r, date) => setWho({ id: r.employeeId, name: r.name, date })} />}
       {view === 'team' && who && <EmployeeAttendance id={who.id} name={who.name} date={who.date} onBack={() => setWho(null)} />}
@@ -60,57 +83,41 @@ function MyAttendance() {
   const [reg, setReg] = useState<AttendanceDayRow | null>(null);
   const [why, setWhy] = useState<AttendanceDayRow | null>(null);
   const idc = useMyIdCheck();
-  const late = lateText(t);
 
   return (
     <>
       {t && (
-        <div className="time-mode">
-          <span>Work mode:</span>
-          <Tag tone="outline">{t.modeChip}</Tag>
-          <span className="muted">
-            {t.modeNote} · Shift {t.shift.name} {t.shift.start} – {t.shift.end}
-            {t.late.workingDay ? ` · grace ${t.late.graceMinutes} min (late after ${t.late.lateAfter})` : ''}
+        <div className="att-mode">
+          <span className="att-mode-label">Work mode</span>
+          <span className="att-chip strong">
+            <Icon name="mapPin" size={13} />
+            {t.modeChip}
           </span>
+          {t.modeNote
+            .split(' · ')
+            .filter(Boolean)
+            .map((x) => (
+              <span key={x} className="att-chip">
+                <Icon name={/punch/i.test(x) ? 'globe' : 'mapPin'} size={13} />
+                {x}
+              </span>
+            ))}
+          <span className="att-chip">
+            <Icon name="clock" size={13} />
+            Shift {t.shift.name} {t.shift.start} – {t.shift.end}
+          </span>
+          {t.late.workingDay && (
+            <span className="att-chip warn">
+              <Icon name="alert" size={13} />
+              grace {t.late.graceMinutes} min (late after {t.late.lateAfter})
+            </span>
+          )}
         </div>
       )}
-      <div className="time-cards">
-        <div className="card">
-          <div className="card-kicker">Punch</div>
-          <div className="card-title">{p.title}</div>
-          <div className="time-elapsed">{p.elapsed}</div>
-          {!t ? (
-            p.error ? <ErrorBlock error={p.error} retry={p.retry} /> : <Loading />
-          ) : p.blocked || p.outElsewhere ? (
-            <div className="time-blocked">{regionText(t.blockReason ?? (p.outElsewhere ? 'Punch out where you punched in.' : 'Web punch is not allowed for you right now.'))}</div>
-          ) : (
-            <button className="btn btn-primary" style={{ alignSelf: 'flex-start' }} onClick={() => void p.toggle()} disabled={p.busy}>
-              {p.busy ? 'Saving…' : p.label}
-            </button>
-          )}
-          {late && (
-            <div className="time-late-note" title={t?.late.reason ?? undefined}>
-              {late}
-              {t?.late.reason ? ` · “${t.late.reason}”` : ''}
-            </div>
-          )}
-          {t?.openSessionSource && p.punchedIn && <div className="card-meta">{regionText('Punched in via')} {t.openSessionSource.toLowerCase()}</div>}
-        </div>
+      <div className="att-cards">
+        {t || p.error ? <PunchCard compact /> : <section className="db-today compact"><Loading /></section>}
         <MonthCard employeeId={null} month={month} />
-        <div className="card">
-          <div className="card-kicker">ID card check</div>
-          {idc.data ? (
-            <>
-              <div className="card-title">{idc.data.title}</div>
-              <div className="card-body">{idc.data.body}</div>
-              <div className="card-meta">{idc.data.meta}</div>
-            </>
-          ) : idc.isError ? (
-            <div className="card-body muted">Not available</div>
-          ) : (
-            <Loading />
-          )}
-        </div>
+        <IdCheckCard q={idc} />
       </div>
       <TimelineBlock employeeId={null} date={istToday()} live={p.punchedIn} />
       <DaysTable employeeId={null} month={month} setMonth={setMonth} onRegularize={setReg} onLateReason={setWhy} />
@@ -118,6 +125,72 @@ function MyAttendance() {
       {reg && <RegularizeForm day={reg} onClose={() => setReg(null)} />}
       {why && <LateReasonForm day={why} onClose={() => setWhy(null)} />}
     </>
+  );
+}
+
+/** ID card check: badge illustration, today's state, and this month's compliance as a bar. */
+function IdCheckCard({ q }: { q: ReturnType<typeof useMyIdCheck> }) {
+  const d = q.data;
+  const pending = !!d && /not/i.test(d.title);
+  // "Compliance this month: 3 / 20 days" → 3 of 20 for the bar (text is shown as-is either way).
+  const m = d?.meta.match(/(\d+)\s*\/\s*(\d+)/);
+  const done = m ? Number(m[1]) : 0;
+  const of = m ? Number(m[2]) : 0;
+  const pct = of ? Math.round((done / of) * 100) : 0;
+  return (
+    <section className="att-card c-teal">
+      <header className="att-band">
+        <span className="att-band-ic" aria-hidden="true"><Icon name="idCard" size={18} /></span>
+        <h3>ID card check</h3>
+      </header>
+      <div className="att-body">
+        {d ? (
+          <>
+            <div className="att-idc-hero">
+              <IdBadgeArt pending={pending} />
+              <div className="att-idc-text">
+                <span className={`att-idc-state${pending ? ' pending' : ' done'}`}>
+                  <Icon name={pending ? 'clock' : 'checkCircle'} size={16} />
+                  {d.title}
+                </span>
+                <div className="att-idc-body">{d.body}</div>
+              </div>
+            </div>
+            <div className="att-prog">
+              <div className="att-prog-top">
+                <span><Icon name="shield" size={13} />{d.meta}</span>
+                {of > 0 && <b>{pct}%</b>}
+              </div>
+              <div className="att-prog-bar"><i style={{ width: `${pct}%` }} /></div>
+            </div>
+          </>
+        ) : q.isError ? (
+          <div className="db-muted">Not available</div>
+        ) : (
+          <Loading />
+        )}
+      </div>
+    </section>
+  );
+}
+
+/** A small ID badge on a lanyard, ticked when checked today. */
+function IdBadgeArt({ pending }: { pending: boolean }) {
+  return (
+    <svg className="att-badge-art" viewBox="0 0 80 96" aria-hidden="true">
+      <path d="M32 0h16v18H32z" fill="#94a3b8" />
+      <rect x="30" y="14" width="20" height="8" rx="3" fill="#475569" />
+      <rect x="10" y="20" width="60" height="72" rx="10" fill="#fff" stroke="#cbd5e1" strokeWidth="2" />
+      <rect x="10" y="20" width="60" height="18" rx="10" fill="#0d9488" />
+      <rect x="10" y="30" width="60" height="8" fill="#0d9488" />
+      <circle cx="40" cy="52" r="10" fill="#ccfbf1" stroke="#14b8a6" strokeWidth="2" />
+      <circle cx="40" cy="49" r="3.5" fill="#0f766e" />
+      <path d="M33.5 58c1.5-3 4-4 6.5-4s5 1 6.5 4" fill="#0f766e" />
+      <rect x="22" y="68" width="36" height="4" rx="2" fill="#cbd5e1" />
+      <rect x="27" y="76" width="26" height="4" rx="2" fill="#e2e8f0" />
+      <circle cx="64" cy="84" r="11" fill={pending ? '#f59e0b' : '#16a34a'} stroke="#fff" strokeWidth="3" />
+      {pending ? <path d="M64 78v6l3.5 2" stroke="#fff" strokeWidth="2.2" fill="none" strokeLinecap="round" /> : <path d="m59 84 3.5 3.5L69.5 80" stroke="#fff" strokeWidth="2.4" fill="none" strokeLinecap="round" strokeLinejoin="round" />}
+    </svg>
   );
 }
 
@@ -141,16 +214,26 @@ function MonthCard({ employeeId, month }: { employeeId: string | null; month: st
   const q = useMonth(employeeId, month);
   const s = q.data?.summary;
   return (
-    <div className="card">
-      <div className="card-kicker">{month === istToday().slice(0, 7) ? 'This month' : monthLabel(month)}</div>
+    <section className="att-card c-blue att-month">
+      <header className="att-band">
+        <span className="att-band-ic" aria-hidden="true"><Icon name="calendar" size={18} /></span>
+        <h3>{month === istToday().slice(0, 7) ? 'This month' : monthLabel(month)}</h3>
+      </header>
+      <div className="att-body">
       {!s ? (
         q.isError ? <ErrorBlock error={q.error} retry={() => void q.refetch()} /> : <Loading />
       ) : (
         <>
-          <div className="time-stat-grid">
-            <div><div className="n">{s.presentDays}</div>Present days</div>
-            <div title={penaltyRule(s)}>
-              <div className="n">{s.lateMarks}</div>Late marks
+          <div className="att-stats">
+            <div className="att-stat s-present">
+              <span className="att-stat-ic" aria-hidden="true"><Icon name="checkCircle" size={16} /></span>
+              <div className="n">{s.presentDays}</div>
+              <div className="l">Present days</div>
+            </div>
+            <div className="att-stat s-late" title={penaltyRule(s)}>
+              <span className="att-stat-ic" aria-hidden="true"><Icon name="alert" size={16} /></span>
+              <div className="n">{s.lateMarks}</div>
+              <div className="l">Late marks</div>
               {s.lateRules.allowedMarks > 0 && (
                 <div>
                   <Tag tone={s.lateMarks > s.lateRules.allowedMarks ? 'danger' : 'outline'} title={penaltyRule(s)}>
@@ -175,12 +258,21 @@ function MonthCard({ employeeId, month }: { employeeId: string | null; month: st
                 </div>
               )}
             </div>
-            <div><div className="n">{dur(s.activeMinutes)}</div>Active hours</div>
-            <div><div className="n">{dur(s.idleMinutes)}</div>Idle (auto)</div>
+            <div className="att-stat s-active">
+              <span className="att-stat-ic" aria-hidden="true"><Icon name="clock" size={16} /></span>
+              <div className="n">{dur(s.activeMinutes)}</div>
+              <div className="l">Active hours</div>
+            </div>
+            <div className="att-stat s-idle">
+              <span className="att-stat-ic" aria-hidden="true"><Icon name="hourglass" size={16} /></span>
+              <div className="n">{dur(s.idleMinutes)}</div>
+              <div className="l">Idle (auto)</div>
+            </div>
           </div>
         </>
       )}
-    </div>
+      </div>
+    </section>
   );
 }
 
@@ -189,10 +281,13 @@ function TimelineBlock({ employeeId, date, live = false }: { employeeId: string 
   const q = useTimeline(employeeId, date, isToday && (live || !!employeeId));
   const pending = useIdlePending();
   return (
-    <div className="stack" style={{ gap: 8 }}>
-      <h4 style={{ margin: 0 }}>{isToday ? "Today's timeline" : `Timeline · ${dayKeyLabel(date)}`}</h4>
+    <section className="pcard att-tl">
+      <div className="pcard-h">
+        <IconTile name="clock" size={32} />
+        <h3>{isToday ? "Today's timeline" : `Timeline · ${dayKeyLabel(date)}`}</h3>
+      </div>
       {q.isLoading ? <Loading /> : q.isError ? <ErrorBlock error={q.error} retry={() => void q.refetch()} /> : q.data && <TimelineStrip tl={q.data} live={employeeId || !isToday ? null : pending} />}
-    </div>
+    </section>
   );
 }
 
@@ -289,7 +384,11 @@ export function TimelineStrip({ tl, live }: { tl: AttendanceTimeline; live?: Pen
         <span><i className="i" />Idle (no input &gt; {tl.idleThresholdMinutes} min)</span>
         {has('late') && <span><i className="l" />{regionText('Not punched in (late)')}</span>}
         {has('missing') && <span><i className="m" />No punch-out</span>}
-        {tl.source === 'none' ? <span className="faint">No activity recorded yet</span> : <span className="faint">Hover a bar to see details</span>}
+        {tl.source === 'none' ? (
+          <span className="time-legend-note"><Icon name="clock" size={12} />No activity recorded yet</span>
+        ) : (
+          <span className="time-legend-note"><Icon name="sparkle" size={12} />Hover a bar to see details</span>
+        )}
       </div>
     </>
   );
@@ -321,16 +420,31 @@ function DaysTable({
   const isCurrent = month >= today.slice(0, 7);
   const left = q.data?.summary.correctionsLeft;
   return (
-    <div className="stack" style={{ gap: 8 }}>
-      <div className="row-between">
-        <h4 style={{ margin: 0 }}>
-          {monthLabel(month)}
-          {q.data?.locked ? ' · locked' : ''}
-          {onRegularize && left !== undefined && <span className="faint" style={{ fontSize: 12, fontWeight: 400 }}> · {left} {left === 1 ? 'correction' : 'corrections'} left</span>}
-        </h4>
-        <div className="row">
-          <button className="btn btn-ghost btn-sm" onClick={() => setMonth(shiftMonth(month, -1))}>‹ Previous</button>
-          <button className="btn btn-ghost btn-sm" disabled={isCurrent} onClick={() => setMonth(shiftMonth(month, 1))}>Next ›</button>
+    <section className="pcard att-days">
+      <div className="pcard-h att-days-h">
+        <IconTile name="calendarCheck" size={32} />
+        <h3>{monthLabel(month)}</h3>
+        {q.data?.locked && (
+          <span className="att-chip">
+            <Icon name="lock" size={12} />
+            locked
+          </span>
+        )}
+        {onRegularize && left !== undefined && (
+          <span className="att-chip accent">
+            <Icon name="pen" size={12} />
+            {left} {left === 1 ? 'correction' : 'corrections'} left
+          </span>
+        )}
+        <div className="att-pager">
+          <button className="att-pg" onClick={() => setMonth(shiftMonth(month, -1))}>
+            <Icon name="arrowRight" size={13} className="flip" />
+            Previous
+          </button>
+          <button className="att-pg" disabled={isCurrent} onClick={() => setMonth(shiftMonth(month, 1))}>
+            Next
+            <Icon name="arrowRight" size={13} />
+          </button>
         </div>
       </div>
       {q.isLoading ? (
@@ -340,34 +454,52 @@ function DaysTable({
       ) : (
         <div className="time-grid att">
           <div className="hd"><span>Date</span><span>In</span><span>Out</span><span>Source</span><span>Breaks</span><span>Idle</span><span>Status</span></div>
-          {rows.length === 0 && <div className="empty">No attendance recorded for this month yet.</div>}
+          {rows.length === 0 && (
+            <div className="empty">
+              <Icon name="calendar" size={22} />
+              No attendance recorded for this month yet.
+            </div>
+          )}
           {rows.map((r) => {
             const label = statusText(r);
             const off = r.status === 'WEEKLY_OFF' || r.status === 'HOLIDAY';
+            const [dow, ...rest] = r.dateLabel.split(' ');
             return (
-              <div className="rw" key={r.date}>
-                <span className={off ? 'time-day-off' : undefined}>{r.dateLabel}</span>
-                <span title={r.isLate ? `Late by ${dur(r.lateByMinutes)}` : undefined}>{r.in ?? '—'}</span>
-                <span title={r.openSince ? `Punched in at ${r.openSince} and never punched out` : undefined}>
-                  {r.status === 'MISSED_PUNCH' && r.openSince ? <span className="time-late-note">No punch-out</span> : (r.out ?? '—')}
+              <div className={`rw ${statusClass(r)}`} key={r.date}>
+                <span className={`att-date${off ? ' off' : ''}${r.isToday ? ' today' : ''}`}>
+                  <b>{rest[0] ?? r.dateLabel}</b>
+                  <span>{dow}{rest[1] ? ` · ${rest.slice(1).join(' ')}` : ''}</span>
                 </span>
-                <span>{r.source ?? '—'}</span>
+                <span className="att-time in" title={r.isLate ? `Late by ${dur(r.lateByMinutes)}` : undefined}>
+                  {r.in ? <><Icon name="login" size={13} />{r.in}</> : '—'}
+                </span>
+                <span className="att-time out" title={r.openSince ? `Punched in at ${r.openSince} and never punched out` : undefined}>
+                  {r.status === 'MISSED_PUNCH' && r.openSince ? <span className="time-late-note">No punch-out</span> : r.out ? <><Icon name="logout" size={13} />{r.out}</> : '—'}
+                </span>
+                <span>{r.source ? <span className="att-src">{r.source}</span> : '—'}</span>
                 <span>{r.breakMinutes ? dur(r.breakMinutes) : '—'}</span>
                 <span>{r.idleMinutes ? dur(r.idleMinutes) : '—'}</span>
                 <span className="row" style={{ gap: 6 }}>
-                  <Tag tone={label === 'Late' ? 'outline' : r.status === 'PRESENT' ? 'accent' : toneFor(label)}>{label}</Tag>
+                  <span className={`att-st ${statusClass(r)}`}>
+                    <i aria-hidden="true" />
+                    {label}
+                  </span>
                   {r.pendingRegularization && <Tag tone="outline" title="Correction request pending">Correction pending</Tag>}
                   {onLateReason && r.canAddLateReason && (
                     <button
-                      className="btn btn-ghost btn-sm"
+                      className="att-act"
                       onClick={() => onLateReason(r)}
                       title={r.lateReason ? `Your reason: ${r.lateReason}` : 'Tell your manager why you were late'}
                     >
+                      <Icon name="chat" size={12} />
                       {r.lateReason ? 'Edit reason' : 'Add reason'}
                     </button>
                   )}
                   {onRegularize && r.canRegularize && !r.pendingRegularization && (
-                    <button className="btn btn-ghost btn-sm" onClick={() => onRegularize(r)} title="Request a correction for this day">Fix</button>
+                    <button className="att-act" onClick={() => onRegularize(r)} title="Request a correction for this day">
+                      <Icon name="pen" size={12} />
+                      Fix
+                    </button>
                   )}
                 </span>
               </div>
@@ -375,8 +507,18 @@ function DaysTable({
           })}
         </div>
       )}
-    </div>
+    </section>
   );
+}
+
+/** Colour family for a day's status: present, late, absent/missed, leave, off (weekly off / holiday), pending. */
+function statusClass(r: AttendanceDayRow): string {
+  if (r.status === 'PRESENT') return r.isLate ? 'st-late' : 'st-present';
+  if (r.status === 'ABSENT' || r.status === 'MISSED_PUNCH') return 'st-absent';
+  if (r.status === 'LEAVE') return 'st-leave';
+  if (r.status === 'WEEKLY_OFF' || r.status === 'HOLIDAY') return 'st-off';
+  if (/half/i.test(r.status)) return 'st-late';
+  return 'st-pending';
 }
 
 function RegularizeForm({ day, onClose }: { day: AttendanceDayRow; onClose: () => void }) {
@@ -461,6 +603,7 @@ function TeamView({ onOpen }: { onOpen: (r: TeamTodayRow, date: string) => void 
       {q.isError ? (
         <ErrorBlock error={q.error} retry={() => void q.refetch()} />
       ) : (
+        <div className="ptable">
         <DataTable
           loading={q.isLoading}
           rows={q.data?.rows}
@@ -490,6 +633,7 @@ function TeamView({ onOpen }: { onOpen: (r: TeamTodayRow, date: string) => void 
             },
           ]}
         />
+        </div>
       )}
     </div>
   );
@@ -503,7 +647,7 @@ function EmployeeAttendance({ id, name, date, onBack }: { id: string; name: stri
         <button className="btn btn-ghost btn-sm" onClick={onBack}>‹ Team</button>
         <h3 style={{ margin: 0 }}>{name}</h3>
       </div>
-      <div className="time-cards">
+      <div className="att-cards one">
         <MonthCard employeeId={id} month={month} />
       </div>
       <TimelineBlock employeeId={id} date={date} />

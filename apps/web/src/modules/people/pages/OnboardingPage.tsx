@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -23,8 +23,10 @@ import { useCan, useMe } from '@/lib/auth';
 import { useAction } from '@/lib/query';
 import { useToast } from '@/lib/toast';
 import { FileDrop } from '@/components/form';
+import { Icon, type IconName } from '@/components/icons';
+import { DialogTitle, HealthPill, Person, PillTabs, StatTiles, WorkHero } from '@/components/premium';
 import { DataTable, type Column } from '@/components/table';
-import { ErrorBlock, Loading, Modal, PageHeader, Seg, Tabs, Tag } from '@/components/ui';
+import { ErrorBlock, Loading, Modal, Seg, Tag } from '@/components/ui';
 import { peopleApi, peopleKeys, type OnboardingDetail, type QueueRow } from '../api';
 import { DocStatus, VerifyButtons, openDoc, statusTone } from '../components';
 import '../people.css';
@@ -56,11 +58,24 @@ export default function OnboardingPage() {
   const [sp] = useSearchParams();
   const [view, setView] = useState<'joiners' | 'mine'>(hr ? 'joiners' : 'mine');
   return (
-    <div data-screen-label="Paperless onboarding" className="stack" style={{ gap: 18 }}>
-      <PageHeader
+    <div data-screen-label="Paperless onboarding" className="stack" style={{ gap: 20 }}>
+      <WorkHero
+        icon="userPlus"
         title="Paperless onboarding"
         sub="New joiners sign, upload and receive their welcome kit here before day one."
-        actions={hr && me.employeeId ? <Seg value={view} onChange={setView} options={[{ value: 'joiners', label: 'New joiners' }, { value: 'mine', label: 'My onboarding' }]} /> : undefined}
+        actions={
+          hr && me.employeeId ? (
+            <PillTabs
+              label="Onboarding view"
+              value={view}
+              onChange={setView}
+              tabs={[
+                { value: 'joiners', label: 'New joiners', icon: 'users' },
+                { value: 'mine', label: 'My onboarding', icon: 'user' },
+              ]}
+            />
+          ) : undefined
+        }
       />
       {view === 'joiners' && hr ? <HrOnboardings initialEmployee={sp.get('employee')} /> : <JoinerFlow />}
     </div>
@@ -69,12 +84,15 @@ export default function OnboardingPage() {
 
 // ── Joiner ────────────────────────────────────────────────────────────────
 
+const STEP_ICON: Record<OnboardingStepKey, IconName> = { offer: 'pen', nda: 'shield', docs: 'idCard', bank: 'wallet', kit: 'gift' };
+
 function stepState(s: OnboardingStepDto, current: OnboardingStepKey | null) {
   if (s.status === 'NEEDS_ATTENTION') return 'Fix';
   if (s.status === 'DONE') return 'Done';
   if (s.status === 'SKIPPED') return 'Skipped';
   return s.key === current ? 'Now' : 'Next';
 }
+const stateClass = (st: string) => (st === 'Done' ? 'is-done' : st === 'Fix' ? 'is-fix' : st === 'Skipped' ? 'is-skip' : st === 'Now' ? 'is-now' : 'is-next');
 
 function JoinerFlow() {
   const copy = useCopy();
@@ -88,32 +106,75 @@ function JoinerFlow() {
   const key: OnboardingStepKey = sel ?? ob.currentStep ?? 'kit';
   const step = ob.steps.find((s) => s.key === key)!;
   const next = (d: OnboardingDto) => setSel(d.currentStep ?? 'kit');
+  const done = ob.steps.filter((s) => s.status === 'DONE' || s.status === 'SKIPPED').length;
+  const pct = Math.round((done / Math.max(1, ob.steps.length)) * 100);
+  const current = ob.currentStep ? ob.steps.find((s) => s.key === ob.currentStep) : null;
+  const bannerIcon: IconName = ob.status === 'COMPLETED' ? 'checkCircle' : ob.status === 'SUBMITTED' ? 'hourglass' : 'xCircle';
   return (
     <div className="stack" style={{ gap: 18 }}>
       {readOnly && (
-        <div className="note" style={{ fontSize: 13 }}>
-          {ob.status === 'COMPLETED'
-            ? ob.id
-              ? `Onboarding complete${ob.completedAt ? ` · ${formatDate(ob.completedAt)}` : ''}. HR has verified your documents and bank details.`
-              : 'You joined before paperless onboarding went live. Here is a read-only summary; your documents are in My digital vault.'
-            : ob.status === 'SUBMITTED'
-              ? `Submitted${ob.submittedAt ? ` on ${formatDate(ob.submittedAt)}` : ''} · HR notified, ID card queued. HR is verifying your documents and bank details.`
-              : 'This onboarding was cancelled.'}
+        <div className={`wk-banner${ob.status === 'CANCELLED' ? ' is-warn' : ''}`}>
+          <Icon name={bannerIcon} size={16} />
+          <span>
+            {ob.status === 'COMPLETED'
+              ? ob.id
+                ? `Onboarding complete${ob.completedAt ? ` · ${formatDate(ob.completedAt)}` : ''}. HR has verified your documents and bank details.`
+                : 'You joined before paperless onboarding went live. Here is a read-only summary; your documents are in My digital vault.'
+              : ob.status === 'SUBMITTED'
+                ? `Submitted${ob.submittedAt ? ` on ${formatDate(ob.submittedAt)}` : ''} · HR notified, ID card queued. HR is verifying your documents and bank details.`
+                : 'This onboarding was cancelled.'}
+          </span>
         </div>
       )}
-      <div className="pp-steps">
-        {ob.steps.map((s) => (
-          <button key={s.key} className={`pp-step${s.key === key ? ' on' : ''}${s.status === 'NEEDS_ATTENTION' ? ' attn' : ''}`} onClick={() => setSel(s.key)}>
-            <span className="pp-step-k">Step {s.order} · {stepState(s, ob.currentStep)}</span>
-            {s.label}
-          </button>
-        ))}
+      <div className="ob-progress">
+        <div className="ob-progress-ring" style={{ '--p': pct } as CSSProperties} aria-hidden="true">
+          <span>{pct}%</span>
+        </div>
+        <div className="ob-progress-text">
+          <div className="ob-progress-title">{done} of {ob.steps.length} steps done</div>
+          <div className="ob-progress-sub">
+            {readOnly || !current ? OB_STATUS_LABEL[ob.status] ?? ob.status : <>Up next: <b>{current.label}</b></>}
+          </div>
+        </div>
+        <div className="ob-progress-meta">
+          {ob.joiningDate && <span className="ob-chip"><Icon name="calendar" size={13} />Joining {formatDate(ob.joiningDate)}</span>}
+          {ob.designation && <span className="ob-chip"><Icon name="briefcase" size={13} />{ob.designation}</span>}
+          {ob.empCode && <span className="ob-chip"><Icon name="idCard" size={13} />{ob.empCode}</span>}
+        </div>
       </div>
+      <ol className="pp-steps" aria-label="Onboarding steps">
+        {ob.steps.map((s) => {
+          const st = stepState(s, ob.currentStep);
+          return (
+            <li key={s.key}>
+              <button
+                type="button"
+                className={`pp-step ${stateClass(st)}${s.key === key ? ' on' : ''}${s.status === 'NEEDS_ATTENTION' ? ' attn' : ''}`}
+                aria-current={s.key === key ? 'step' : undefined}
+                onClick={() => setSel(s.key)}
+              >
+                <span className="pp-step-ic" aria-hidden="true">
+                  <Icon name={st === 'Done' ? 'check' : st === 'Fix' ? 'alert' : STEP_ICON[s.key]} size={st === 'Done' ? 18 : 17} />
+                </span>
+                <span className="pp-step-text">
+                  <span className="pp-step-k">Step {s.order} · {st}</span>
+                  <span className="pp-step-label">{s.label}</span>
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ol>
       <div className="pp-ob">
         <DocPanel ob={ob} step={step} />
         <div className="pp-action">
-          <h4 style={{ margin: 0 }}>{copy[key].action}</h4>
-          {step.note && step.status === 'NEEDS_ATTENTION' && <div className="note pp-err" style={{ fontSize: 12.5 }}>{step.note}</div>}
+          <div className="pp-action-h">
+            <span className="pp-action-ic" aria-hidden="true"><Icon name={STEP_ICON[key]} size={18} /></span>
+            <h4>{copy[key].action}</h4>
+          </div>
+          {step.note && step.status === 'NEEDS_ATTENTION' && (
+            <div className="wk-banner is-warn pp-err-banner"><Icon name="alert" size={16} /><span>{step.note}</span></div>
+          )}
           {readOnly || step.status === 'DONE' || step.status === 'SKIPPED' ? (
             key === 'kit' && !readOnly && ob.status !== 'NOT_STARTED' ? <KitStep ob={ob} onDone={next} /> : <StepSummary ob={ob} step={step} />
           ) : key === 'offer' || key === 'nda' ? (
@@ -125,11 +186,26 @@ function JoinerFlow() {
           ) : (
             <KitStep ob={ob} onDone={next} />
           )}
+          {/* A finished step is only a summary: offer a one-click way back to the step that still needs doing. */}
+          {!readOnly && current && current.key !== key && (step.status === 'DONE' || step.status === 'SKIPPED') && (
+            <button type="button" className="btn btn-soft pp-continue" onClick={() => setSel(current.key)}>
+              Continue to {current.label}
+              <Icon name="arrowRight" size={15} />
+            </button>
+          )}
         </div>
       </div>
     </div>
   );
 }
+
+/** The four welcome-kit items named in the kit copy, shown as tiles on the document side. */
+const KIT_ITEMS: { label: string; icon: IconName }[] = [
+  { label: 'T-shirt', icon: 'shirt' },
+  { label: 'Mug', icon: 'coffee' },
+  { label: 'Notebook', icon: 'book' },
+  { label: 'Bag', icon: 'backpack' },
+];
 
 function DocPanel({ ob, step }: { ob: OnboardingDto; step: OnboardingStepDto }) {
   const copy = useCopy();
@@ -140,29 +216,44 @@ function DocPanel({ ob, step }: { ob: OnboardingDto; step: OnboardingStepDto }) 
   const docs = k === 'docs' ? ob.documents.filter((d) => (uk ? ['GOVERNMENT_ID', 'EDUCATION', 'EMPLOYMENT', 'OTHER'] : ['GOVERNMENT_ID', 'EDUCATION', 'EMPLOYMENT']).includes(d.category)) : [];
   return (
     <div className="pp-doc">
-      <div className="pp-doc-title">{title}</div>
+      <div className="pp-doc-head">
+        <span className="pp-doc-ic" aria-hidden="true"><Icon name={k === 'offer' || k === 'nda' ? 'fileText' : STEP_ICON[k]} size={20} /></span>
+        <div className="pp-doc-title">{title}</div>
+      </div>
       <div className="pp-doc-body">{body}</div>
       {step.envelopeId ? (
         <>
           <iframe title={title} src={authUrl(`/esign/${step.envelopeId}/pdf`)} />
-          <a className="btn btn-ghost btn-sm" style={{ alignSelf: 'flex-start' }} href={authUrl(`/esign/${step.envelopeId}/pdf`)} target="_blank" rel="noreferrer">Open full document</a>
+          <a className="btn btn-secondary btn-sm" style={{ alignSelf: 'flex-start' }} href={authUrl(`/esign/${step.envelopeId}/pdf`)} target="_blank" rel="noreferrer">
+            <Icon name="external" size={14} />Open full document
+          </a>
         </>
       ) : docs.length ? (
-        <div className="stack" style={{ gap: 0, marginTop: 6 }}>
+        <div className="pp-doclist">
           {docs.map((d) => (
-            <div key={d.id} className="row-between" style={{ padding: '7px 0', borderBottom: '1px solid var(--color-divider)', fontSize: 13 }}>
-              <button className="btn btn-ghost btn-sm" style={{ paddingLeft: 0 }} onClick={() => openDoc(d.id)}>{d.title}</button>
+            <div key={d.id} className="pp-docrow">
+              <span className="pp-docrow-ic" aria-hidden="true"><Icon name="fileText" size={16} /></span>
+              <button className="pp-docrow-title" onClick={() => openDoc(d.id)}>{d.title}</button>
               <DocStatus status={d.status} label={d.statusLabel} />
             </div>
           ))}
         </div>
+      ) : k === 'kit' ? (
+        <div className="pp-kit">
+          {KIT_ITEMS.map((it) => (
+            <div key={it.label} className="pp-kit-item">
+              <span className="pp-kit-ic" aria-hidden="true"><Icon name={it.icon} size={22} /></span>
+              <span>{it.label}</span>
+            </div>
+          ))}
+        </div>
       ) : (
-        <>
+        <div className="pp-doc-lines" aria-hidden="true">
           <div className="pp-doc-line" style={{ width: '92%' }} />
           <div className="pp-doc-line" style={{ width: '86%' }} />
           <div className="pp-doc-line" style={{ width: '90%' }} />
           <div className="pp-doc-line" style={{ width: '60%' }} />
-        </>
+        </div>
       )}
     </div>
   );
@@ -202,10 +293,20 @@ function StepSummary({ ob, step }: { ob: OnboardingDto; step: OnboardingStepDto 
   }
   const signedDoc = step.key === 'offer' || step.key === 'nda' ? ob.documents.find((x) => x.docType === (step.key === 'offer' ? 'OFFER_LETTER' : 'NDA')) : null;
   return (
-    <div className="stack" style={{ gap: 8 }}>
-      <Tag tone="accent">{step.status === 'SKIPPED' ? 'Skipped' : 'Done'}{step.completedAt ? ` · ${formatDate(step.completedAt)}` : ''}</Tag>
-      {lines.map((l) => <div key={l} style={{ fontSize: 13.5 }}>{l}</div>)}
-      {signedDoc && <button className="btn btn-secondary" style={{ alignSelf: 'flex-start' }} onClick={() => openDoc(signedDoc.id)}>Download signed copy</button>}
+    <div className="stack" style={{ gap: 10 }}>
+      <span style={{ alignSelf: 'flex-start' }}>
+        <HealthPill kind={step.status === 'SKIPPED' ? 'idle' : 'good'}>{step.status === 'SKIPPED' ? 'Skipped' : 'Done'}{step.completedAt ? ` · ${formatDate(step.completedAt)}` : ''}</HealthPill>
+      </span>
+      <ul className="pp-summary">
+        {lines.map((l) => (
+          <li key={l}><Icon name="check" size={14} />{l}</li>
+        ))}
+      </ul>
+      {signedDoc && (
+        <button className="btn btn-secondary" style={{ alignSelf: 'flex-start' }} onClick={() => openDoc(signedDoc.id)}>
+          <Icon name="download" size={15} />Download signed copy
+        </button>
+      )}
     </div>
   );
 }
@@ -230,31 +331,44 @@ function SignStep({ ob, step, onDone }: { ob: OnboardingDto; step: OnboardingSte
   const fontCss = font === 'Times-Italic' ? 'italic 30px "Times New Roman", serif' : font === 'Helvetica-Oblique' ? 'oblique 28px Helvetica, Arial, sans-serif' : 'oblique 26px "Courier New", monospace';
   return (
     <>
-      <Seg value={mode} onChange={setMode} options={[{ value: 'DRAWN', label: 'Draw' }, { value: 'TYPED', label: 'Type' }]} />
+      <div className="ptabs pp-seg" role="tablist" aria-label="Signature method">
+        {([{ value: 'DRAWN', label: 'Draw', icon: 'pen' }, { value: 'TYPED', label: 'Type', icon: 'fileText' }] as const).map((o) => (
+          <button key={o.value} type="button" role="tab" aria-selected={mode === o.value} className={`ptab${mode === o.value ? ' on' : ''}`} onClick={() => setMode(o.value)}>
+            <Icon name={o.icon} size={14} />{o.label}
+          </button>
+        ))}
+      </div>
       {mode === 'DRAWN' ? (
         <SignaturePad onChange={setPng} />
       ) : (
         <>
           <input className="input" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Type your full name" aria-label="Typed signature" />
-          <div className="row" style={{ gap: 6 }}>
+          <div className="pp-fonts" role="radiogroup" aria-label="Signature style">
             {(['Times-Italic', 'Helvetica-Oblique', 'Courier-Oblique'] as const).map((f) => (
-              <button key={f} className={`btn btn-sm ${font === f ? 'btn-secondary' : 'btn-ghost'}`} onClick={() => setFont(f)}>{f.split('-')[0]}</button>
+              <button key={f} type="button" role="radio" aria-checked={font === f} className={`pp-font${font === f ? ' on' : ''}`} onClick={() => setFont(f)}>{f.split('-')[0]}</button>
             ))}
           </div>
           <div className="pp-typed" style={{ font: fontCss }}>{typed || 'Your signature'}</div>
         </>
       )}
-      <label className="radio">
+      <label className="pp-consent">
         <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
-        <span className="dot" style={{ borderRadius: 3 }} />I have read and agree to this document
+        <span className="pp-consent-box" aria-hidden="true"><Icon name="check" size={13} /></span>
+        I have read and agree to this document
       </label>
-      {!step.envelopeId && <div className="faint" style={{ fontSize: 12.5 }}>Your document is being prepared…</div>}
-      <button className="btn btn-primary" disabled={!ready || sign.isPending} onClick={() => sign.mutate(undefined)}>{sign.isPending ? 'Signing…' : COPY[key].cta}</button>
-      <div className="faint" style={{ fontSize: 11.5 }}>Your signature, name, time and IP address are stamped into the PDF with an audit trail.</div>
-      {key === 'offer' && <button className="btn btn-ghost btn-sm" style={{ alignSelf: 'flex-start' }} onClick={() => setDeclining(true)}>Decline offer</button>}
+      {!step.envelopeId && <div className="pp-hint"><Icon name="hourglass" size={14} />Your document is being prepared…</div>}
+      <button className="btn btn-primary pp-cta" disabled={!ready || sign.isPending} onClick={() => sign.mutate(undefined)}>
+        <Icon name="pen" size={15} />{sign.isPending ? 'Signing…' : COPY[key].cta}
+      </button>
+      <div className="pp-hint"><Icon name="shield" size={14} />Your signature, name, time and IP address are stamped into the PDF with an audit trail.</div>
+      {key === 'offer' && (
+        <button className="btn btn-ghost btn-sm pp-decline" onClick={() => setDeclining(true)}>
+          <Icon name="xCircle" size={14} />Decline offer
+        </button>
+      )}
       {declining && (
         <Modal
-          title="Decline the offer?"
+          title={<DialogTitle icon="xCircle">Decline the offer?</DialogTitle>}
           onClose={() => setDeclining(false)}
           actions={
             <>
@@ -277,11 +391,15 @@ function SignaturePad({ onChange }: { onChange: (png: string | null) => void }) 
   const ref = useRef<HTMLCanvasElement>(null);
   const drawing = useRef(false);
   const dirty = useRef(false);
+  const [empty, setEmpty] = useState(true);
   useEffect(() => {
+    // Back the canvas at device-pixel resolution so the stroke is crisp on high-DPI screens.
     const c = ref.current!;
-    c.width = c.clientWidth;
-    c.height = c.clientHeight;
+    const dpr = window.devicePixelRatio || 1;
+    c.width = Math.round(c.clientWidth * dpr);
+    c.height = Math.round(c.clientHeight * dpr);
     const g = c.getContext('2d')!;
+    g.scale(dpr, dpr);
     g.lineWidth = 2.2;
     g.lineCap = 'round';
     g.lineJoin = 'round';
@@ -291,8 +409,19 @@ function SignaturePad({ onChange }: { onChange: (png: string | null) => void }) 
     const r = e.currentTarget.getBoundingClientRect();
     return [e.clientX - r.left, e.clientY - r.top] as const;
   };
+  const end = (c: HTMLCanvasElement) => {
+    if (!drawing.current) return;
+    drawing.current = false;
+    if (dirty.current) {
+      setEmpty(false);
+      onChange(c.toDataURL('image/png'));
+    }
+  };
   return (
     <div className="stack" style={{ gap: 6 }}>
+      <div className="pp-sigwrap">
+        {empty && <span className="pp-sig-hint" aria-hidden="true"><Icon name="pen" size={15} />Sign here</span>}
+        <span className="pp-sig-line" aria-hidden="true" />
       <canvas
         ref={ref}
         className="pp-sigpad"
@@ -313,23 +442,27 @@ function SignaturePad({ onChange }: { onChange: (png: string | null) => void }) 
           g.stroke();
           dirty.current = true;
         }}
-        onPointerUp={(e) => {
-          drawing.current = false;
-          if (dirty.current) onChange(e.currentTarget.toDataURL('image/png'));
-        }}
+        onPointerUp={(e) => end(e.currentTarget)}
+        onPointerCancel={(e) => end(e.currentTarget)}
       />
+      </div>
       <div className="row-between">
         <span className="faint" style={{ fontSize: 12 }}>Draw or type your signature</span>
         <button
           className="btn btn-ghost btn-sm"
           onClick={() => {
             const c = ref.current!;
-            c.getContext('2d')!.clearRect(0, 0, c.width, c.height);
+            const g = c.getContext('2d')!;
+            g.save();
+            g.setTransform(1, 0, 0, 1, 0, 0);
+            g.clearRect(0, 0, c.width, c.height);
+            g.restore();
             dirty.current = false;
+            setEmpty(true);
             onChange(null);
           }}
         >
-          Clear
+          <Icon name="rotate" size={14} />Clear
         </button>
       </div>
     </div>
@@ -342,9 +475,10 @@ const formatAadhaar = (v: string) => (v.replace(/\D/g, '').slice(0, 12).match(/\
 /** Read-only row for a document HR hasn't rejected — it stays in the vault and isn't re-uploaded. */
 function SubmittedDoc({ label, status }: { label: string; status: string }) {
   return (
-    <div className="row-between" style={{ padding: '8px 0', fontSize: 13 }}>
-      <span>{label}</span>
-      <span className="faint">{status === 'VERIFIED' ? 'Verified ✓' : 'Submitted · awaiting HR'}</span>
+    <div className={`pp-submitted${status === 'VERIFIED' ? ' is-verified' : ''}`}>
+      <span className="pp-submitted-ic" aria-hidden="true"><Icon name={status === 'VERIFIED' ? 'checkCircle' : 'hourglass'} size={16} /></span>
+      <span className="pp-submitted-label">{label}</span>
+      <span className="pp-submitted-state">{status === 'VERIFIED' ? 'Verified ✓' : 'Submitted · awaiting HR'}</span>
     </div>
   );
 }
@@ -424,7 +558,7 @@ function DocsStep({ ob, onDone }: { ob: OnboardingDto; onDone: (d: OnboardingDto
             {marks.map((m, i) => (
               <FileDrop key={i} file={m} onFile={(f) => setMarks((s) => s.map((x, j) => (j === i ? f : x)))} accept=".pdf,image/*" label="Drop marksheet or browse" />
             ))}
-            {marks.length < 5 && <button className="btn btn-ghost btn-sm" style={{ alignSelf: 'flex-start' }} onClick={() => setMarks((s) => [...s, null])}>+ Add another marksheet</button>}
+            {marks.length < 5 && <button className="btn btn-ghost btn-sm" style={{ alignSelf: 'flex-start' }} onClick={() => setMarks((s) => [...s, null])}><Icon name="plus" size={14} />Add another marksheet</button>}
           </div>
         </div>
       ) : (
@@ -433,7 +567,7 @@ function DocsStep({ ob, onDone }: { ob: OnboardingDto; onDone: (d: OnboardingDto
       <div className="field"><label>Previous employment letter (optional)</label><FileDrop file={prev} onFile={setPrev} accept=".pdf,image/*" /></div>
       <label className="radio"><input type="checkbox" checked={decl} onChange={(e) => setDecl(e.target.checked)} /><span className="dot" style={{ borderRadius: 3 }} />I confirm these documents are genuine and belong to me</label>
       {err && <div className="field-error" role="alert">{err}</div>}
-      <button className="btn btn-primary" disabled={!ready || busy} onClick={() => void submit()}>{busy ? 'Uploading…' : COPY.docs.cta}</button>
+      <button className="btn btn-primary pp-cta" disabled={!ready || busy} onClick={() => void submit()}><Icon name="upload" size={15} />{busy ? 'Uploading…' : COPY.docs.cta}</button>
     </div>
   );
 }
@@ -489,8 +623,8 @@ function BankStep({ ob, onDone }: { ob: OnboardingDto; onDone: (d: OnboardingDto
       </div>
       <div className="field"><label>Cancelled cheque (optional)</label><FileDrop file={cheque} onFile={setCheque} accept=".pdf,image/*" /></div>
       {err && <div className="field-error" role="alert">{err}</div>}
-      <button className="btn btn-primary" disabled={busy || !v.holderName || v.accountNumber.length < 9 || accountBad || !v.confirmAccountNumber || !!mismatch || v.ifsc.length !== 11 || ifscBad || uanBad} onClick={() => void submit()}>{busy ? 'Saving…' : COPY.bank.cta}</button>
-      <div className="faint" style={{ fontSize: 11.5 }}>Your account number is encrypted; HR and Payroll see only the last 4 digits.</div>
+      <button className="btn btn-primary pp-cta" disabled={busy || !v.holderName || v.accountNumber.length < 9 || accountBad || !v.confirmAccountNumber || !!mismatch || v.ifsc.length !== 11 || ifscBad || uanBad} onClick={() => void submit()}><Icon name="check" size={15} />{busy ? 'Saving…' : COPY.bank.cta}</button>
+      <div className="pp-hint"><Icon name="lock" size={14} />Your account number is encrypted; HR and Payroll see only the last 4 digits.</div>
     </div>
   );
 }
@@ -580,7 +714,7 @@ function UkDocsStep({ ob, onDone }: { ob: OnboardingDto; onDone: (d: OnboardingD
       <div className="field"><label>Previous employment letter or reference (optional)</label><FileDrop file={prevJob} onFile={setPrevJob} accept=".pdf,image/*" /></div>
       <label className="radio"><input type="checkbox" checked={decl} onChange={(e) => setDecl(e.target.checked)} /><span className="dot" style={{ borderRadius: 3 }} />I confirm these documents are genuine and belong to me</label>
       {err && <div className="field-error" role="alert">{err}</div>}
-      <button className="btn btn-primary" disabled={!ready || busy} onClick={() => void submit()}>{busy ? 'Uploading…' : UK_COPY.docs!.cta}</button>
+      <button className="btn btn-primary pp-cta" disabled={!ready || busy} onClick={() => void submit()}><Icon name="upload" size={15} />{busy ? 'Uploading…' : UK_COPY.docs!.cta}</button>
     </div>
   );
 }
@@ -691,8 +825,8 @@ function UkBankStep({ ob, onDone }: { ob: OnboardingDto; onDone: (d: OnboardingD
         </>
       )}
       {err && <div className="field-error" role="alert">{err}</div>}
-      <button className="btn btn-primary" disabled={busy || v.holderName.trim().length < 2 || sortDigits.length !== 6 || v.accountNumber.length !== 8 || !!mismatch || !v.confirmAccountNumber || niBad || !starter} onClick={() => void submit()}>{busy ? 'Saving…' : UK_COPY.bank!.cta}</button>
-      <div className="faint" style={{ fontSize: 11.5 }}>Your account and NI numbers are encrypted; HR and Payroll see only the last 4 characters. Your starting tax code comes from the checklist; Payroll updates it when HMRC sends a new one.</div>
+      <button className="btn btn-primary pp-cta" disabled={busy || v.holderName.trim().length < 2 || sortDigits.length !== 6 || v.accountNumber.length !== 8 || !!mismatch || !v.confirmAccountNumber || niBad || !starter} onClick={() => void submit()}><Icon name="check" size={15} />{busy ? 'Saving…' : UK_COPY.bank!.cta}</button>
+      <div className="pp-hint"><Icon name="lock" size={14} />Your account and NI numbers are encrypted; HR and Payroll see only the last 4 characters. Your starting tax code comes from the checklist; Payroll updates it when HMRC sends a new one.</div>
     </div>
   );
 }
@@ -714,16 +848,26 @@ function KitStep({ ob, onDone }: { ob: OnboardingDto; onDone: (d: OnboardingDto)
   });
   const blocked = ob.incomplete.filter((k) => k !== 'kit');
   return (
-    <div className="stack" style={{ gap: 10 }}>
+    <div className="stack" style={{ gap: 12 }}>
       <div className="pp-sizes" role="radiogroup" aria-label="T-shirt size">
         {TSHIRT_SIZES.map((s) => (
-          <button key={s} role="radio" aria-checked={size === s} className={`btn ${size === s ? 'btn-primary' : 'btn-secondary'}`} style={{ minWidth: 52 }} onClick={() => setSize(s)}>{s}</button>
+          <button key={s} type="button" role="radio" aria-checked={size === s} className={`pp-size${size === s ? ' on' : ''}`} onClick={() => setSize(s)}>{s}</button>
         ))}
       </div>
-      <Seg value={delivery} onChange={setDelivery} options={[{ value: 'HANDOVER', label: 'Hand over on day one' }, { value: 'SHIPPED', label: 'Ship to my address' }]} />
+      <div className="pp-delivery" role="radiogroup" aria-label="Delivery">
+        {([{ value: 'HANDOVER', label: 'Hand over on day one', icon: 'building' }, { value: 'SHIPPED', label: 'Ship to my address', icon: 'send' }] as const).map((o) => (
+          <button key={o.value} type="button" role="radio" aria-checked={delivery === o.value} className={`pp-deliv${delivery === o.value ? ' on' : ''}`} onClick={() => setDelivery(o.value)}>
+            <span className="pp-deliv-ic" aria-hidden="true"><Icon name={o.icon} size={17} /></span>
+            {o.label}
+            {delivery === o.value && <Icon name="checkCircle" size={16} className="pp-deliv-tick" />}
+          </button>
+        ))}
+      </div>
       {delivery === 'SHIPPED' && <textarea className="input" placeholder="Delivery address" value={address} onChange={(e) => setAddress(e.target.value)} />}
-      {blocked.length > 0 && <div className="note" style={{ fontSize: 12.5 }}>Complete {blocked.map((k) => ONBOARDING_STEP_LABELS[k]).join(', ')} first.</div>}
-      <button className="btn btn-primary" disabled={!size || blocked.length > 0 || fin.isPending || (delivery === 'SHIPPED' && address.trim().length < 5)} onClick={() => fin.mutate(undefined)}>{fin.isPending ? 'Finishing…' : copy.kit.cta}</button>
+      {blocked.length > 0 && <div className="wk-banner is-warn"><Icon name="alert" size={16} /><span>Complete {blocked.map((k) => ONBOARDING_STEP_LABELS[k]).join(', ')} first.</span></div>}
+      <button className="btn btn-primary pp-cta" disabled={!size || blocked.length > 0 || fin.isPending || (delivery === 'SHIPPED' && address.trim().length < 5)} onClick={() => fin.mutate(undefined)}>
+        <Icon name="gift" size={15} />{fin.isPending ? 'Finishing…' : copy.kit.cta}
+      </button>
     </div>
   );
 }
@@ -740,49 +884,82 @@ function HrOnboardings({ initialEmployee }: { initialEmployee: string | null }) 
   const rows = (list.data ?? []).filter((r) => tab === 'all' || tab === 'queue' || (tab === 'IN_PROGRESS' ? r.status === 'IN_PROGRESS' || r.status === 'NOT_STARTED' : r.status === tab));
   const count = (s: HrTab) => (list.data ?? []).filter((r) => (s === 'IN_PROGRESS' ? r.status === 'IN_PROGRESS' || r.status === 'NOT_STARTED' : r.status === s)).length;
   const cols: Column<OnboardingListRow>[] = [
-    { key: 'n', header: 'Joiner', render: (r) => <div><div>{r.name}</div><div className="pp-sub">{r.empCode}</div></div> },
-    { key: 'j', header: 'Joining', render: (r) => formatDate(r.joiningDate) },
-    { key: 'p', header: 'Progress', render: (r) => <span className="tnum">{r.stepsDone} of 5 steps</span> },
-    { key: 'd', header: 'Docs to verify', num: true, render: (r) => r.docsPending || '—' },
+    { key: 'n', header: 'Joiner', render: (r) => <Person name={r.name} sub={r.empCode} size={32} /> },
+    { key: 'j', header: 'Joining', render: (r) => <span className="pp-date"><Icon name="calendar" size={13} />{formatDate(r.joiningDate)}</span> },
+    {
+      key: 'p',
+      header: 'Progress',
+      render: (r) => (
+        <div className="pp-prog">
+          <span className="tnum">{r.stepsDone} of 5 steps</span>
+          <span className="pp-prog-dots" aria-hidden="true">
+            {[0, 1, 2, 3, 4].map((i) => <i key={i} className={i < r.stepsDone ? 'on' : undefined} />)}
+          </span>
+        </div>
+      ),
+    },
+    { key: 'd', header: 'Docs to verify', num: true, render: (r) => (r.docsPending ? <span className="pp-badge">{r.docsPending}</span> : '—') },
     { key: 'b', header: 'Bank', render: (r) => r.bank },
     { key: 's', header: 'Status', render: (r) => <Tag tone={statusTone(r.status)}>{r.statusLabel}</Tag> },
+    { key: 'go', header: '', width: '40px', render: () => <span className="wk-row-go" aria-hidden="true"><Icon name="chevronRight" size={16} /></span> },
   ];
   const qcols: Column<QueueRow>[] = [
-    { key: 'e', header: 'Employee', render: (r) => <div><div>{r.employee}</div><div className="pp-sub">{r.empCode}</div></div> },
-    { key: 'd', header: 'Document', render: (r) => <div><div>{r.title}</div>{r.captured && <div className="pp-sub">Captured: {r.captured}</div>}</div> },
+    { key: 'e', header: 'Employee', render: (r) => <Person name={r.employee} sub={r.empCode} size={32} /> },
+    {
+      key: 'd',
+      header: 'Document',
+      render: (r) => (
+        <span className="pp-qdoc">
+          <span className="pp-docrow-ic" aria-hidden="true"><Icon name="fileText" size={16} /></span>
+          <span><span className="pp-qdoc-title">{r.title}</span>{r.captured && <span className="pp-sub" style={{ display: 'block' }}>Captured: {r.captured}</span>}</span>
+        </span>
+      ),
+    },
     { key: 'c', header: 'Category', render: (r) => r.categoryLabel },
-    { key: 'u', header: 'Uploaded', render: (r) => formatDate(r.uploadedAt) },
+    { key: 'u', header: 'Uploaded', render: (r) => <span className="pp-date"><Icon name="calendar" size={13} />{formatDate(r.uploadedAt)}</span> },
     {
       key: 'a',
       header: '',
       render: (r) => (
         <span className="row" style={{ gap: 6, justifyContent: 'flex-end' }}>
-          <button className="btn btn-ghost btn-sm" onClick={() => openDoc(r.id)}>View</button>
+          <button className="btn btn-ghost btn-sm" onClick={() => openDoc(r.id)}><Icon name="eye" size={14} />View</button>
           <VerifyButtons doc={r} invalidate={[peopleKeys.queue, peopleKeys.onboardingList, ['people', 'onboarding', 'detail']]} />
         </span>
       ),
     },
   ];
+  const all = list.data?.length;
   return (
-    <div className="stack" style={{ gap: 14 }}>
-      <Tabs<HrTab>
-        value={tab}
-        onChange={setTab}
-        tabs={[
-          { value: 'all', label: `All · ${list.data?.length ?? 0}` },
-          { value: 'IN_PROGRESS', label: `In progress · ${count('IN_PROGRESS')}` },
-          { value: 'SUBMITTED', label: `Submitted · ${count('SUBMITTED')}` },
-          { value: 'COMPLETED', label: `Completed · ${count('COMPLETED')}` },
-          { value: 'queue', label: `Verification queue · ${queue.data?.length ?? 0}` },
+    <div className="stack" style={{ gap: 18 }}>
+      <StatTiles
+        items={[
+          { icon: 'users', tone: 'blue', label: 'Joiners', value: all ?? '…', sub: 'All onboardings' },
+          { icon: 'activity', tone: 'violet', label: 'In progress', value: list.data ? count('IN_PROGRESS') : '…', sub: 'Still filling their steps' },
+          { icon: 'hourglass', tone: 'amber', label: 'Submitted', value: list.data ? count('SUBMITTED') : '…', sub: 'HR verifying' },
+          { icon: 'shield', tone: queue.data?.length ? 'amber' : 'green', label: 'Verification queue', value: queue.data?.length ?? '…', sub: 'Documents waiting for you' },
         ]}
       />
-      {tab === 'queue' ? (
-        queue.error ? <ErrorBlock error={queue.error} /> : <DataTable columns={qcols} rows={queue.data} loading={queue.isLoading} rowKey={(r) => r.id} empty="Nothing waiting for verification." />
-      ) : list.error ? (
-        <ErrorBlock error={list.error} retry={() => void list.refetch()} />
-      ) : (
-        <DataTable columns={cols} rows={list.data ? rows : undefined} loading={list.isLoading} rowKey={(r) => r.employeeId} onRowClick={(r) => setOpen(r.employeeId)} empty="No joiners here. Add an employee to send an onboarding invite." />
-      )}
+      <div className="pcard wk-list-card">
+        <PillTabs<HrTab>
+          label="Onboarding status"
+          value={tab}
+          onChange={setTab}
+          tabs={[
+            { value: 'all', label: 'All', icon: 'grid', count: list.data?.length ?? 0 },
+            { value: 'IN_PROGRESS', label: 'In progress', icon: 'activity', count: count('IN_PROGRESS') },
+            { value: 'SUBMITTED', label: 'Submitted', icon: 'hourglass', count: count('SUBMITTED') },
+            { value: 'COMPLETED', label: 'Completed', icon: 'checkCircle', count: count('COMPLETED') },
+            { value: 'queue', label: 'Verification queue', icon: 'shield', count: queue.data?.length ?? 0 },
+          ]}
+        />
+        {tab === 'queue' ? (
+          queue.error ? <ErrorBlock error={queue.error} /> : <div className="ptable"><DataTable columns={qcols} rows={queue.data} loading={queue.isLoading} rowKey={(r) => r.id} empty="Nothing waiting for verification." /></div>
+        ) : list.error ? (
+          <ErrorBlock error={list.error} retry={() => void list.refetch()} />
+        ) : (
+          <div className="ptable wk-ptable"><DataTable columns={cols} rows={list.data ? rows : undefined} loading={list.isLoading} rowKey={(r) => r.employeeId} onRowClick={(r) => setOpen(r.employeeId)} empty="No joiners here. Add an employee to send an onboarding invite." /></div>
+        )}
+      </div>
       {open && <HrDetail employeeId={open} onClose={() => setOpen(null)} />}
     </div>
   );
@@ -806,42 +983,59 @@ function HrDetail({ employeeId, onClose }: { employeeId: string; onClose: () => 
   const ob: OnboardingDetail | undefined = q.data;
   const open = ob && ob.status !== 'COMPLETED' && ob.status !== 'CANCELLED' && !!ob.id;
   return (
-    <Modal title={ob ? `${ob.employeeName} · ${ob.empCode}` : 'Onboarding'} wide onClose={onClose} actions={<><button className="btn btn-ghost" onClick={() => nav(`/employees/${employeeId}`)}>Open profile</button>{open && <button className="btn btn-secondary" onClick={() => setOverriding(true)}>Mark complete</button>}<button className="btn btn-primary" onClick={onClose}>Close</button></>}>
+    <Modal
+      title={<DialogTitle icon="userPlus">{ob ? `${ob.employeeName} · ${ob.empCode}` : 'Onboarding'}</DialogTitle>}
+      wide
+      onClose={onClose}
+      actions={
+        <>
+          <button className="btn btn-ghost" onClick={() => nav(`/employees/${employeeId}`)}><Icon name="user" size={15} />Open profile</button>
+          {open && <button className="btn btn-secondary" onClick={() => setOverriding(true)}><Icon name="checkCircle" size={15} />Mark complete</button>}
+          <button className="btn btn-primary" onClick={onClose}>Close</button>
+        </>
+      }
+    >
       {!ob ? (
         q.error ? <ErrorBlock error={q.error} /> : <Loading />
       ) : (
-        <div className="stack" style={{ gap: 14 }}>
-          <div className="row" style={{ gap: 8 }}>
+        <div className="stack" style={{ gap: 16 }}>
+          <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
             <Tag tone={statusTone(ob.status)}>{OB_STATUS_LABEL[ob.status] ?? ob.status}</Tag>
-            {ob.designation && <Tag tone="neutral">{ob.designation}</Tag>}
-            {ob.joiningDate && <Tag tone="neutral">Joins {formatDate(ob.joiningDate)}</Tag>}
+            {ob.designation && <span className="ob-chip"><Icon name="briefcase" size={13} />{ob.designation}</span>}
+            {ob.joiningDate && <span className="ob-chip"><Icon name="calendar" size={13} />Joins {formatDate(ob.joiningDate)}</span>}
           </div>
-          <div>
-            <div className="kicker" style={{ marginBottom: 4 }}>Steps</div>
+          <div className="pp-sec">
+            <div className="wk-section-title"><Icon name="listChecks" size={14} />Steps</div>
             {ob.steps.map((s) => (
-              <div key={s.key} className="pp-check-row">
-                <div>
-                  {s.order}. {s.label}
-                  {s.note && <div className="faint" style={{ fontSize: 12 }}>{s.note}</div>}
+              <div key={s.key} className={`pp-check-row st-${s.status.toLowerCase()}`}>
+                <div className="pp-check-main">
+                  <span className="pp-check-ic" aria-hidden="true"><Icon name={s.status === 'DONE' ? 'check' : s.status === 'NEEDS_ATTENTION' ? 'alert' : STEP_ICON[s.key]} size={15} /></span>
+                  <span>
+                    {s.order}. {s.label}
+                    {s.note && <div className="faint" style={{ fontSize: 12 }}>{s.note}</div>}
+                  </span>
                 </div>
                 <span className="row" style={{ gap: 6, justifyContent: 'flex-end' }}>
                   <Tag tone={s.status === 'DONE' ? 'accent' : s.status === 'NEEDS_ATTENTION' ? 'danger' : s.status === 'SKIPPED' ? 'neutral' : 'outline'}>{s.status === 'NEEDS_ATTENTION' ? 'Needs attention' : s.status === 'IN_PROGRESS' ? 'In progress' : s.status.charAt(0) + s.status.slice(1).toLowerCase()}</Tag>
-                  {open && s.status === 'DONE' && <button className="btn btn-ghost btn-sm" onClick={() => setReopening(s.key)}>Reopen</button>}
+                  {open && s.status === 'DONE' && <button className="btn btn-ghost btn-sm" onClick={() => setReopening(s.key)}><Icon name="rotate" size={13} />Reopen</button>}
                 </span>
               </div>
             ))}
           </div>
-          <div>
-            <div className="kicker" style={{ marginBottom: 4 }}>Documents</div>
+          <div className="pp-sec">
+            <div className="wk-section-title"><Icon name="fileText" size={14} />Documents</div>
             {ob.documents.length === 0 ? (
               <div className="faint" style={{ fontSize: 13 }}>No documents yet.</div>
             ) : (
               ob.documents.map((d) => (
                 <div key={d.id} className="pp-check-row" style={{ gridTemplateColumns: 'minmax(0,1fr) auto' }}>
-                  <div>
-                    <button className="btn btn-ghost btn-sm" style={{ paddingLeft: 0 }} onClick={() => openDoc(d.id)}>{d.title}</button>
+                  <div className="pp-check-main">
+                    <span className="pp-check-ic" aria-hidden="true"><Icon name="fileText" size={15} /></span>
+                    <span>
+                    <button className="pp-docrow-title" onClick={() => openDoc(d.id)}>{d.title}</button>
                     <span className="faint" style={{ fontSize: 12 }}> · {d.categoryLabel}</span>
                     {d.status === 'REJECTED' && d.rejectionReason && <div className="pp-err">{d.rejectionReason}</div>}
+                    </span>
                   </div>
                   <span className="row" style={{ gap: 6 }}>
                     <DocStatus status={d.status} label={d.statusLabel} />
@@ -852,8 +1046,8 @@ function HrDetail({ employeeId, onClose }: { employeeId: string; onClose: () => 
             )}
           </div>
           {ob.bank.uk && (
-            <div>
-              <div className="kicker" style={{ marginBottom: 4 }}>Right to work</div>
+            <div className="pp-sec">
+              <div className="wk-section-title"><Icon name="shield" size={14} />Right to work</div>
               <div className="pp-kv">
                 <div>Nationality</div><div>{ob.bank.uk.nationality ?? 'Not given yet'}</div>
                 <div>Share code</div><div className="tnum">{ob.bank.uk.shareCode ?? '—'}</div>
@@ -861,8 +1055,8 @@ function HrDetail({ employeeId, onClose }: { employeeId: string; onClose: () => 
               <button className="btn btn-ghost btn-sm" style={{ paddingLeft: 0, marginTop: 4 }} onClick={() => nav(`/right-to-work?employee=${employeeId}`)}>Record the check on the Right to work page</button>
             </div>
           )}
-          <div>
-            <div className="kicker" style={{ marginBottom: 4 }}>Bank & tax</div>
+          <div className="pp-sec">
+            <div className="wk-section-title"><Icon name="wallet" size={14} />Bank & tax</div>
             {ob.bank.uk ? (
               <div className="pp-kv">
                 <div>Account holder</div><div>{ob.bank.holder ?? '—'}</div>
@@ -894,8 +1088,8 @@ function HrDetail({ employeeId, onClose }: { employeeId: string; onClose: () => 
                 </span>
               ) : (ob.bank.uk ? ob.bank.uk.sortCode : ob.bank.ifsc) && open ? (
                 <>
-                  <button className="btn btn-secondary btn-sm" disabled={bank.isPending} onClick={() => bank.mutate('VERIFIED')}>Verify bank details</button>
-                  <button className="btn btn-ghost btn-sm" onClick={() => setRejectBank(true)}>Reject</button>
+                  <button className="btn btn-secondary btn-sm" disabled={bank.isPending} onClick={() => bank.mutate('VERIFIED')}><Icon name="check" size={14} />Verify bank details</button>
+                  <button className="btn btn-ghost btn-sm" onClick={() => setRejectBank(true)}><Icon name="x" size={14} />Reject</button>
                 </>
               ) : (
                 <span className="faint" style={{ fontSize: 12.5 }}>Not submitted yet</span>
@@ -906,7 +1100,7 @@ function HrDetail({ employeeId, onClose }: { employeeId: string; onClose: () => 
       )}
       {(reopening || overriding || rejectBank) && (
         <Modal
-          title={reopening ? `Reopen “${ONBOARDING_STEP_LABELS[reopening]}”` : overriding ? 'Mark onboarding complete' : 'Reject bank details'}
+          title={<DialogTitle icon={reopening ? 'rotate' : overriding ? 'checkCircle' : 'xCircle'}>{reopening ? `Reopen “${ONBOARDING_STEP_LABELS[reopening]}”` : overriding ? 'Mark onboarding complete' : 'Reject bank details'}</DialogTitle>}
           onClose={() => { setReopening(null); setOverriding(false); setRejectBank(false); }}
           actions={
             <>

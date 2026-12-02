@@ -1,6 +1,6 @@
 import sharp from 'sharp';
 import QRCode from 'qrcode';
-import { applyTextCase, fillIdCardText, idCardBgPlacement, idCardFontAvg, idCardFontCss, idCardDrawOrder, idCardShrinks, idCardPhotoPlacement, layoutIdCardText, DEFAULT_ID_CARD_BG_FIT, DEFAULT_ID_CARD_PHOTO_FRAME, type IdCardBgFit, type IdCardElement } from '@lexisora/shared';
+import { applyTextCase, fillIdCardText, idCardShapePath,idCardBgPlacement, idCardFontAvg, idCardFontCss, idCardDrawOrder, idCardShrinks, idCardPhotoPlacement, layoutIdCardText, DEFAULT_ID_CARD_BG_FIT, DEFAULT_ID_CARD_PHOTO_FRAME, type IdCardBgFit, type IdCardElement } from '@lexisora/shared';
 
 /**
  * Card rendering shared by ID cards and visiting cards: template elements (mm) → SVG →
@@ -84,9 +84,21 @@ export function renderCardSvg(
     const w = el.wMm;
     const h = el.hMm;
     switch (el.type) {
-      case 'SHAPE':
-        parts.push(`<rect x="${m(x)}" y="${m(y)}" width="${m(w)}" height="${m(h)}" fill="${el.fill ?? '#b68235'}"/>`);
+      case 'SHAPE': {
+        // Plain rectangle (as before), or a rounded rectangle / polygon, filled flat or with a diagonal gradient.
+        if (!el.points?.length && !el.radius && !el.fill2) {
+          parts.push(`<rect x="${m(x)}" y="${m(y)}" width="${m(w)}" height="${m(h)}" fill="${el.fill ?? '#b68235'}"/>`);
+          break;
+        }
+        let fill = el.fill ?? '#b68235';
+        if (el.fill2) {
+          const gid = `sg-${el.id.replace(/[^A-Za-z0-9_-]/g, '')}`;
+          parts.push(`<defs><linearGradient id="${gid}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${fill}"/><stop offset="1" stop-color="${el.fill2}"/></linearGradient></defs>`);
+          fill = `url(#${gid})`;
+        }
+        parts.push(`<path transform="translate(${m(x)} ${m(y)})" d="${idCardShapePath(el, w * pxPerMm, h * pxPerMm, (el.radius ?? 0) * pxPerMm)}" fill="${fill}"/>`);
         break;
+      }
       case 'PHOTO':
         if (images.photo && images.photoSize) {
           const r = idCardPhotoPlacement(images.photoSize, { w, h }, el.photo ?? DEFAULT_ID_CARD_PHOTO_FRAME);
@@ -237,6 +249,82 @@ export function classicPortrait(): { front: El[]; back: El[] } {
       t('return', 'settings.return_address', 3, 37, 47.98, 8, 7.5, { label: 'Return address' }),
       t('emergency', 'settings.emergency_line', 3, 47, 47.98, 4, 7.5, { text: 'Emergency: ', label: 'Emergency contact' }),
       t('sign', null, 5, 76, 43.98, 5, 7.5, { type: 'SIGNATURE', text: 'Authorised signatory', label: 'Signature' }),
+    ],
+  };
+}
+
+/** A polygon over a box (default: the whole portrait card), points in % of the box, optional diagonal gradient. */
+const poly = (id: string, label: string, points: [number, number][], fill: string, fill2: string | null = null, z = 0, box: [number, number, number, number] = [0, 0, 53.98, 85.6]): El => ({
+  id,
+  type: 'SHAPE',
+  label,
+  xMm: box[0],
+  yMm: box[1],
+  wMm: box[2],
+  hMm: box[3],
+  points,
+  fill,
+  fill2,
+  z,
+});
+
+/** Brand colours of the "Brand diagonal" card: magenta, cyan and a deep plum shade. */
+const PINK = '#ef4fb4';
+const PINK_DEEP = '#d6268f';
+const PLUM = '#4a1f3d';
+const CYAN = '#3cc3da';
+const CYAN_DEEP = '#1494b5';
+
+/**
+ * Portrait card in the company style: magenta and cyan diagonal bands on white, logo top left, photo, the name on a white
+ * ribbon, the designation on a magenta tab and a branded QR. Back: personal details in cyan / magenta and the company
+ * name and address on a magenta band.
+ */
+export function brandDiagonal(): { front: El[]; back: El[] } {
+  const label = (id: string, text: string, y: number): El => t(id, null, 4, y, 18.3, 4.5, 7, { type: 'STATIC', text, label: `${text} label`, shrink: true }, { align: 'left', color: CYAN_DEEP, weight: 'bold', family: 'montserrat' });
+  const colon = (id: string, y: number): El => t(id, null, 22.6, y, 1.6, 4.5, 7, { type: 'STATIC', text: ':', label: 'Colon' }, { align: 'left', color: CYAN_DEEP, weight: 'bold', family: 'montserrat' });
+  const value = (id: string, binding: El['binding'], y: number, h = 4.5, extra: Partial<El> = {}): El => t(id, binding, 25, y, 24, h, 7.5, { label: `${id} value`, ...extra }, { align: 'left', color: PINK_DEEP, weight: 'bold', family: 'montserrat' });
+  return {
+    front: [
+      poly('sweep', 'Magenta sweep', [[47, 0], [100, 0], [100, 100], [92, 100]], PINK, PLUM),
+      poly('band', 'Cyan band', [[30, 16], [44, 16], [100, 72], [100, 88]], CYAN, CYAN_DEEP),
+      poly('shade', 'Plum shade', [[100, 60], [100, 100], [56, 100]], PINK_DEEP, PLUM),
+      poly('foot-band', 'Cyan foot stripe', [[0, 84], [62, 70], [60, 74.5], [0, 90]], CYAN, CYAN_DEEP),
+      poly('foot', 'Magenta foot', [[0, 90], [60, 74.5], [46, 100], [0, 100]], PINK, PLUM),
+      { id: 'logo', type: 'LOGO', label: 'Logo', binding: 'tenant.logo', xMm: 3, yMm: 3, wMm: 28, hMm: 14, z: 1, font: { size: 11, weight: 'bold', color: PINK_DEEP, align: 'left', family: 'montserrat' } },
+      { id: 'photo', type: 'PHOTO', label: 'Photo', binding: 'employee.photo', xMm: 5, yMm: 19, wMm: 29, hMm: 35, z: 1 },
+      { id: 'ribbon-shadow', type: 'SHAPE', label: 'Name ribbon shadow', xMm: -2, yMm: 54.9, wMm: 50, hMm: 7.6, fill: '#d9dbe3', radius: 1.6, z: 2 },
+      { id: 'ribbon', type: 'SHAPE', label: 'Name ribbon', xMm: -2, yMm: 54.3, wMm: 50, hMm: 7.6, fill: '#ffffff', radius: 1.6, z: 2 },
+      t('name', 'employee.full_name', 2, 54.6, 43, 7, 13, { label: 'Full name', textCase: 'UPPER', z: 3 }, { color: PINK_DEEP, weight: 'bold', family: 'montserrat' }),
+      poly('tab', 'Designation tab', [[0, 0], [100, 0], [86, 100], [0, 100]], PINK, PINK_DEEP, 2, [0, 63, 40, 6.2]),
+      t('designation', 'employee.designation', 3, 63, 29, 6.2, 7.5, { label: 'Designation', textCase: 'UPPER', z: 3 }, { color: '#ffffff', weight: 'bold', align: 'left', family: 'montserrat' }),
+      t('code', 'employee.emp_code', 3, 70, 30, 4, 7, { text: 'ID  ', label: 'Employee ID', z: 3 }, { color: PLUM, weight: 'bold', align: 'left', family: 'montserrat' }),
+      { id: 'qr', type: 'QR', label: 'QR code', binding: 'qr.verify_url', qrStyle: 'BRANDED', xMm: 36.5, yMm: 67, wMm: 15.5, hMm: 15.5, z: 3 },
+    ],
+    back: [
+      poly('top-sweep', 'Magenta corner', [[66, 0], [100, 0], [100, 30]], PINK, PLUM),
+      poly('top-band', 'Cyan corner band', [[52, 0], [60, 0], [100, 40], [100, 48]], CYAN, CYAN_DEEP),
+      { id: 'logo', type: 'LOGO', label: 'Logo', binding: 'tenant.logo', xMm: 3, yMm: 4, wMm: 27, hMm: 13, z: 1, font: { size: 11, weight: 'bold', color: PINK_DEEP, align: 'left', family: 'montserrat' } },
+      label('l-blood', 'BLOOD', 22),
+      colon('c-blood', 22),
+      value('blood', 'employee.blood_group', 22),
+      label('l-dob', 'D.O.B', 27.5),
+      colon('c-dob', 27.5),
+      value('dob', 'employee.dob', 27.5),
+      label('l-address', 'ADDRESS', 33),
+      colon('c-address', 33),
+      value('address', 'employee.address', 33, 11, { valign: 'TOP', textCase: 'UPPER' }),
+      label('l-mobile', 'MOBILE NO', 45),
+      colon('c-mobile', 45),
+      value('mobile', 'employee.mobile', 45),
+      label('l-code', 'EMPLOYEE ID', 50.5),
+      colon('c-code', 50.5),
+      value('code', 'employee.emp_code', 50.5),
+      t('emergency', 'settings.emergency_line', 4, 56.5, 46, 4, 6.5, { text: 'Emergency: ', label: 'Emergency contact' }, { align: 'left', color: PLUM, family: 'montserrat' }),
+      poly('foot-band', 'Cyan stripe', [[0, 76], [100, 66], [100, 71], [0, 81]], CYAN, CYAN_DEEP),
+      poly('foot', 'Magenta band', [[0, 81], [100, 71], [100, 100], [0, 100]], PINK, PLUM),
+      t('company', 'tenant.name', 3, 70.5, 47.98, 5, 9, { label: 'Company name', textCase: 'UPPER', z: 1 }, { color: '#ffffff', weight: 'bold', family: 'montserrat' }),
+      t('company-address', 'tenant.address', 4, 75.5, 45.98, 8, 6.5, { label: 'Company address', textCase: 'UPPER', z: 1 }, { color: '#ffffff', family: 'montserrat' }),
     ],
   };
 }

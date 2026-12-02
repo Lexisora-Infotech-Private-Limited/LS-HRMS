@@ -181,7 +181,19 @@ export class PayslipService {
     const saved = await this.settings.get<StoredPayslipTemplates | null>(TEMPLATES_KEY, null);
     // Designs saved before an option existed lack its field; parsing fills the default so editing and the PDF never meet a missing one.
     if (saved?.items?.length) return { items: saved.items.map((t) => ({ ...t, design: payslipCanvasSchema.safeParse(t.design).data ?? t.design })), defaultId: saved.defaultId, byStructure: saved.byStructure ?? {} };
-    // First use: the design the company already had becomes "Default", next to the branded starter.
+    // A company that never saved any design starts on the Premium layout (Classic and Branded stay one click away).
+    if ((await this.settings.get<unknown>(OLD_TEMPLATE_KEY, null)) == null) {
+      return {
+        items: [
+          { id: 'default', name: 'Premium', design: payslipCanvasPreset('PREMIUM') },
+          { id: 'classic', name: 'Classic', design: payslipCanvasPreset('CLASSIC') },
+          { id: 'branded', name: 'Branded summary', design: payslipCanvasPreset('BRANDED') },
+        ],
+        defaultId: 'default',
+        byStructure: {},
+      };
+    }
+    // First use with an older saved design: that design becomes "Default", next to the branded starter.
     const t = await this.oldTemplate();
     const design: PayslipCanvas = 'elements' in t ? t : 'blocks' in t ? canvasFromBlockDesign(t) : { ...payslipCanvasPreset(t.layout, t.accentColor), logoMode: t.logoMode, customLogo: t.customLogo };
     return { items: [{ id: 'default', name: 'Default', design }, { id: 'branded', name: 'Branded summary', design: payslipCanvasPreset('BRANDED') }], defaultId: 'default', byStructure: {} };

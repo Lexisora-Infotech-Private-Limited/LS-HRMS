@@ -835,9 +835,23 @@ export const idCardElementSchema = z.object({
     })
     .optional(),
   fill: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional().nullable(),
+  /** SHAPE: second colour; the fill runs as a diagonal gradient from `fill` (top left) to `fill2` (bottom right). */
+  fill2: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional().nullable(),
+  /** SHAPE: a polygon instead of a rectangle, as points in % of the item's box (0,0 top left … 100,100 bottom right). */
+  points: z.array(z.tuple([z.number().min(-50).max(150), z.number().min(-50).max(150)])).min(3).max(12).optional().nullable(),
+  /** SHAPE (rectangle): rounded corners, mm. */
+  radius: z.number().min(0).max(20).optional().nullable(),
   z: z.number().int().default(0),
 });
 export type IdCardElement = z.infer<typeof idCardElementSchema>;
+/** Outline of a SHAPE as an SVG path in a w × h box (any unit); `r` is the corner radius in the same unit. */
+export function idCardShapePath(el: Pick<IdCardElement, 'points'>, w: number, h: number, r = 0): string {
+  const f = (n: number) => +n.toFixed(3);
+  if (el.points && el.points.length >= 3) return `M${el.points.map(([px, py]) => `${f((px / 100) * w)} ${f((py / 100) * h)}`).join('L')}Z`;
+  const k = Math.max(0, Math.min(r, w / 2, h / 2));
+  if (!k) return `M0 0H${f(w)}V${f(h)}H0Z`;
+  return `M${f(k)} 0H${f(w - k)}A${f(k)} ${f(k)} 0 0 1 ${f(w)} ${f(k)}V${f(h - k)}A${f(k)} ${f(k)} 0 0 1 ${f(w - k)} ${f(h)}H${f(k)}A${f(k)} ${f(k)} 0 0 1 0 ${f(h - k)}V${f(k)}A${f(k)} ${f(k)} 0 0 1 ${f(k)} 0Z`;
+}
 /** How a card's background picture sits on the card: FILL covers it (may crop), FIT shows it whole, STRETCH matches the card exactly; then zoom and move. */
 export const idCardBgFitSchema = z.object({
   fit: z.enum(['FILL', 'FIT', 'STRETCH']).default('FILL'),

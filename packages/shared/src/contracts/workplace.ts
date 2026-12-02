@@ -193,13 +193,32 @@ export function noticeReadLabel(r: Pick<NoticeRow, 'canManage' | 'readCount' | '
 
 // ── Feed ───────────────────────────────────────────────────────────────────
 export const FEED_EDITOR_TOOLS = ['B', 'I', 'H2', 'Link', 'Image', 'List'] as const;
+export const POLL_MAX_OPTIONS = 6;
 export const postUpsertSchema = z.object({
   title: z.string().trim().min(1, 'Title is required').max(150),
-  kind: z.enum(['BLOG', 'MILESTONE', 'UPDATE']).default('BLOG'),
+  kind: z.enum(['BLOG', 'MILESTONE', 'UPDATE', 'POLL']).default('BLOG'),
   bodyHtml: z.string().max(100_000).default(''),
   coverFileId: z.string().optional().nullable(),
   action: z.enum(['draft', 'publish', 'submit']).default('draft'),
+  /** POLL only: the choices (2–6 when publishing). Ignored once people have voted. */
+  pollOptions: z.array(z.string().trim().max(100)).max(POLL_MAX_OPTIONS).optional(),
+  /** POLL only: ISO date-time when voting closes (null = open). */
+  pollClosesAt: z.string().datetime({ offset: true }).optional().nullable(),
 });
+/** Emoji reactions besides Like (❤️ is the existing like). */
+export const FEED_REACTIONS = ['CLAP', 'CELEBRATE', 'INSIGHT'] as const;
+export type FeedReaction = (typeof FEED_REACTIONS)[number];
+export const FEED_REACTION_EMOJI: Record<FeedReaction, string> = { CLAP: '👏', CELEBRATE: '🎉', INSIGHT: '💡' };
+export const FEED_REACTION_LABEL: Record<FeedReaction, string> = { CLAP: 'Applaud', CELEBRATE: 'Celebrate', INSIGHT: 'Insightful' };
+export const pollVoteSchema = z.object({ optionId: z.string().min(1) });
+export type FeedPoll = {
+  options: { id: string; label: string; votes: number }[];
+  totalVotes: number;
+  /** The option I voted for (null = not voted). */
+  myVote: string | null;
+  closesAt: string | null;
+  closed: boolean;
+};
 export type PostUpsertInput = z.infer<typeof postUpsertSchema>;
 export const postCommentSchema = z.object({
   body: z.string().trim().min(1, 'Write a comment').max(2000),
@@ -218,6 +237,13 @@ export type FeedPost = {
   pinned: boolean;
   likeCount: number;
   liked: boolean;
+  /** Counts of 👏 🎉 💡 (zero when none). */
+  reactions: Record<FeedReaction, number>;
+  myReactions: FeedReaction[];
+  /** POLL posts only. */
+  poll: FeedPoll | null;
+  /** WELCOME posts: the new joiner. */
+  welcome: { employeeId: string; name: string; designation: string | null; department: string | null } | null;
   commentCount: number;
   certificateId: string | null;
   canModerate: boolean;
@@ -232,8 +258,8 @@ export type FeedSidebar = {
   /** Kudos given since Monday 00:00 IST (calendar week). */
   kudosThisWeek: { id: string; text: string }[];
 };
-export const FEED_KINDS = ['BLOG', 'MILESTONE', 'UPDATE', 'EOTM', 'KUDOS'] as const;
-export const FEED_KIND_LABEL: Record<(typeof FEED_KINDS)[number], string> = { BLOG: 'Blog', MILESTONE: 'Milestone', UPDATE: 'Update', EOTM: 'EOTM', KUDOS: 'Kudos' };
+export const FEED_KINDS = ['BLOG', 'MILESTONE', 'UPDATE', 'EOTM', 'KUDOS', 'POLL', 'WELCOME'] as const;
+export const FEED_KIND_LABEL: Record<(typeof FEED_KINDS)[number], string> = { BLOG: 'Blog', MILESTONE: 'Milestone', UPDATE: 'Update', EOTM: 'EOTM', KUDOS: 'Kudos', POLL: 'Poll', WELCOME: 'Welcome' };
 export const feedListQuery = z.object({
   kind: z.enum(FEED_KINDS).optional(),
   page: z.coerce.number().int().min(1).default(1),

@@ -358,11 +358,113 @@ const brandedPreset = (): PayslipCanvas => {
   ]), 'ROBOTO');
 };
 
-export const PAYSLIP_CANVAS_PRESETS = ['CLASSIC', 'SUMMARY_CARD', 'BRANDED'] as const;
+// Premium: the app's cobalt and navy. Navy net-pay hero card beside an employee card, an attendance strip, a cobalt-headed
+// earnings | deductions panel with a totals band, a net-payable bar, notes with a signatory, and a navy footer band.
+const COBALT = '#0047ab';
+const MIDNIGHT = '#0a2556';
+const INK = '#111827';
+const STEEL = '#4b5565';
+const ICE = '#eef3fb';
+const MIST = '#f5f8fc';
+const LINE = '#dbe1ea';
+const SKY = '#9dbbe9';
+
+const premiumPreset = (): PayslipCanvas => {
+  const ink = (size: number, extra: Record<string, unknown> = {}) => ({ size, color: INK, ...extra });
+  const steel = (size: number, extra: Record<string, unknown> = {}) => ({ size, color: STEEL, ...extra });
+  const navy = (size: number, extra: Record<string, unknown> = {}) => ({ size, color: MIDNIGHT, ...extra });
+  const band = (x: number, y: number, w: number, h: number, fill: string, radius = 0, corners = 'NONE') => ({ type: 'box', x, y, w, h, fill, border: null, radius, corners });
+  const frame = (x: number, y: number, w: number, h: number, border = LINE, radius = 10) => ({ type: 'box', x, y, w, h, fill: null, border, borderWidth: 0.8, radius });
+  const stat = (x: number, label: string, value: string) => [
+    { type: 'text', x, y: 309, w: 104, h: 10, text: label, style: steel(7, { bold: true, textCase: 'UPPER' }) },
+    { type: 'text', x, y: 321, w: 104, h: 14, text: value, fit: true, style: navy(10.5, { bold: true }) },
+  ];
+  return applyPayslipFont(canvas(COBALT, [
+    // top band + header
+    band(0, 0, 595, 8, MIDNIGHT),
+    band(0, 8, 595, 2.5, COBALT),
+    { type: 'logo', x: 40, y: 30, w: 96, h: 54 },
+    { type: 'text', x: 150, y: 34, w: 262, h: 22, text: '{{company.name}}', fit: true, style: navy(17, { bold: true }) },
+    { type: 'text', x: 150, y: 58, w: 262, h: 28, text: '{{company.address}}', style: steel(8.5) },
+    band(420, 30, 135, 56, ICE, 10, 'ALL'),
+    { type: 'text', x: 432, y: 40, w: 111, h: 10, text: 'PAYSLIP FOR THE MONTH', style: { size: 6.5, bold: true, color: COBALT } },
+    { type: 'text', x: 432, y: 55, w: 111, h: 20, text: '{{pay.period}}', fit: true, style: navy(14, { bold: true }) },
+    { type: 'line', x: 40, y: 100, w: 515, color: LINE, thickness: 0.8 },
+    // employee card
+    band(40, 116, 320, 30, MIST, 10, 'TOP'),
+    { type: 'text', x: 56, y: 126, w: 290, h: 12, text: 'EMPLOYEE DETAILS', style: navy(8.5, { bold: true }) },
+    {
+      type: 'details',
+      x: 56,
+      y: 156,
+      w: 292,
+      h: 120,
+      rows: [R('Employee Name', '{{employee.name}}'), R('Employee ID', '{{employee.code}}'), R('Designation', '{{employee.designation}}'), R('Department', '{{employee.department}}'), R('Date of Joining', '{{employee.joiningDate}}'), R('PAN', '{{employee.pan}}'), R('UAN', '{{employee.uan}}')],
+      rowHeight: 17,
+      labelWidth: 100,
+      separator: ':',
+      labelColor: STEEL,
+      style: ink(9),
+    },
+    frame(40, 116, 320, 170),
+    // net pay hero card
+    band(372, 116, 183, 170, MIDNIGHT, 10, 'ALL'),
+    { type: 'text', x: 388, y: 134, w: 152, h: 10, text: 'NET PAY', style: { size: 7.5, bold: true, color: SKY } },
+    { type: 'text', x: 388, y: 150, w: 152, h: 28, text: '{{pay.net}}', fit: true, style: { size: 20, bold: true, color: '#ffffff' } },
+    { type: 'text', x: 388, y: 180, w: 152, h: 10, text: 'Credited for {{pay.period}}', fit: true, style: { size: 7.5, color: '#cbdcf4' } },
+    { type: 'line', x: 388, y: 200, w: 151, color: '#2b4a86', thickness: 0.8 },
+    { type: 'details', x: 388, y: 210, w: 155, h: 60, rows: [R('Pay Date', '{{pay.date}}'), R('Paid Days', '{{pay.paidDays}}'), R('LOP Days', '{{pay.lopDays}}')], rowHeight: 19, labelWidth: 62, separator: ':', labelColor: SKY, style: { size: 9, color: '#ffffff' } },
+    // attendance + bank strip
+    band(40, 300, 515, 42, MIST, 10, 'ALL'),
+    ...stat(54, 'Working days', '{{pay.workingDays}}'),
+    ...stat(183, 'Paid days', '{{pay.paidDays}}'),
+    ...stat(312, 'Leave', '{{pay.leave}}'),
+    ...stat(441, 'Bank account', '{{employee.bank}}'),
+    // earnings | deductions panel
+    band(40, 358, 515, 30, COBALT, 10, 'TOP'),
+    { type: 'table', x: 40, y: 358, w: 257, h: 168, kind: 'EARNINGS', heading: 'Earnings', amountHeading: 'Amount', showTotal: false, rowHeight: 22, headerHeight: 30, cellPadding: 14, headColor: '#ffffff', lineColor: '#e8edf5', lineWidth: 0.6, style: ink(9.5) },
+    { type: 'table', x: 298, y: 358, w: 257, h: 168, kind: 'DEDUCTIONS', heading: 'Deductions', amountHeading: 'Amount', showTotal: false, rowHeight: 22, headerHeight: 30, cellPadding: 14, headColor: '#ffffff', lineColor: '#e8edf5', lineWidth: 0.6, style: ink(9.5) },
+    band(297, 388, 1, 138, LINE),
+    band(40.5, 526, 514, 30, ICE, 10, 'BOTTOM'),
+    band(297, 526, 1, 30, LINE),
+    { type: 'text', x: 54, y: 535, w: 120, h: 14, text: 'Gross Earnings', style: navy(9.5, { bold: true }) },
+    { type: 'text', x: 170, y: 535, w: 113, h: 14, text: '{{pay.gross}}', fit: true, style: navy(9.5, { bold: true, align: 'RIGHT' }) },
+    { type: 'text', x: 312, y: 535, w: 120, h: 14, text: 'Total Deductions', style: navy(9.5, { bold: true }) },
+    { type: 'text', x: 428, y: 535, w: 113, h: 14, text: '{{pay.deductions}}', fit: true, style: navy(9.5, { bold: true, align: 'RIGHT' }) },
+    frame(40, 358, 515, 198),
+    // total net payable
+    band(40, 572, 515, 52, ICE, 10, 'ALL'),
+    band(388, 572, 167, 52, COBALT, 10, 'ALL'),
+    { type: 'text', x: 56, y: 584, w: 300, h: 16, text: 'TOTAL NET PAYABLE', style: navy(11.5, { bold: true }) },
+    { type: 'text', x: 56, y: 602, w: 300, h: 12, text: 'Gross Earnings - Total Deductions', style: steel(8) },
+    { type: 'text', x: 398, y: 589, w: 145, h: 20, text: '{{pay.net}}', fit: true, style: { size: 15, bold: true, color: '#ffffff', align: 'RIGHT' } },
+    { type: 'text', x: 40, y: 636, w: 515, h: 14, text: '{{pay.netInWords}}', lead: { text: 'Amount in words:', color: COBALT, bold: true }, fit: true, style: ink(9) },
+    // notes
+    { type: 'text', x: 40, y: 658, w: 515, h: 11, text: '{{note.idle}}', style: steel(7.5) },
+    { type: 'text', x: 40, y: 670, w: 515, h: 11, text: '{{note.employer}}', style: steel(7.5) },
+    { type: 'text', x: 40, y: 682, w: 515, h: 11, text: '{{note.ytd}}', style: steel(7.5) },
+    { type: 'line', x: 40, y: 706, w: 515, color: LINE, thickness: 0.8 },
+    { type: 'text', x: 40, y: 718, w: 60, h: 14, text: 'Note', style: { size: 10, bold: true, color: COBALT } },
+    { type: 'text', x: 40, y: 734, w: 330, h: 11, text: '1.  This is a computer-generated payslip and does not require a signature.', style: steel(7.5) },
+    { type: 'text', x: 40, y: 747, w: 330, h: 11, text: '2.  For any queries about this payslip, please contact HR.', style: steel(7.5) },
+    { type: 'text', x: 40, y: 760, w: 330, h: 11, text: '3.  This is a confidential document.', style: steel(7.5) },
+    { type: 'line', x: 405, y: 752, w: 150, color: '#b8c1cf', thickness: 0.8 },
+    { type: 'text', x: 405, y: 758, w: 150, h: 12, text: 'Authorised Signatory', style: navy(8.5, { bold: true, align: 'CENTER' }) },
+    { type: 'text', x: 405, y: 771, w: 150, h: 11, text: '{{company.name}}', fit: true, style: steel(7.5, { align: 'CENTER' }) },
+    // footer band
+    band(0, 810, 595, 32, MIDNIGHT),
+    band(0, 810, 595, 2, COBALT),
+    { type: 'text', x: 40, y: 822, w: 300, h: 10, text: 'Confidential · {{company.name}}', fit: true, style: { size: 7.5, color: SKY } },
+    { type: 'text', x: 355, y: 822, w: 200, h: 10, text: 'Payslip · {{pay.period}}', style: { size: 7.5, color: SKY, align: 'RIGHT' } },
+  ]), 'ROBOTO');
+};
+
+export const PAYSLIP_CANVAS_PRESETS = ['PREMIUM', 'CLASSIC', 'SUMMARY_CARD', 'BRANDED'] as const;
 export type PayslipCanvasPreset = (typeof PAYSLIP_CANVAS_PRESETS)[number];
-export const PAYSLIP_CANVAS_PRESET_LABELS: Record<PayslipCanvasPreset, string> = { CLASSIC: 'Classic', SUMMARY_CARD: 'Summary card', BRANDED: 'Branded summary' };
-/** BRANDED has its own pink and teal colours; the accent only colours the other two. */
-export const payslipCanvasPreset = (layout: PayslipCanvasPreset, accent = '#b68235'): PayslipCanvas => (layout === 'BRANDED' ? brandedPreset() : layout === 'SUMMARY_CARD' ? summaryPreset(accent) : classicPreset(accent));
+export const PAYSLIP_CANVAS_PRESET_LABELS: Record<PayslipCanvasPreset, string> = { PREMIUM: 'Premium', CLASSIC: 'Classic', SUMMARY_CARD: 'Summary card', BRANDED: 'Branded summary' };
+/** BRANDED and PREMIUM have their own colours; the accent only colours the other two. */
+export const payslipCanvasPreset = (layout: PayslipCanvasPreset, accent = '#b68235'): PayslipCanvas =>
+  layout === 'PREMIUM' ? premiumPreset() : layout === 'BRANDED' ? brandedPreset() : layout === 'SUMMARY_CARD' ? summaryPreset(accent) : classicPreset(accent);
 export const DEFAULT_PAYSLIP_CANVAS: PayslipCanvas = classicPreset('#b68235');
 
 // ── Saved payslip templates: a company keeps several named designs, picks a default, and sets one per salary structure ──

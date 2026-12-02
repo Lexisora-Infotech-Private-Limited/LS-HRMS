@@ -6,6 +6,7 @@ import { useCan, useMe } from '@/lib/auth';
 import { useAction } from '@/lib/query';
 import { onRealtime } from '@/lib/socket';
 import { ErrorBlock, Loading, Modal, Tag } from '@/components/ui';
+import { Icon, IconTile } from '@/components/icons';
 import { FormModal, type FieldDef } from '@/components/form';
 import { opts, useLookups } from '@/components/lookups';
 import { PunchCard } from '@/modules/time/punch';
@@ -45,86 +46,145 @@ export default function DashboardPage() {
   // A section the server couldn't load in time: say so (with Retry) instead of "empty" (L2).
   const failed = new Set(data?.failed ?? []);
   const couldNotLoad = (what: string) => (
-    <div className="list-row faint">
-      <span>Couldn’t load {what} right now.</span>
+    <div className="db-muted">
+      Couldn’t load {what} right now.{' '}
       <button className="wp-link" onClick={() => void refetch()}>Retry</button>
     </div>
   );
+  const role = g?.title || me.title;
 
   return (
-    <div data-screen-label="Dashboard" className="stack" style={{ gap: 22 }}>
-      <div className="row-between" style={{ alignItems: 'flex-end', gap: 16 }}>
-        <div>
-          <div className="kicker">{g?.kicker}</div>
-          <h2 style={{ margin: '4px 0 0' }}>
-            Good {dayPart}, {g?.firstName || me.firstName}
-          </h2>
+    <div data-screen-label="Dashboard" className="db">
+      <section className="db-hero">
+        <HeroArt />
+        <div className="db-hero-main">
+          <div>
+            <span className="db-date">
+              <Icon name="calendar" size={13} />
+              {g?.kicker}
+            </span>
+            <h2>
+              Good {dayPart}, {g?.firstName || me.firstName}
+            </h2>
+          </div>
+          {role && (
+            <span className="db-role">
+              <span className="db-role-ic">
+                <Icon name="briefcase" size={14} />
+              </span>
+              {role}
+            </span>
+          )}
         </div>
-        <div className="muted" style={{ fontSize: 13 }}>
-          {g?.title || me.title}
-        </div>
-      </div>
+        {data?.quote && (
+          <div className="db-quote">
+            <span className="db-quote-label">
+              <Icon name="sparkle" size={13} />
+              Thought of the day
+            </span>
+            <blockquote>
+              <span className="db-qm" aria-hidden="true">“</span>
+              <span className="db-quote-text">{data.quote.text}</span>
+              {data.quote.author && <span className="db-quote-author">— {data.quote.author}</span>}
+            </blockquote>
+          </div>
+        )}
+      </section>
 
-      {data?.quote && (
-        <div className="wp-quote">
-          <span className="wp-quote-label">Thought of the day</span>
-          <span className="wp-quote-text">
-            {data.quote.text}
-            {data.quote.author && <span className="wp-quote-author"> — {data.quote.author}</span>}
-          </span>
-        </div>
-      )}
-
-      <div className="wp-cards">
+      <div className="db-top">
         <PunchCard />
         <LeaveBalanceCard />
         <TodoCard todos={data?.todos ?? []} more={data?.todosMore ?? 0} failed={failed.has('todos')} onRetry={() => void refetch()} />
         {data?.approvals && <ApprovalsCard rows={data.approvals} />}
       </div>
 
-      <div className="grid-2-1">
-        <div className="stack" style={{ gap: 10 }}>
-          <div className="row-between">
-            <h4 style={{ margin: 0 }}>Announcements</h4>
-            <button className="wp-link" onClick={() => nav('/notices')}>
-              Notice board
-            </button>
-          </div>
-          {(data?.announcements ?? []).map((a) => (
-            <div key={a.id} className="wp-ann" role="button" tabIndex={0} onClick={() => setOpenNotice(a.id)} onKeyDown={(e) => e.key === 'Enter' && setOpenNotice(a.id)}>
-              <span style={{ alignSelf: 'flex-start' }}>
-                <Tag tone={a.scope === 'Global' ? 'accent' : 'outline'}>{a.scope}</Tag>
-              </span>
-              <div className="grow">
-                <div className="wp-ann-title">
-                  {a.title}
-                  {!a.read && <span className="wp-dot" title="New" />}
-                </div>
-                <div className="wp-ann-body">{a.body}</div>
+      <div className="db-low">
+        <div className="db-col">
+          <section className="db-card db-party band-teal">
+            <div className="db-h">
+              <IconTile name="cake" size={32} />
+              <h3>Birthdays &amp; events</h3>
+              <div className="db-h-end">
+                <button className="db-pill-link" onClick={() => nav('/notices?tab=events')}>
+                  See all
+                  <Icon name="arrowRight" size={13} />
+                </button>
               </div>
-              <span className="wp-ann-date">{a.date}</span>
             </div>
-          ))}
-          {data && !data.announcements?.length && (failed.has('announcements') ? couldNotLoad('announcements') : <div className="list-row faint">No announcements right now.</div>)}
-        </div>
-        <div className="stack" style={{ gap: 10 }}>
-          <div className="row-between">
-            <h4 style={{ margin: 0 }}>Birthdays &amp; events</h4>
-            <button className="wp-link" onClick={() => nav('/notices?tab=events')}>
-              See all
-            </button>
-          </div>
-          {(data?.events ?? []).map((e) => (
-            <div key={e.id} className="list-row">
-              <span>{e.what}</span>
-              <span className="faint" style={{ whiteSpace: 'nowrap' }}>
-                {e.when}
-              </span>
-            </div>
-          ))}
-          {data && !data.events?.length && (failed.has('events') ? couldNotLoad('events') : <div className="list-row faint">Nothing coming up this week.</div>)}
+            {!!data?.events?.length && (
+              <ul className="db-events">
+                {data.events.map((e) => (
+                  <li key={e.id} className="db-event">
+                    <span className={`db-event-ic k-${e.kind.toLowerCase()}`}>
+                      <Icon name={e.kind === 'BIRTHDAY' ? 'cake' : e.kind === 'ANNIVERSARY' ? 'award' : 'calendar'} size={17} />
+                    </span>
+                    <span className="db-event-what">{e.what}</span>
+                    <span className="db-event-when">{e.when}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {data && !data.events?.length &&
+              (failed.has('events') ? (
+                couldNotLoad('events')
+              ) : (
+                <div className="db-empty-party">
+                  <PartyCake />
+                  <span>Nothing coming up this week.</span>
+                </div>
+              ))}
+          </section>
           <LeaveHistoryList />
         </div>
+
+        <section className="db-card db-ann-card">
+          <div className="db-h">
+            <IconTile name="megaphone" size={32} />
+            <h3>Announcements</h3>
+            <div className="db-h-end">
+              <button className="db-pill-link" onClick={() => nav('/notices')}>
+                Notice board
+                <Icon name="arrowRight" size={13} />
+              </button>
+            </div>
+          </div>
+          {!!data?.announcements?.length && (
+            <div className="db-anns">
+              {data.announcements.map((a) => (
+                <article
+                  key={a.id}
+                  className={`db-ann${a.read ? '' : ' unread'}`}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => setOpenNotice(a.id)}
+                  onKeyDown={(e) => e.key === 'Enter' && setOpenNotice(a.id)}
+                >
+                  <span className="db-ann-av" aria-hidden="true">
+                    <Icon name={a.scope === 'Team' ? 'users' : 'globe'} size={21} />
+                  </span>
+                  <div className="db-ann-main">
+                    <div className="db-ann-meta">
+                      <Tag tone={a.scope === 'Global' ? 'accent' : 'outline'}>{a.scope}</Tag>
+                      <span className="db-ann-date">
+                        <Icon name="calendar" size={13} />
+                        {a.date}
+                      </span>
+                    </div>
+                    <h4 className="db-ann-title">
+                      {a.title}
+                      {!a.read && <span className="wp-dot" title="New" />}
+                    </h4>
+                    <p className="db-ann-body">{a.body}</p>
+                  </div>
+                  <span className="db-go" aria-hidden="true">
+                    <Icon name="arrowRight" size={14} />
+                  </span>
+                </article>
+              ))}
+            </div>
+          )}
+          {data && !data.announcements?.length && (failed.has('announcements') ? couldNotLoad('announcements') : <div className="db-muted">No announcements right now.</div>)}
+        </section>
       </div>
 
       {openNotice && (
@@ -159,79 +219,120 @@ function TodoCard({ todos, more, failed = false, onRetry }: { todos: DashboardTo
     return () => window.removeEventListener('click', close);
   }, [menu]);
 
+  // The card shows the first three; the rest are counted in "+N more" (opens the full list).
+  const shown = todos.slice(0, TODOS_ON_CARD);
+  const extra = more + Math.max(0, todos.length - TODOS_ON_CARD);
+
   return (
-    <div className="card">
-      <div className="card-kicker">Pending to-do</div>
-      {todos.map((t) => (
-        <TodoLine key={t.id} t={t} onDone={() => complete.mutate(t.id)} busy={complete.isPending && complete.variables === t.id} onOpen={() => t.link && nav(t.link)} />
-      ))}
+    <section className="db-card db-glow band-teal">
+      <div className="db-h">
+        <IconTile name="listChecks" size={32} />
+        <h3>Pending to-do</h3>
+      </div>
+      {!!shown.length && (
+        <ul className="db-tasks">
+          {shown.map((t) => (
+            <DashTask key={t.id} t={t} onDone={() => complete.mutate(t.id)} busy={complete.isPending && complete.variables === t.id} onOpen={() => t.link && nav(t.link)} />
+          ))}
+        </ul>
+      )}
       {!todos.length &&
         (failed ? (
-          <div className="wp-muted-card">
+          <div className="db-muted">
             Couldn’t load your to-dos right now.{' '}
             <button className="wp-link" onClick={onRetry}>Retry</button>
           </div>
         ) : (
-          <div className="wp-muted-card">You’re all caught up.</div>
+          <div className="db-muted">You’re all caught up.</div>
         ))}
-      {more > 0 && (
-        <button className="wp-link" style={{ alignSelf: 'flex-start' }} onClick={() => setAll(true)}>
-          +{more} more
-        </button>
-      )}
-      <div className="wp-menu-anchor">
-        <button
-          className="btn btn-ghost"
-          aria-haspopup="menu"
-          aria-expanded={menu}
-          onClick={(e) => {
-            e.stopPropagation();
-            setMenu((m) => !m);
-          }}
-        >
-          Add task
-        </button>
-        {menu && (
-          <div className="menu" role="menu">
-            <button role="menuitem" onClick={() => setAdd('todo')}>
-              Personal to-do
-            </button>
-            {can('tasks.manage') && (
-              <button role="menuitem" onClick={() => setAdd('task')}>
-                Board task
-              </button>
-            )}
-            <button role="menuitem" onClick={() => setAll(true)}>
-              View all to-dos
-            </button>
-          </div>
+      <div className="db-foot">
+        {extra > 0 ? (
+          <button className="db-more" onClick={() => setAll(true)}>
+            +{extra} more
+            <Icon name="arrowRight" size={13} />
+          </button>
+        ) : (
+          <span />
         )}
+        <div className="wp-menu-anchor">
+          <button
+            className="btn btn-soft"
+            aria-haspopup="menu"
+            aria-expanded={menu}
+            onClick={(e) => {
+              e.stopPropagation();
+              setMenu((m) => !m);
+            }}
+          >
+            <Icon name="plus" size={16} />
+            Add task
+          </button>
+          {menu && (
+            <div className="menu pmenu" role="menu" style={{ left: 'auto', right: 0, top: 'auto', bottom: 'calc(100% + 8px)' }}>
+              <button role="menuitem" onClick={() => setAdd('todo')}>
+                <span className="pmenu-ic" aria-hidden="true">
+                  <Icon name="user" size={16} />
+                </span>
+                Personal to-do
+              </button>
+              {can('tasks.manage') && (
+                <button role="menuitem" onClick={() => setAdd('task')}>
+                  <span className="pmenu-ic" aria-hidden="true">
+                    <Icon name="kanban" size={16} />
+                  </span>
+                  Board task
+                </button>
+              )}
+              <div className="pmenu-sep" aria-hidden="true" />
+              <button role="menuitem" onClick={() => setAll(true)}>
+                <span className="pmenu-ic" aria-hidden="true">
+                  <Icon name="listChecks" size={16} />
+                </span>
+                View all to-dos
+              </button>
+            </div>
+          )}
+        </div>
       </div>
       {add === 'todo' && <PersonalTodoModal onClose={() => setAdd(null)} />}
       {add === 'task' && <BoardTaskModal onClose={() => setAdd(null)} />}
       {all && <AllTodosModal onClose={() => setAll(false)} onAdd={() => setAdd('todo')} />}
-    </div>
+    </section>
   );
 }
 
-function TodoLine({ t, onDone, onOpen, busy }: { t: DashboardTodo; onDone: () => void; onOpen: () => void; busy?: boolean }) {
+const TODOS_ON_CARD = 3;
+
+/** A to-do on the dashboard card: round check, text, due pill, arrow when it links somewhere. */
+function DashTask({ t, onDone, onOpen, busy }: { t: DashboardTodo; onDone: () => void; onOpen: () => void; busy?: boolean }) {
   return (
-    <div className="wp-todo">
+    <li className={`db-task${t.link ? ' link' : ''}`} onClick={t.link ? onOpen : undefined}>
       <button
         type="button"
-        className="wp-box"
+        className="db-check"
         role="checkbox"
         aria-checked={false}
         aria-label={t.checkable ? `Mark “${t.text}” done` : 'Clears automatically when done'}
         title={t.checkable ? 'Mark done' : 'Clears automatically when done'}
         disabled={!t.checkable || busy}
-        onClick={onDone}
+        onClick={(e) => {
+          e.stopPropagation();
+          onDone();
+        }}
       />
-      <span className={`wp-todo-text${t.link ? ' link' : ''}`} onClick={t.link ? onOpen : undefined}>
-        {t.text}
-      </span>
-      <Tag tone={t.overdue ? 'danger' : 'neutral'}>{t.due}</Tag>
-    </div>
+      <div className="db-task-main">
+        <div className="db-task-text">{t.text}</div>
+        <span className={`db-due${t.overdue ? ' overdue' : ''}`}>
+          <i aria-hidden="true" />
+          {t.due}
+        </span>
+      </div>
+      {t.link && (
+        <span className="db-go" aria-hidden="true">
+          <Icon name="arrowRight" size={14} />
+        </span>
+      )}
+    </li>
   );
 }
 
@@ -248,7 +349,12 @@ function PersonalTodoModal({ onClose, todo }: { onClose: () => void; todo?: Pers
   );
   return (
     <FormModal
-      title={todo ? 'Edit to-do' : 'Add personal to-do'}
+      title={
+        <>
+          <IconTile name={todo ? 'pen' : 'user'} size={34} />
+          <span>{todo ? 'Edit to-do' : 'Add personal to-do'}</span>
+        </>
+      }
       fields={TODO_FIELDS}
       initial={todo ? { title: todo.title, dueDate: todo.dueDate ?? '', note: todo.note ?? '' } : undefined}
       submitLabel={todo ? 'Save' : 'Add to-do'}
@@ -279,7 +385,13 @@ function BoardTaskModal({ onClose }: { onClose: () => void }) {
   if (lk.isLoading) return null;
   return (
     <FormModal
-      title="Add task"
+      title={
+        <>
+          <IconTile name="kanban" size={34} />
+          <span>Add task</span>
+        </>
+      }
+      wide
       fields={fields}
       submitLabel="Add task"
       initial={{ assigneeEmployeeId: me.employeeId ?? '' }}
@@ -301,7 +413,12 @@ function AllTodosModal({ onClose, onAdd }: { onClose: () => void; onAdd: () => v
   const personal = data?.personal ?? [];
   return (
     <Modal
-      title="Pending to-do"
+      title={
+        <>
+          <IconTile name="listChecks" size={34} />
+          <span>Pending to-do</span>
+        </>
+      }
       onClose={onClose}
       wide
       actions={
@@ -314,6 +431,7 @@ function AllTodosModal({ onClose, onAdd }: { onClose: () => void; onAdd: () => v
               onAdd();
             }}
           >
+            <Icon name="plus" size={16} />
             Add personal to-do
           </button>
         </>
@@ -321,53 +439,78 @@ function AllTodosModal({ onClose, onAdd }: { onClose: () => void; onAdd: () => v
     >
       {isLoading && <Loading />}
       {data && (
-        <div className="stack" style={{ gap: 14 }}>
-          <div>
-            <div className="eyebrow" style={{ marginBottom: 4 }}>From your work · clears automatically</div>
-            {others.map((t) => (
-              <TodoLine
-                key={t.id}
-                t={t}
-                onDone={() => undefined}
-                onOpen={() => {
-                  onClose();
-                  if (t.link) nav(t.link);
-                }}
-              />
-            ))}
-            {!others.length && <div className="wp-muted-card">Nothing waiting on you.</div>}
-          </div>
-          <div>
-            <div className="eyebrow" style={{ marginBottom: 4 }}>Personal · only you can see these</div>
-            {personal.map((p) => (
-              <div key={p.id} className="wp-todo">
-                <button
-                  type="button"
-                  className={`wp-box${p.completedAt ? ' done' : ''}`}
-                  role="checkbox"
-                  aria-checked={!!p.completedAt}
-                  aria-label={p.completedAt ? 'Reopen' : 'Mark done'}
-                  onClick={() => (p.completedAt ? reopen.mutate(p.id) : complete.mutate(p.id))}
-                >
-                  {p.completedAt ? '✓' : ''}
-                </button>
-                <span className={`wp-todo-text${p.completedAt ? ' wp-strike' : ''}`}>
-                  {p.title}
-                  {p.note && <span className="faint"> · {p.note}</span>}
-                </span>
-                <Tag tone={p.overdue ? 'danger' : 'neutral'}>{p.completedAt ? 'Done' : p.due}</Tag>
-                {!p.completedAt && (
-                  <button className="btn btn-ghost btn-sm" onClick={() => setEdit(p)}>
-                    Edit
-                  </button>
-                )}
-                <button className="btn btn-ghost btn-sm" onClick={() => remove.mutate(p.id)} aria-label={`Delete ${p.title}`}>
-                  Delete
-                </button>
-              </div>
-            ))}
-            {!personal.length && <div className="wp-muted-card">No personal to-dos. Add one for anything you want to remember.</div>}
-          </div>
+        <div className="db-all">
+          <section className="db-all-sec">
+            <div className="db-all-h">
+              <span className="db-all-ic" aria-hidden="true">
+                <Icon name="briefcase" size={16} />
+              </span>
+              <span>From your work · clears automatically</span>
+              <span className="db-all-n">{others.length}</span>
+            </div>
+            {!!others.length && (
+              <ul className="db-tasks">
+                {others.map((t) => (
+                  <DashTask
+                    key={t.id}
+                    t={t}
+                    onDone={() => undefined}
+                    onOpen={() => {
+                      onClose();
+                      if (t.link) nav(t.link);
+                    }}
+                  />
+                ))}
+              </ul>
+            )}
+            {!others.length && <div className="db-muted">Nothing waiting on you.</div>}
+          </section>
+          <section className="db-all-sec personal">
+            <div className="db-all-h">
+              <span className="db-all-ic" aria-hidden="true">
+                <Icon name="lock" size={16} />
+              </span>
+              <span>Personal · only you can see these</span>
+              <span className="db-all-n">{personal.length}</span>
+            </div>
+            {!!personal.length && (
+              <ul className="db-tasks">
+                {personal.map((p) => (
+                  <li key={p.id} className={`db-task${p.completedAt ? ' is-done' : ''}`}>
+                    <button
+                      type="button"
+                      className={`db-check${p.completedAt ? ' done' : ''}`}
+                      role="checkbox"
+                      aria-checked={!!p.completedAt}
+                      aria-label={p.completedAt ? 'Reopen' : 'Mark done'}
+                      onClick={() => (p.completedAt ? reopen.mutate(p.id) : complete.mutate(p.id))}
+                    />
+                    <div className="db-task-main">
+                      <div className={`db-task-text${p.completedAt ? ' wp-strike' : ''}`}>
+                        {p.title}
+                        {p.note && <span className="faint"> · {p.note}</span>}
+                      </div>
+                      <span className={`db-due${p.completedAt ? ' done' : p.overdue ? ' overdue' : ''}`}>
+                        <i aria-hidden="true" />
+                        {p.completedAt ? 'Done' : p.due}
+                      </span>
+                    </div>
+                    <span className="db-task-acts">
+                      {!p.completedAt && (
+                        <button className="db-icon-btn" onClick={() => setEdit(p)} aria-label={`Edit ${p.title}`} title="Edit">
+                          <Icon name="pen" size={14} />
+                        </button>
+                      )}
+                      <button className="db-icon-btn danger" onClick={() => remove.mutate(p.id)} aria-label={`Delete ${p.title}`} title="Delete">
+                        <Icon name="xCircle" size={15} />
+                      </button>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {!personal.length && <div className="db-muted">No personal to-dos. Add one for anything you want to remember.</div>}
+          </section>
         </div>
       )}
       {edit && <PersonalTodoModal todo={edit} onClose={() => setEdit(null)} />}
@@ -381,17 +524,90 @@ function ApprovalsCard({ rows }: { rows: { key: string; label: string; count: nu
   const nav = useNavigate();
   const target = rows.find((r) => r.count > 0) ?? rows[0];
   return (
-    <div className="card">
-      <div className="card-kicker">Awaiting your approval</div>
-      {rows.map((r) => (
-        <div key={r.key} className="kv-row" style={{ cursor: 'pointer' }} onClick={() => nav(r.link)}>
-          <span>{r.label}</span>
-          <span className="tnum">{r.count}</span>
-        </div>
-      ))}
-      <button className="btn btn-ghost" style={{ alignSelf: 'flex-start' }} disabled={!target} onClick={() => target && nav(target.link)}>
+    <section className="db-card db-glow">
+      <div className="db-h">
+        <IconTile name="checkCircle" size={32} />
+        <h3>Awaiting your approval</h3>
+      </div>
+      <div className="stack" style={{ gap: 8 }}>
+        {rows.map((r) => (
+          <div key={r.key} className="db-appr" onClick={() => nav(r.link)}>
+            <span>{r.label}</span>
+            <b>{r.count}</b>
+          </div>
+        ))}
+      </div>
+      <button className="btn btn-soft db-wide" disabled={!target} onClick={() => target && nav(target.link)}>
+        <Icon name="arrowRight" size={16} />
         Review now
       </button>
-    </div>
+    </section>
+  );
+}
+
+// ── Decoration ─────────────────────────────────────────────────────────────
+
+/** Faint rings and dots in the hero's corner (accent tint via currentColor). */
+function HeroArt() {
+  return (
+    <svg className="db-hero-art" viewBox="0 0 300 240" aria-hidden="true">
+      <g fill="none" stroke="currentColor" strokeWidth="1.2">
+        <circle cx="210" cy="90" r="46" />
+        <circle cx="210" cy="90" r="80" />
+        <circle cx="210" cy="90" r="114" strokeDasharray="3 6" />
+      </g>
+      <g fill="currentColor">
+        {Array.from({ length: 30 }, (_, k) => (
+          <circle key={k} cx={80 + (k % 6) * 16} cy={150 + Math.floor(k / 6) * 14} r="1.4" />
+        ))}
+      </g>
+    </svg>
+  );
+}
+
+/** Empty "Birthdays & events": a layered cake with small floating balloons. */
+function PartyCake() {
+  return (
+    <svg viewBox="0 0 150 120" aria-hidden="true">
+      <g className="db-balloon">
+        <path d="M22 46q4 18-2 40" stroke="#f9a8d4" strokeWidth="1.3" fill="none" />
+        <ellipse cx="22" cy="30" rx="11" ry="13.5" fill="#f472b6" />
+        <path d="M19.5 43h5l-2.5 3.5z" fill="#f472b6" />
+        <ellipse cx="18" cy="25" rx="3" ry="4.5" fill="#fff" opacity=".5" />
+      </g>
+      <g className="db-balloon b2">
+        <path d="M128 40q-5 18 0 44" stroke="#fcd34d" strokeWidth="1.3" fill="none" />
+        <ellipse cx="128" cy="25" rx="10" ry="12.5" fill="#fbbf24" />
+        <path d="M125.5 37h5l-2.5 3.5z" fill="#fbbf24" />
+        <ellipse cx="124.5" cy="20" rx="2.8" ry="4" fill="#fff" opacity=".55" />
+      </g>
+      <g className="db-balloon b3">
+        <path d="M112 56q3 14-3 30" stroke="#c4b5fd" strokeWidth="1.2" fill="none" />
+        <ellipse cx="112" cy="45" rx="7.5" ry="9.5" fill="#a78bfa" />
+        <path d="M110 54h4l-2 3z" fill="#a78bfa" />
+        <ellipse cx="109.5" cy="41.5" rx="2" ry="3" fill="#fff" opacity=".5" />
+      </g>
+      <g className="db-balloon b2">
+        <path d="M38 62q-3 12 2 26" stroke="#93c5fd" strokeWidth="1.1" fill="none" />
+        <ellipse cx="38" cy="53" rx="6.5" ry="8" fill="#60a5fa" />
+        <path d="M36.3 60.5h3.4l-1.7 2.6z" fill="#60a5fa" />
+      </g>
+      <ellipse cx="75" cy="111" rx="42" ry="5" fill="#e2e8f0" />
+      <rect x="45" y="82" width="60" height="28" rx="7" fill="#f9a8d4" />
+      <path d="M45 89c0-4 3-7 7-7h46c4 0 7 3 7 7v2c-3 0-3 5-6 5s-3-4-6-4-3 6-6 6-3-6-6-6-3 4-6 4-3-5-6-5-3 6-6 6-3-5-6-5-3 3-6 3z" fill="#fff" />
+      <rect x="54" y="100" width="4" height="1.8" rx=".9" fill="#60a5fa" transform="rotate(-25 56 101)" />
+      <rect x="68" y="103" width="4" height="1.8" rx=".9" fill="#fbbf24" transform="rotate(20 70 104)" />
+      <rect x="82" y="99" width="4" height="1.8" rx=".9" fill="#34d399" transform="rotate(-15 84 100)" />
+      <rect x="94" y="104" width="4" height="1.8" rx=".9" fill="#a78bfa" transform="rotate(30 96 105)" />
+      <rect x="55" y="62" width="40" height="20" rx="5" fill="#a78bfa" />
+      <rect x="55" y="70" width="40" height="3.5" fill="#fde68a" />
+      <circle cx="63" cy="66" r="1.3" fill="#fff" />
+      <circle cx="75" cy="66.5" r="1.3" fill="#fff" />
+      <circle cx="87" cy="66" r="1.3" fill="#fff" />
+      <rect x="72.5" y="46" width="5" height="16" rx="1.5" fill="#60a5fa" />
+      <path d="M72.5 50l5-2.5M72.5 55l5-2.5M72.5 60l5-2.5" stroke="#fff" strokeWidth="1.2" />
+      <path d="M75 34c3.6 4.6 3.6 8.2 0 10.6-3.6-2.4-3.6-6 0-10.6z" fill="#f59e0b" />
+      <path d="M75 38.5c1.5 2.2 1.5 3.8 0 5-1.5-1.2-1.5-2.8 0-5z" fill="#fde68a" />
+    </svg>
   );
 }
