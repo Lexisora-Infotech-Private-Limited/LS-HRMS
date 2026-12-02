@@ -11,6 +11,7 @@ import { WorkAccessService } from './work-access.service';
 import { WorkMetricsService } from './projects/work-metrics.service';
 import { TasksService } from './tasks/tasks.service';
 import { WorkEvents } from './work-events.service';
+import { canOpenArchiveItem, canSeeClientVault } from './work.rules';
 
 /**
  * Registers the work domain in core registries:
@@ -92,16 +93,17 @@ export class WorkRegistry implements OnModuleInit {
       const docs = await this.prisma.projectDocument.findMany({ where: { fileId }, select: { projectId: true, clientId: true } });
       if (!docs.length) return false;
       const v = await this.access.viewer();
+      const ctx = requireContext();
       for (const d of docs) {
         if (d.projectId) {
           const p = await this.prisma.project.findFirst({ where: { id: d.projectId }, select: { status: true, archiveAccess: true } });
           if (p?.status === 'ARCHIVED') {
-            const ctx = requireContext();
-            if (hasPerm(ctx, 'archive.view') || p.archiveAccess === 'ALL_DEVELOPERS') return true;
+            // Same access as the archive list: archive.view, or projects.view on an "All developers" item.
+            if (canOpenArchiveItem(p.archiveAccess, { canViewArchive: hasPerm(ctx, 'archive.view'), canViewProjects: hasPerm(ctx, 'projects.view') })) return true;
           } else if (await this.access.canSeeProject(v, d.projectId)) return true;
         } else if (d.clientId) {
-          const ctx = requireContext();
-          if (CLIENT_VAULT_PERMS.some((perm) => hasPerm(ctx, perm))) return true;
+          // Client vault (projectId null): only CLIENT_VAULT_PERMS, whatever project or archive item links to it.
+          if (canSeeClientVault(CLIENT_VAULT_PERMS, (perm) => hasPerm(ctx, perm))) return true;
         }
       }
       return false;

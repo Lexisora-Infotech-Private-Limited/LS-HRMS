@@ -27,7 +27,9 @@ import { AppError, badRequest, conflict, forbidden, notFound } from '../../../co
 import { SpineReader } from '../common/spine';
 import { dayMonth, hhmm } from '../common/dates';
 import { rtcProviderFromEnv, type RtcProvider } from './adapters/rtc';
-import { callSummaryText, canEditMessage, canPostIn, channelLabel, dmKeyFor, normalizeBody, resolveMentions } from './chat.rules';
+import { AudienceService } from '../common/audience';
+import { outOfScope } from '../notices/notices.rules';
+import { callSummaryText, canDeleteMessage, canEditMessage, canPostIn, canStartCallIn, channelLabel, COMPANY_CHANNEL_LINKS, dmKeyFor, isDmKind, normalizeBody, resolveMentions } from './chat.rules';
 
 type UserBrief = { userId: string; name: string; initials: string; title: string | null; employeeId: string | null; active: boolean };
 type ChannelWithMembers = ChatChannel & { members: ChatMember[] };
@@ -36,7 +38,7 @@ type ChannelCreateBody = ChannelCreateInput;
 
 const AUDIENCE_LINKS = ['COMPANY_GENERAL', 'COMPANY_ANNOUNCEMENTS', 'DEPARTMENT', 'PROJECT'];
 /** #general and #announcements: everyone's channels, never archived. */
-const COMPANY_LINKS = ['COMPANY_GENERAL', 'COMPANY_ANNOUNCEMENTS'];
+const COMPANY_LINKS = COMPANY_CHANNEL_LINKS;
 
 /**
  * Comms hub (spec §5): channels, DMs and group DMs, message persistence with a per-channel
@@ -55,6 +57,7 @@ export class ChatService {
     private readonly notifications: NotificationsService,
     private readonly audit: AuditService,
     private readonly spine: SpineReader,
+    private readonly audience: AudienceService,
   ) {}
 
   // ── Helpers ─────────────────────────────────────────────────────────────
@@ -262,6 +265,7 @@ export class ChatService {
         liveCall: call && this.callsEnabled ? { callId: call.id, kind: call.kind } : null,
         archived: !!c.archivedAt,
         canArchive: !dm && this.canManage(ctx, c.me) && !COMPANY_LINKS.includes(c.linkedType ?? ''),
+        canStartCall: canPost && canStartCallIn(c.linkedType, !dm && this.canManage(ctx, c.me)),
       };
     });
   }
@@ -286,11 +290,22 @@ export class ChatService {
     const taken = await this.prisma.chatChannel.findFirst({ where: { name: dto.name } });
     if (taken) throw conflict(`#${dto.name} already exists`, 'CHANNEL_EXISTS');
     if (dto.linkedType && !dto.linkedId) throw badRequest('Pick the department or project to link');
+    // Same scope rule as team notices: leads/managers may only link a team they lead; HR/Admin any team.
+    if (dto.linkedType && !this.isPublisher(ctx)) {
+      const me = ctx.employeeId ?? null;
+      const scope = me ? await this.audience.teamsLedBy(me) : { departmentIds: [], projectIds: [] };
+      if (outOfScope([{ type: dto.linkedType, refId: dto.linkedId ?? null }], scope).length) {
+        throw new AppError(403, 'CHAT_LINK_OUT_OF_SCOPE', 'You can only link a channel to a department or project you lead or manage');
+      }
+    }
     const ch = await this.prisma.chatChannel.create({
       data: { tenantId: currentTenantId(), kind: dto.kind, name: dto.name, topic: dto.topic ?? null, createdByUserId: userId, linkedType: dto.linkedType ?? null, linkedId: dto.linkedType ? dto.linkedId : null },
     });
     const audience = dto.linkedType ? await this.audienceUserIds(dto.linkedType, dto.linkedId ?? null) : [];
-    const manual = [...new Set(dto.memberUserIds.filter((u) => u !== userId && !audience.includes(u)))];
+    // Hand-picked members: only real, not-disabled users of this tenant (the user model is tenant-scoped), same rule as addMembers.
+    const picked = [...new Set(dto.memberUserIds.filter((u) => u !== userId && !audience.includes(u)))];
+    const valid = picked.length ? await this.prisma.user.findMany({ where: { id: { in: picked }, status: { not: 'DISABLED' } }, select: { id: true } }) : [];
+    const manual = valid.map((u) => u.id);
     await this.prisma.chatMember.createMany({
       data: [
         { tenantId: currentTenantId(), channelId: ch.id, userId, role: 'OWNER', managedBy: 'MANUAL', lastReadSeq: 0 },
@@ -361,6 +376,8 @@ export class ChatService {
   async removeMember(channelId: string, targetUserId: string): Promise<ChatMemberRow[]> {
     const { ctx } = this.me();
     const m = await this.assertMember(channelId);
+    // DMs have no owner in practice (the starter is stored as OWNER): nobody can be removed, and leaving is blocked too (see leave()).
+    if (isDmKind(m.channel.kind)) throw badRequest('People cannot be removed from a direct message — start a new group message instead', 'CHAT_DM_MEMBERS');
     if (!this.canManage(ctx, m)) throw forbidden('Only channel owners and HR/Admin can remove members');
     const target = await this.prisma.chatMember.findFirst({ where: { channelId, userId: targetUserId } });
     if (!target) throw notFound('Member');
@@ -375,6 +392,7 @@ export class ChatService {
   async archive(channelId: string, archived: boolean): Promise<{ ok: true }> {
     const { ctx } = this.me();
     const m = await this.assertMember(channelId);
+    if (isDmKind(m.channel.kind)) throw badRequest('Direct messages cannot be archived — mute them instead', 'CHAT_DM_ARCHIVE');
     if (!this.canManage(ctx, m)) throw forbidden('Only channel owners and HR/Admin can archive channels');
     if (COMPANY_LINKS.includes(m.channel.linkedType ?? '')) throw badRequest('Company channels cannot be archived');
     await this.prisma.chatChannel.update({ where: { id: channelId }, data: { archivedAt: archived ? new Date() : null } });
@@ -423,13 +441,14 @@ export class ChatService {
 
   // ── Messages ────────────────────────────────────────────────────────────
 
-  private async toRows(msgs: ChatMessage[], viewer: { userId: string; ctx: RequestContext; member?: ChatMember | null }): Promise<ChatMessageRow[]> {
+  private async toRows(msgs: ChatMessage[], viewer: { userId: string; ctx: RequestContext; member?: (ChatMember & { channel?: ChatChannel }) | null }): Promise<ChatMessageRow[]> {
     const replyIds = [...new Set(msgs.map((m) => m.replyToId).filter((x): x is string => !!x))];
     const replies = replyIds.length ? await this.prisma.chatMessage.findMany({ where: { id: { in: replyIds } } }) : [];
     const briefs = await this.userBriefs([...msgs.map((m) => m.senderUserId), ...replies.map((r) => r.senderUserId)]);
     const replyBy = new Map(replies.map((r) => [r.id, r]));
     const now = new Date();
-    const moderator = this.canManage(viewer.ctx, viewer.member);
+    const manager = this.canManage(viewer.ctx, viewer.member);
+    const channelKind = viewer.member?.channel?.kind ?? '';
     return msgs.map((m) => {
       const b = m.senderUserId ? briefs.get(m.senderUserId) : null;
       const mine = !!m.senderUserId && m.senderUserId === viewer.userId;
@@ -452,7 +471,7 @@ export class ChatService {
         deleted,
         mine,
         canEdit: mine && !deleted && m.kind === 'USER' && canEditMessage(m.createdAt, now),
-        canDelete: !deleted && m.kind === 'USER' && (mine || moderator),
+        canDelete: !deleted && m.kind === 'USER' && canDeleteMessage({ mine, channelKind, manager }),
         replyTo: r ? { id: r.id, who: (r.senderUserId && briefs.get(r.senderUserId)?.name) || 'Lexisora', body: r.deletedAt ? null : (r.body ?? '').slice(0, 140) } : null,
       };
     });
@@ -499,9 +518,16 @@ export class ChatService {
 
     const body = normalizeBody(dto.body ?? '');
     if (!body && !dto.attachments.length) throw badRequest('Type a message');
+    let attachments: ChatAttachment[] = [];
     if (dto.attachments.length) {
-      const files = await this.prisma.fileObject.findMany({ where: { id: { in: dto.attachments.map((a) => a.fileId) } }, select: { id: true, ownerUserId: true } });
+      const files = await this.prisma.fileObject.findMany({ where: { id: { in: dto.attachments.map((a) => a.fileId) } }, select: { id: true, ownerUserId: true, filename: true, mime: true, size: true } });
       if (files.length !== dto.attachments.length || files.some((f) => f.ownerUserId && f.ownerUserId !== userId)) throw badRequest('Attach files you uploaded');
+      // Name / type / size come from the stored file, never from the client (a spoofed "image/png" on an SVG).
+      const byId = new Map(files.map((f) => [f.id, f]));
+      attachments = dto.attachments.map((a) => {
+        const f = byId.get(a.fileId)!;
+        return { fileId: f.id, name: f.filename, mime: f.mime, size: f.size };
+      });
     }
     if (dto.replyToId) {
       const parent = await this.prisma.chatMessage.findFirst({ where: { id: dto.replyToId, channelId: ch.id } });
@@ -514,7 +540,7 @@ export class ChatService {
       msg = await this.prisma.$transaction(async (tx) => {
         const c = await tx.chatChannel.update({ where: { id: ch.id }, data: { lastMessageSeq: { increment: 1 }, lastMessageAt: new Date() } });
         const created = await tx.chatMessage.create({
-          data: { tenantId: ctx.tenantId, channelId: ch.id, seq: c.lastMessageSeq, senderUserId: userId, kind: 'USER', body: body || null, replyToId: dto.replyToId ?? null, mentions, attachments: dto.attachments as unknown as Prisma.InputJsonValue, clientMsgId: dto.clientMsgId },
+          data: { tenantId: ctx.tenantId, channelId: ch.id, seq: c.lastMessageSeq, senderUserId: userId, kind: 'USER', body: body || null, replyToId: dto.replyToId ?? null, mentions, attachments: attachments as unknown as Prisma.InputJsonValue, clientMsgId: dto.clientMsgId },
         });
         await tx.chatMember.update({ where: { id: m.id }, data: { lastReadSeq: c.lastMessageSeq } });
         return created;
@@ -562,6 +588,8 @@ export class ChatService {
     if (!msg || msg.deletedAt) throw notFound('Message');
     const m = await this.assertMember(msg.channelId);
     if (msg.senderUserId !== userId) throw forbidden('You can only edit your own messages');
+    // Archived history is read-only, same as send().
+    if (m.channel.archivedAt) throw forbidden('This channel is archived');
     if (!canEditMessage(msg.createdAt)) throw new AppError(409, 'CHAT_EDIT_WINDOW', 'Messages can be edited for 15 minutes after sending');
     const memberRows = await this.prisma.chatMember.findMany({ where: { channelId: msg.channelId }, select: { userId: true } });
     const briefs = await this.userBriefs(memberRows.map((r) => r.userId));
@@ -580,7 +608,7 @@ export class ChatService {
     if (!msg || msg.deletedAt) throw notFound('Message');
     const m = await this.assertMember(msg.channelId);
     const mine = msg.senderUserId === userId;
-    if (!mine && !this.canManage(ctx, m)) throw forbidden('You can only delete your own messages');
+    if (!canDeleteMessage({ mine, channelKind: m.channel.kind, manager: this.canManage(ctx, m) })) throw forbidden('You can only delete your own messages');
     await this.prisma.chatMessage.update({ where: { id }, data: { deletedAt: new Date(), body: null, attachments: [] as unknown as Prisma.InputJsonValue } });
     if (!mine) await this.audit.record({ action: 'chat.message.delete', entity: 'ChatMessage', entityId: id, meta: { channelId: msg.channelId } });
     this.realtime.toRoom(`ch:${msg.channelId}`, 'chat:message:deleted', { id, channelId: msg.channelId });
@@ -670,12 +698,16 @@ export class ChatService {
   /** One live call per channel: starting while one is live joins it instead. */
   async startCall(channelId: string, kind: 'AUDIO' | 'VIDEO' | 'SCREEN'): Promise<CallJoin> {
     const { ctx, userId } = this.me();
-    await this.assertMember(channelId);
+    const m = await this.assertMember(channelId);
     this.assertCallsEnabled(); // before anything is saved or anyone is rung
     const row = await this.channelRow(channelId);
     if (!row.canPost) throw forbidden(row.postingNote ?? 'You cannot start a call here');
     const live = await this.prisma.chatCall.findFirst({ where: { channelId, endedAt: null } });
     if (live) return this.joinCall(live.id);
+    // A new call rings every member: in #general / #announcements that is the whole company.
+    if (!canStartCallIn(m.channel.linkedType, this.canManage(ctx, m))) {
+      throw new AppError(403, 'CHAT_CALL_COMPANY', 'Only HR/Admin can start a call in a company-wide channel — start one in a team channel or a direct message');
+    }
     const call = await this.prisma.chatCall.create({
       data: { tenantId: currentTenantId(), channelId, kind, roomName: `lx-${ctx.tenantId.slice(-6)}-${channelId.slice(-8)}-${Date.now().toString(36)}`, startedByUserId: userId, participantIds: [userId], maxParticipants: 1 },
     });
@@ -691,31 +723,58 @@ export class ChatService {
     await this.assertMember(call.channelId);
     this.assertCallsEnabled();
     if (call.endedAt) throw new AppError(409, 'CALL_ENDED', 'This call has ended');
-    const participants = [...new Set([...call.participantIds, userId])];
-    const updated = await this.prisma.chatCall.update({ where: { id: callId }, data: { participantIds: participants, maxParticipants: Math.max(call.maxParticipants, participants.length) } });
-    this.realtime.toRoom(`ch:${call.channelId}`, 'call:participants', { callId, channelId: call.channelId, count: participants.length });
+    // participantIds is read-modify-write: hold a per-call lock so two people joining (or one
+    // joining while another leaves) at the same moment can't overwrite each other.
+    const updated = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${callId}))::text AS locked`;
+      const cur = await tx.chatCall.findFirst({ where: { id: callId } });
+      if (!cur || cur.endedAt) throw new AppError(409, 'CALL_ENDED', 'This call has ended');
+      const participants = [...new Set([...cur.participantIds, userId])];
+      return tx.chatCall.update({ where: { id: callId }, data: { participantIds: participants, maxParticipants: Math.max(cur.maxParticipants, participants.length) } });
+    });
+    this.realtime.toRoom(`ch:${call.channelId}`, 'call:participants', { callId, channelId: call.channelId, count: updated.participantIds.length });
     return this.callJoin(updated);
   }
 
   async leaveCall(callId: string, userIdOverride?: string): Promise<{ ok: true; ended: boolean }> {
     const userId = userIdOverride ?? this.me().userId;
-    const call = await this.prisma.chatCall.findFirst({ where: { id: callId } });
-    if (!call || call.endedAt) return { ok: true, ended: true };
-    const participants = call.participantIds.filter((u) => u !== userId);
-    if (participants.length) {
-      await this.prisma.chatCall.update({ where: { id: callId }, data: { participantIds: participants, ...(call.recordingByUserId === userId ? { recording: false, recordingByUserId: null } : {}) } });
+    // Same per-call lock as joinCall; the last one out ends the call inside the lock, so nobody can join an emptied call.
+    const r = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${callId}))::text AS locked`;
+      const call = await tx.chatCall.findFirst({ where: { id: callId } });
+      if (!call || call.endedAt) return null;
+      const participants = call.participantIds.filter((u) => u !== userId);
+      if (participants.length) {
+        await tx.chatCall.update({ where: { id: callId }, data: { participantIds: participants, ...(call.recordingByUserId === userId ? { recording: false, recordingByUserId: null } : {}) } });
+        return { call, participants, endedAt: null };
+      }
+      const endedAt = new Date();
+      await tx.chatCall.update({ where: { id: callId }, data: { endedAt, participantIds: [], recording: false } });
+      return { call, participants, endedAt };
+    });
+    if (!r) return { ok: true, ended: true };
+    const { call, participants, endedAt } = r;
+    if (!endedAt) {
       this.realtime.toRoom(`ch:${call.channelId}`, 'call:participants', { callId, channelId: call.channelId, count: participants.length });
       if (call.recordingByUserId === userId) this.realtime.toRoom(`ch:${call.channelId}`, 'call:recording', { callId, channelId: call.channelId, on: false });
       return { ok: true, ended: false };
     }
-    await this.endCall(call);
+    await this.afterCallEnded(call, endedAt);
     return { ok: true, ended: true };
   }
 
   async endCall(call: ChatCall): Promise<void> {
     const endedAt = new Date();
-    const n = await this.prisma.chatCall.updateMany({ where: { id: call.id, endedAt: null }, data: { endedAt, participantIds: [], recording: false } });
+    const n = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${call.id}))::text AS locked`;
+      return tx.chatCall.updateMany({ where: { id: call.id, endedAt: null }, data: { endedAt, participantIds: [], recording: false } });
+    });
     if (!n.count) return;
+    await this.afterCallEnded(call, endedAt);
+  }
+
+  /** Room teardown, the "Call · 23 min" summary line and the ended event (once, after the call row is closed). */
+  private async afterCallEnded(call: ChatCall, endedAt: Date): Promise<void> {
     await this.rtc.endRoom(call.roomName);
     await this.systemMessage(call.channelId, callSummaryText(call.kind, call.startedAt, endedAt, call.maxParticipants), 'CALL_SUMMARY');
     this.realtime.toRoom(`ch:${call.channelId}`, 'call:ended', { callId: call.id, channelId: call.channelId });

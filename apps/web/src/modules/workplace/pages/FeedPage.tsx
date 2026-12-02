@@ -346,8 +346,11 @@ function Composer({ drafts, editing, onDone }: { drafts: number; editing?: FeedP
   const [autosaved, setAutosaved] = useState<string | null>(null);
   const draftList = useQuery({ queryKey: wpKeys.feedDrafts, queryFn: wpApi.feedDrafts, enabled: menu });
   const live = !!editing;
+  // Bumped on every edit: a save only clears "dirty" if nothing was typed while it was in flight.
+  const editRev = useRef(0);
 
   const set = (patch: Partial<Draft>) => {
+    editRev.current += 1;
     setD((s) => ({ ...s, ...patch }));
     setDirty(true);
   };
@@ -377,10 +380,12 @@ function Composer({ drafts, editing, onDone }: { drafts: number; editing?: FeedP
       return;
     }
     setBusy(action);
+    const rev = editRev.current;
     try {
       const created = !d.id;
       const saved = d.id ? await wpApi.updatePost(d.id, payload(live ? 'publish' : action)) : await wpApi.createPost(payload(action));
-      setDirty(false);
+      // Edits typed while the save was in flight stay unsaved, so the next autosave picks them up.
+      if (editRev.current === rev) setDirty(false);
       // The 10-second autosave of an existing draft changes nothing on the feed: don't reload every loaded
       // page each time (L6). A new draft only moves the "Drafts" count, which the first page carries.
       if (!silent) void qc.invalidateQueries({ queryKey: wpKeys.feed });
@@ -391,6 +396,7 @@ function Composer({ drafts, editing, onDone }: { drafts: number; editing?: FeedP
       } else if (action === 'publish') {
         toast('Post published to feed');
         setD(EMPTY);
+        setDirty(false);
         setEditorKey((k) => k + 1);
         setAutosaved(null);
       } else {

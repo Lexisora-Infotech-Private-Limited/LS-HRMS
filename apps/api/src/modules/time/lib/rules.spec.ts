@@ -5,6 +5,7 @@ import {
   cellClaimed,
   cellFinal,
   chainTones,
+  claimsInStepScope,
   decidePending,
   expectedMinutes,
   isActiveTask,
@@ -18,6 +19,23 @@ import {
   reasonRequired,
   submitLabel,
 } from './timesheet-calc';
+
+describe('approval row "to review" scope (T5)', () => {
+  const claims = [
+    { id: 'a', taskId: 'T-ALPHA', projectId: null },
+    { id: 'b', taskId: null, projectId: 'p-beta' },
+    { id: 'c', taskId: null, projectId: null },
+  ];
+  const taskProject = (id: string) => (id === 'T-ALPHA' ? 'p-alpha' : undefined);
+  it('a Project Lead step counts only its own project', () => {
+    expect(claimsInStepScope(claims, taskProject, 'p-alpha').map((c) => c.id)).toEqual(['a']);
+    expect(claimsInStepScope(claims, taskProject, 'p-beta').map((c) => c.id)).toEqual(['b']);
+    expect(claimsInStepScope(claims, taskProject, null).map((c) => c.id)).toEqual(['c']);
+  });
+  it('the Reporting Manager step counts all', () => {
+    expect(claimsInStepScope(claims, taskProject, undefined)).toHaveLength(3);
+  });
+});
 
 describe('empty draft timesheets (an old week only opened)', () => {
   it('a draft with no time is empty: payroll treats it as no timesheet', () => {

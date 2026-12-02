@@ -2,8 +2,11 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { useQueryClient } from '@tanstack/react-query';
 import { setRegionResolver, type LoginInput, type LoginResponse, type PermissionKey, type RegionCode, type SessionUser } from '@lexisora/shared';
 import { api, onSessionRefreshed, post, refreshSession, setAccessToken, setSessionExpiredHandler } from './api';
-import { applyBranding } from './branding';
+import { applyBranding, restoreBranding } from './branding';
 import { connectSocket, disconnectSocket } from './socket';
+
+// Login page and first paint use the workspace's last theme, same as inside the app.
+restoreBranding();
 
 /**
  * Region of the signed-in tenant. Shared formatters (money, dates, times) read it through the

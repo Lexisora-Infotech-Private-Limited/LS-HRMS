@@ -136,7 +136,10 @@ export class GitService {
       return { status: 'LINKED', error: null, mode: a.mode, defaultBranch: r.defaultBranch };
     } catch (e) {
       const msg = (e as Error).message.slice(0, 300);
-      await this.prisma.project.update({ where: { id: p.id }, data: { gitLinkStatus: 'ERROR', gitLinkError: msg } });
+      // Drop the resolved id too: it may belong to a previous repo URL, and the adapter prefers the id over
+      // the URL — branches and MRs would silently keep going to the old repo. Without it, later calls use
+      // the current URL (and fail visibly on the card if that repo is wrong).
+      await this.prisma.project.update({ where: { id: p.id }, data: { gitLinkStatus: 'ERROR', gitLinkError: msg, gitProjectId: null } });
       return { status: 'ERROR', error: msg };
     }
   }

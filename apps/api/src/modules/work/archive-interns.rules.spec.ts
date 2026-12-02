@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { archiveAccessLevels, canOpenArchiveItem, internAccess, internDayStatus, internForbiddenFields, meanScore, nextWorkingDay, weekStartOf } from './work.rules';
+import { archiveAccessLevels, canOpenArchiveItem, canSeeClientVault, internAccess, internDayStatus, internForbiddenFields, meanScore, nextWorkingDay, weekStartOf } from './work.rules';
 
 describe('project archive access (Leads only / All developers)', () => {
   const lead = { canViewArchive: true, canViewProjects: true };
@@ -19,6 +19,19 @@ describe('project archive access (Leads only / All developers)', () => {
   it('no project access → nothing', () => {
     expect(archiveAccessLevels(none)).toEqual([]);
     expect(canOpenArchiveItem('ALL_DEVELOPERS', none)).toBe(false);
+  });
+});
+
+describe('client vault (contracts, NDAs) in the archive', () => {
+  const VAULT = ['clients.manage', 'archive.view'] as const;
+  const perms = (...p: string[]) => (perm: string) => p.includes(perm);
+  it('a developer who can open an All-developers archive item still cannot see the client vault', () => {
+    expect(canOpenArchiveItem('ALL_DEVELOPERS', { canViewArchive: false, canViewProjects: true })).toBe(true);
+    expect(canSeeClientVault(VAULT, perms('projects.view'))).toBe(false);
+  });
+  it('leads (archive.view) and client managers do', () => {
+    expect(canSeeClientVault(VAULT, perms('projects.view', 'archive.view'))).toBe(true);
+    expect(canSeeClientVault(VAULT, perms('clients.manage'))).toBe(true);
   });
 });
 

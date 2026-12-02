@@ -74,6 +74,32 @@ export function canPostIn(policy: string, isPublisher: boolean, archived: boolea
   return policy !== 'ADMINS_ONLY' || isPublisher;
 }
 
+/** #general and #announcements: everyone's channels (every employee is a member). */
+export const COMPANY_CHANNEL_LINKS: readonly string[] = ['COMPANY_GENERAL', 'COMPANY_ANNOUNCEMENTS'];
+
+/**
+ * Starting a call rings every member of the channel. In the company-wide channels that is the
+ * whole company, so only HR/Admin or a channel owner/admin (`manager`) may start one there.
+ */
+export function canStartCallIn(linkedType: string | null | undefined, manager: boolean): boolean {
+  return manager || !COMPANY_CHANNEL_LINKS.includes(linkedType ?? '');
+}
+
+/** DMs and group DMs (no owner/admin roles apply inside them). */
+export function isDmKind(kind: string | null | undefined): boolean {
+  return kind === 'DM' || kind === 'GROUP_DM';
+}
+
+/**
+ * Who may delete a message: its sender always; in channels also owners/admins and HR/Admin
+ * (`manager`). In a DM or group DM only the sender — the person who started it is stored as
+ * OWNER but must not be able to erase the other people's messages.
+ */
+export function canDeleteMessage(p: { mine: boolean; channelKind: string | null | undefined; manager: boolean }): boolean {
+  if (p.mine) return true;
+  return !isDmKind(p.channelKind) && p.manager;
+}
+
 /** Keeps the composer body sane: trims trailing whitespace, collapses >2 blank lines. */
 export function normalizeBody(body: string): string {
   return body.replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();

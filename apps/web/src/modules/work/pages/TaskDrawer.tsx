@@ -1,4 +1,4 @@
-import { useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { TASK_STATUS_LABELS, formatDate, type TaskDetail, type TaskStatusKey, activeTimezone } from '@lexisora/shared';
 import { useAction } from '@/lib/query';
@@ -8,6 +8,38 @@ import { hours, workApi, workKeys } from '../api';
 import { CloseButton, DialogTitle, Drawer, Person, STATUS_COLOR } from '../components';
 
 const when = (iso: string) => new Date(iso).toLocaleString('en-IN', { timeZone: activeTimezone(), day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+const estText = (minutes: number | null) => (minutes != null ? String(Math.round((minutes / 60) * 100) / 100) : '');
+
+/**
+ * A save-on-blur field that follows live refreshes (M2). While it is not being edited it shows the
+ * server's current value. Editing starts on focus, remembering the value at that moment; on blur it
+ * hands back the new text only if the user actually changed it — so a copy that went stale while the
+ * drawer was open (someone else renamed the task) is never written back over their change.
+ */
+function useLiveField(server: string) {
+  const [value, setValue] = useState(server);
+  const startedRef = useRef<string | null>(null); // value when editing started; null = not editing
+  useEffect(() => {
+    if (startedRef.current === null) setValue(server);
+  }, [server]);
+  return {
+    value,
+    onFocus: () => {
+      startedRef.current = value;
+    },
+    onChange: (next: string) => setValue(next),
+    /** On blur: the edited text when the user changed it, otherwise null (and the field shows the server value again). */
+    finish: (same: (a: string, b: string) => boolean = (a, b) => a === b): string | null => {
+      const started = startedRef.current;
+      startedRef.current = null;
+      if (started === null || same(value, started)) {
+        setValue(server);
+        return null;
+      }
+      return value;
+    },
+  };
+}
 
 /** Task drawer: details, assignee/estimate/due, git branch + MR, comments, history. */
 export function TaskDrawer({ taskId, onClose }: { taskId: string; onClose: () => void }) {
@@ -21,9 +53,10 @@ export function TaskDrawer({ taskId, onClose }: { taskId: string; onClose: () =>
 
 function Body({ t, onClose }: { t: TaskDetail; onClose: () => void }) {
   const inv = [workKeys.task(t.id), ['work', 'board', t.projectId]];
-  const [title, setTitle] = useState(t.title);
-  const [desc, setDesc] = useState(t.description ?? '');
-  const [est, setEst] = useState(t.estimatedMinutes != null ? String(Math.round((t.estimatedMinutes / 60) * 100) / 100) : '');
+  // Live-refreshed: these follow the server until the user starts editing, and only save real edits (M2).
+  const title = useLiveField(t.title);
+  const desc = useLiveField(t.description ?? '');
+  const est = useLiveField(estText(t.estimatedMinutes));
   const [comment, setComment] = useState('');
   const [cancelling, setCancelling] = useState(false);
   const update = useAction((b: Record<string, unknown>) => workApi.updateTask(t.id, b), { success: 'Task updated', invalidate: inv });
@@ -47,9 +80,13 @@ function Body({ t, onClose }: { t: TaskDetail; onClose: () => void }) {
           ) : (
             <input
               className="input wk-drawer-title-input"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              onBlur={() => title.trim() && title.trim() !== t.title && update.mutate({ title: title.trim() })}
+              value={title.value}
+              onFocus={title.onFocus}
+              onChange={(e) => title.onChange(e.target.value)}
+              onBlur={() => {
+                const next = title.finish((a, b) => a.trim() === b.trim())?.trim();
+                if (next && next !== t.title) update.mutate({ title: next });
+              }}
               aria-label="Title"
             />
           )}
@@ -104,10 +141,13 @@ function Body({ t, onClose }: { t: TaskDetail; onClose: () => void }) {
             className="input"
             inputMode="decimal"
             placeholder="hours"
-            value={est}
-            onChange={(e) => setEst(e.target.value)}
+            value={est.value}
+            onFocus={est.onFocus}
+            onChange={(e) => est.onChange(e.target.value)}
             onBlur={() => {
-              const n = est.trim() ? Number(est) : null;
+              const next = est.finish((a, b) => a.trim() === b.trim());
+              if (next === null) return;
+              const n = next.trim() ? Number(next) : null;
               const cur = t.estimatedMinutes != null ? t.estimatedMinutes / 60 : null;
               if (n !== cur && (n === null || !Number.isNaN(n))) update.mutate({ estimatedHours: n });
             }}
@@ -125,7 +165,17 @@ function Body({ t, onClose }: { t: TaskDetail; onClose: () => void }) {
         {ro ? (
           <p style={{ margin: 0, whiteSpace: 'pre-wrap', fontSize: 13.5 }}>{t.description || <span className="faint">No description.</span>}</p>
         ) : (
-          <textarea className="input" rows={4} value={desc} onChange={(e) => setDesc(e.target.value)} onBlur={() => desc !== (t.description ?? '') && update.mutate({ description: desc || null })} />
+          <textarea
+            className="input"
+            rows={4}
+            value={desc.value}
+            onFocus={desc.onFocus}
+            onChange={(e) => desc.onChange(e.target.value)}
+            onBlur={() => {
+              const next = desc.finish();
+              if (next !== null && next !== (t.description ?? '')) update.mutate({ description: next || null });
+            }}
+          />
         )}
       </div>
 

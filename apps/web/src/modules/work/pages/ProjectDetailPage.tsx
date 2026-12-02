@@ -24,6 +24,7 @@ export default function ProjectDetailPage() {
   const [tab, setTab] = useState<Tab>('overview');
   const [editing, setEditing] = useState(false);
   const [confirm, setConfirm] = useState<null | { status: string; title: string; body: string }>(null);
+  const [confirmArchive, setConfirmArchive] = useState(false);
   const q = useQuery({ queryKey: workKeys.project(id), queryFn: () => workApi.project(id), enabled: !!id });
   const inv = [workKeys.project(id), workKeys.projects];
   const setStatus = useAction((b: { status: string; cancelRemaining?: boolean; reason?: string }) => workApi.setProjectStatus(id, b), {
@@ -74,7 +75,7 @@ export default function ProjectDetailPage() {
               </button>
             ))}
             {p.canArchive && (
-              <button className="btn btn-secondary" onClick={() => archive.mutate(undefined)}>
+              <button className="btn btn-secondary" disabled={archive.isPending} onClick={() => setConfirmArchive(true)}>
                 <Icon name="archive" size={15} />Archive project
               </button>
             )}
@@ -122,6 +123,16 @@ export default function ProjectDetailPage() {
       {tab === 'boards' && <Boards p={p} />}
       {tab === 'git' && <GitTab p={p} />}
       {editing && <EditProject p={p} onClose={() => setEditing(false)} />}
+      {confirmArchive && (
+        <ConfirmDialog
+          title={`Archive ${p.name}?`}
+          body="The project moves to the archive & client vault and becomes read-only. A manager can restore it from Project archive."
+          confirmLabel="Archive project"
+          busy={archive.isPending}
+          onClose={() => setConfirmArchive(false)}
+          onConfirm={() => { if (!archive.isPending) archive.mutate(undefined); }}
+        />
+      )}
       {confirm && confirm.status === 'COMPLETED' && openTasks > 0 ? (
         <CancelTasksDialog
           title={confirm.title}

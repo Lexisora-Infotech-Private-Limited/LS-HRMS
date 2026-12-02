@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { DAY_STATUS_LABEL, REGULARIZATION_TYPES, REGULARIZATION_TYPE_LABEL, type AttendanceDayRow, type AttendanceMonthSummary, type AttendanceTimeline, type TeamTodayRow, type TimelineSegment, regionText } from '@lexisora/shared';
+import { DAY_STATUS_LABEL, LEAVE_ATTACHMENT_ACCEPT, REGULARIZATION_TYPES, REGULARIZATION_TYPE_LABEL, type AttendanceDayRow, type AttendanceMonthSummary, type AttendanceTimeline, type TeamTodayRow, type TimelineSegment, regionText } from '@lexisora/shared';
 import { FormModal, type FieldDef } from '@/components/form';
 import { DataTable } from '@/components/table';
 import { ErrorBlock, Kpis, Loading, Tag } from '@/components/ui';
@@ -419,15 +419,18 @@ function DaysTable({
   const rows = (q.data?.days ?? []).filter((d) => d.date <= today).sort((a, b) => b.date.localeCompare(a.date));
   const isCurrent = month >= today.slice(0, 7);
   const left = q.data?.summary.correctionsLeft;
+  // A month locked only part of the way ("Locked up to 15 Nov"); `locked` alone is the whole month.
+  const lockedUpTo = (q.data as { lockedUpTo?: string | null } | undefined)?.lockedUpTo ?? null;
+  const lockLabel = q.data?.locked ? 'locked' : lockedUpTo ? `locked up to ${new Date(`${lockedUpTo}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' })}` : '';
   return (
     <section className="pcard att-days">
       <div className="pcard-h att-days-h">
         <IconTile name="calendarCheck" size={32} />
         <h3>{monthLabel(month)}</h3>
-        {q.data?.locked && (
+        {lockLabel && (
           <span className="att-chip">
             <Icon name="lock" size={12} />
-            locked
+            {lockLabel}
           </span>
         )}
         {onRegularize && left !== undefined && (
@@ -470,7 +473,7 @@ function DaysTable({
                   <b>{rest[0] ?? r.dateLabel}</b>
                   <span>{dow}{rest[1] ? ` · ${rest.slice(1).join(' ')}` : ''}</span>
                 </span>
-                <span className="att-time in" title={r.isLate ? `Late by ${dur(r.lateByMinutes)}` : undefined}>
+                <span className="att-time in" title={r.isLate ? (r.lateByMinutes > 0 ? `Late by ${dur(r.lateByMinutes)}` : 'Left early · counts as a late mark') : undefined}>
                   {r.in ? <><Icon name="login" size={13} />{r.in}</> : '—'}
                 </span>
                 <span className="att-time out" title={r.openSince ? `Punched in at ${r.openSince} and never punched out` : undefined}>
@@ -527,14 +530,15 @@ function RegularizeForm({ day, onClose }: { day: AttendanceDayRow; onClose: () =
     invalidate: [tk.all],
   });
   const missed = day.status === 'MISSED_PUNCH' || (!!day.in && !day.out && !day.isToday);
-  // "Excuse late mark" only when there is a late mark to excuse.
-  const types = REGULARIZATION_TYPES.filter((t) => t !== 'LATE_EXCUSE' || (day.isLate && day.lateByMinutes > 0));
+  // "Excuse late mark" whenever the day has a late mark not excused yet (row isLate = late and not
+  // excused) — also an early leave counted as late (late by 0), same rule as the server (canExcuseLate).
+  const types = REGULARIZATION_TYPES.filter((t) => t !== 'LATE_EXCUSE' || day.isLate);
   const fields: FieldDef[] = [
     { name: 'type', label: 'Type', type: 'select', span: 2, required: true, options: types.map((t) => ({ value: t, label: REGULARIZATION_TYPE_LABEL[t] })) },
     { name: 'correctedIn', label: 'Punch-in time', type: 'time', showIf: (v) => v.type !== 'LATE_EXCUSE' },
     { name: 'correctedOut', label: 'Punch-out time', type: 'time', showIf: (v) => v.type !== 'LATE_EXCUSE', hint: missed ? 'When you actually left' : undefined },
     { name: 'reason', label: 'Reason', type: 'area', span: 2, required: true, placeholder: 'What happened? (at least 10 characters)' },
-    { name: 'attachmentFileId', label: 'Attachment (optional)', type: 'file', span: 2, category: 'regularization' },
+    { name: 'attachmentFileId', label: 'Attachment (optional)', type: 'file', span: 2, category: 'regularization', accept: LEAVE_ATTACHMENT_ACCEPT, hint: 'PDF or image, up to 10 MB' },
   ];
   const defaultType = missed ? 'MISSED_PUNCH' : day.isLate && day.lateByMinutes > 0 ? 'LATE_EXCUSE' : day.in ? 'WRONG_TIME' : 'MISSED_PUNCH';
   return (
@@ -547,7 +551,7 @@ function RegularizeForm({ day, onClose }: { day: AttendanceDayRow; onClose: () =
       intro={
         <div className="note">
           Recorded: in {day.in ?? '—'} · out {missed ? 'missing' : (day.out ?? '—')} · {day.statusLabel}
-          {day.isLate && day.lateByMinutes > 0 ? ` · late by ${dur(day.lateByMinutes)}` : ''}
+          {day.isLate && day.lateByMinutes > 0 ? ` · late by ${dur(day.lateByMinutes)}` : day.isLate && day.isEarlyOut ? ' · left early (counts as a late mark)' : ''}
         </div>
       }
       onSubmit={(v) => {

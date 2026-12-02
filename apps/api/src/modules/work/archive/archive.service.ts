@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import type { ArchiveDetail, ArchiveRow } from '@lexisora/shared';
+import { CLIENT_VAULT_PERMS } from '@lexisora/shared';
 import { PrismaService } from '../../../core/prisma/prisma.service';
 import { AuditService } from '../../../core/audit/audit.service';
 import { NotificationsService } from '../../../core/notifications/notifications.service';
@@ -12,7 +13,7 @@ import { paginated } from '../../../core/http/paginate';
 import { WorkDocsService } from '../projects/work-docs.service';
 import { WorkAccessService } from '../work-access.service';
 import { WorkEvents } from '../work-events.service';
-import { archiveAccessLevels } from '../work.rules';
+import { archiveAccessLevels, canSeeClientVault } from '../work.rules';
 import { monthYearLabel } from '../work.util';
 
 type Tab = 'all' | 'web' | 'mobile' | 'internal';
@@ -37,6 +38,12 @@ export class ArchiveService {
     const ctx = requireContext();
     const levels = archiveAccessLevels({ canViewArchive: hasPerm(ctx, 'archive.view'), canViewProjects: hasPerm(ctx, 'projects.view') });
     return levels === null ? {} : { archiveAccess: { in: levels } };
+  }
+
+  /** Same rule as the live project page: client-vault files only for CLIENT_VAULT_PERMS holders. */
+  private seeClientVault(): boolean {
+    const ctx = requireContext();
+    return canSeeClientVault(CLIENT_VAULT_PERMS, (perm) => hasPerm(ctx, perm));
   }
 
   private tabWhere(tab: Tab): Prisma.ProjectWhereInput {
@@ -68,9 +75,11 @@ export class ArchiveService {
   }
 
   private async docCounts(projects: { id: string; clientId: string | null }[]) {
+    // Client-vault files count only for viewers who may open them (same as detail()).
+    const clientIds = this.seeClientVault() ? projects.map((p) => p.clientId).filter((x): x is string => !!x) : [];
     const [pc, cc] = await Promise.all([
       this.prisma.projectDocument.groupBy({ by: ['projectId'], where: { projectId: { in: projects.map((p) => p.id) } }, _count: { _all: true } }),
-      this.prisma.projectDocument.groupBy({ by: ['clientId'], where: { projectId: null, clientId: { in: projects.map((p) => p.clientId).filter((x): x is string => !!x) } }, _count: { _all: true } }),
+      clientIds.length ? this.prisma.projectDocument.groupBy({ by: ['clientId'], where: { projectId: null, clientId: { in: clientIds } }, _count: { _all: true } }) : Promise.resolve([]),
     ]);
     const pOf = new Map(pc.map((x) => [x.projectId, x._count._all]));
     const cOf = new Map(cc.map((x) => [x.clientId, x._count._all]));
@@ -125,9 +134,11 @@ export class ArchiveService {
 
   async detail(id: string): Promise<ArchiveDetail> {
     const p = await this.requireItem(id);
+    // Client-vault files (contracts, NDAs) only for CLIENT_VAULT_PERMS — an "All developers" archive item
+    // opens for every developer, but its client's vault does not (same rule as the live project page).
     const [docs, clientDocs, tasks, members, modules] = await Promise.all([
       this.prisma.projectDocument.findMany({ where: { projectId: id }, orderBy: [{ kind: 'asc' }, { createdAt: 'asc' }] }),
-      p.clientId ? this.prisma.projectDocument.findMany({ where: { clientId: p.clientId, projectId: null }, orderBy: { createdAt: 'asc' } }) : Promise.resolve([]),
+      p.clientId && this.seeClientVault() ? this.prisma.projectDocument.findMany({ where: { clientId: p.clientId, projectId: null }, orderBy: { createdAt: 'asc' } }) : Promise.resolve([]),
       this.prisma.task.groupBy({ by: ['status'], where: { projectId: id, isStanding: false }, _count: { _all: true } }),
       this.prisma.projectMember.findMany({ where: { projectId: id } }),
       this.prisma.projectModule.findMany({ where: { projectId: id }, orderBy: { sortOrder: 'asc' } }),
@@ -171,6 +182,7 @@ export class ArchiveService {
     const p = await this.requireItem(id);
     const d = await this.prisma.projectDocument.findFirst({ where: { id: docId, OR: [{ projectId: p.id }, ...(p.clientId ? [{ clientId: p.clientId, projectId: null }] : [])] } });
     if (!d) throw notFound('Document');
+    if (!d.projectId && !this.seeClientVault()) throw forbidden('Client vault documents are for leads and client managers only');
     const file = await this.storage.read(d.fileId);
     await this.audit.record({ action: 'archive.document.downloaded', entity: 'Project', entityId: id, meta: { title: d.title } });
     return file;

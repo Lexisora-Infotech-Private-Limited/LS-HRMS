@@ -146,6 +146,8 @@
   background: var(--color-bg); border: 1px solid var(--color-neutral-200); border-radius: 999px; box-shadow: 0 6px 16px rgba(15, 23, 42, 0.12);
 }
 .wp-msg.is-mine .wp-msg-actions { right: auto; left: 0; }
+/* A message opened from a copied "#m<seq>" link (L10) */
+.wp-msg.is-linked { border-radius: 12px; background: color-mix(in srgb, var(--color-accent) 12%, transparent); box-shadow: inset 3px 0 0 var(--color-accent); }
 .wp-msg:hover .wp-msg-actions, .wp-msg:focus-within .wp-msg-actions { display: flex; }
 .wp-act { font: inherit; display: inline-flex; align-items: center; gap: 5px; padding: 5px 9px; border-radius: 999px; border: 0; cursor: pointer; font-size: 12px; background: transparent; color: var(--color-neutral-700); }
 .wp-act:hover { background: var(--color-accent-100); color: var(--color-accent-700); }

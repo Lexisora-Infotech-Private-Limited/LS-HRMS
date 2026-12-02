@@ -25,6 +25,7 @@ import { excerptOf, sanitizeHtml } from '../common/html';
 import { dayMonth } from '../common/dates';
 import {
   announcementBody,
+  attachmentProblem,
   audienceKey,
   canRemind,
   canViewNotice,
@@ -136,12 +137,17 @@ export class NoticesService {
     return n.visibility === 'GLOBAL' ? 'Everyone' : this.audience.label((n.audiences ?? []) as WpAudienceRule[]);
   }
 
-  private async fileRows(ids: string[]) {
+  /** Validated attachment rows: the editor's own uploads of an allowed type, or files already on this notice. */
+  private async fileRows(ids: string[], alreadyAttached: string[] = []) {
     if (!ids.length) return [];
-    const rows = await this.prisma.fileObject.findMany({ where: { id: { in: ids } }, select: { id: true, filename: true, size: true, mime: true } });
+    const rows = await this.prisma.fileObject.findMany({ where: { id: { in: ids } }, select: { id: true, filename: true, size: true, mime: true, ownerUserId: true } });
     if (rows.length !== new Set(ids).size) throw badRequest('One of the attachments could not be found — upload it again', 'NOTICE_ATTACHMENT');
-    const tooBig = rows.find((f) => f.size > 10 * 1024 * 1024);
-    if (tooBig) throw badRequest(`${tooBig.filename} is larger than 10 MB`, 'NOTICE_ATTACHMENT');
+    const userId = requireContext().userId ?? null;
+    const kept = new Set(alreadyAttached);
+    for (const f of rows) {
+      const problem = attachmentProblem(f, userId, kept);
+      if (problem) throw badRequest(problem, 'NOTICE_ATTACHMENT');
+    }
     return rows;
   }
 
@@ -408,7 +414,7 @@ export class NoticesService {
     const err = datesError(live ? null : publishAt, expiresAt, new Date());
     if (err) throw badRequest(err, 'NOTICE_DATES');
     const bodyHtml = sanitizeHtml(dto.bodyHtml);
-    const files = await this.fileRows(dto.attachmentFileIds);
+    const files = await this.fileRows(dto.attachmentFileIds, n.attachments.map((a) => a.fileId));
     if (!live && dto.action === 'publish') await this.assertAudienceNotEmpty({ visibility: dto.visibility, audiences: audiences as Prisma.JsonValue, authorEmployeeId: n.authorEmployeeId }, dto.force);
     const changed = [
       dto.title !== n.title && 'title',
@@ -417,9 +423,12 @@ export class NoticesService {
       iso(expiresAt) !== iso(n.expiresAt) && 'expiresAt',
     ].filter(Boolean);
     const tenantId = currentTenantId();
-    await this.prisma.$transaction([
-      this.prisma.notice.update({
-        where: { id },
+    await this.prisma.$transaction(async (tx) => {
+      // Conditional on the status we validated against: if the scheduler published the notice
+      // (or someone else changed its state) meanwhile, this save must not drag it back to DRAFT
+      // or rewrite the audience of a live notice.
+      const r = await tx.notice.updateMany({
+        where: { id, deletedAt: null, status: n.status },
         data: {
           title: dto.title,
           bodyHtml,
@@ -431,17 +440,27 @@ export class NoticesService {
           ...(v.moderator ? { pinned: dto.pinned } : {}),
           ...(dto.emailRecipients !== undefined && !live ? { emailRecipients: dto.emailRecipients } : {}),
         },
-      }),
-      this.prisma.noticeAttachment.deleteMany({ where: { noticeId: id } }),
-      this.prisma.noticeAttachment.createMany({ data: files.map((f) => ({ tenantId, noticeId: id, fileId: f.id, name: f.filename, sizeBytes: f.size, mime: f.mime })) }),
-    ]);
+      });
+      if (r.count !== 1) {
+        const now = await tx.notice.findFirst({ where: { id }, select: { status: true } });
+        throw !live && now && LIVE.includes(now.status as NoticeState)
+          ? new AppError(409, 'NOTICE_WENT_LIVE', 'This notice was published while you were editing, so your changes were not saved. Reopen it to edit the published notice.')
+          : new AppError(409, 'NOTICE_CHANGED', 'This notice changed while you were editing (it was published, unscheduled, archived or deleted). Reopen it and try again.');
+      }
+      await tx.noticeAttachment.deleteMany({ where: { noticeId: id } });
+      await tx.noticeAttachment.createMany({ data: files.map((f) => ({ tenantId, noticeId: id, fileId: f.id, name: f.filename, sizeBytes: f.size, mime: f.mime })) });
+    });
     await this.audit.record({ action: 'notice.update', entity: 'Notice', entityId: id, meta: { changed, ...(!live && dto.action === 'draft' && n.status === 'SCHEDULED' ? { unscheduled: true } : {}) } as Prisma.InputJsonValue });
     if (!live && dto.action === 'publish') return this.publish(id, true);
     return this.detail(id);
   }
 
-  /** DRAFT/SCHEDULED → PUBLISHED now, or SCHEDULED when publishAt is in the future. */
-  async publish(id: string, force = false): Promise<NoticeDetail> {
+  /**
+   * DRAFT/SCHEDULED → PUBLISHED now, or SCHEDULED when publishAt is in the future.
+   * `now` (the drawer's "Publish now") skips the schedule: the notice goes live immediately and
+   * its publishAt is moved to now so it no longer reads as scheduled for later.
+   */
+  async publish(id: string, force = false, now = false): Promise<NoticeDetail> {
     const v = this.viewer();
     const n = await this.load(id);
     this.assertCanManage(n, v);
@@ -449,10 +468,16 @@ export class NoticesService {
     this.assertCanPublish(n.visibility, v);
     const ids = await this.resolveRecipients(n);
     if (!ids.length) await this.assertAudienceNotEmpty(n, force);
-    if (publishTarget(n.publishAt, new Date()) === 'SCHEDULED') {
+    const at = new Date();
+    if (publishTarget(n.publishAt, at, now) === 'SCHEDULED') {
       await this.prisma.notice.update({ where: { id }, data: { status: 'SCHEDULED' } });
       await this.audit.record({ action: 'notice.schedule', entity: 'Notice', entityId: id, meta: { publishAt: iso(n.publishAt) } });
       return this.detail(id);
+    }
+    // "Publish now" on a notice scheduled for later: it goes out now, so its publish time is now too.
+    if (now && n.publishAt && n.publishAt > at) {
+      await this.prisma.notice.updateMany({ where: { id, status: { in: ['DRAFT', 'SCHEDULED'] } }, data: { publishAt: at } });
+      n.publishAt = at;
     }
     await this.goLive(n, ids);
     return this.detail(id);

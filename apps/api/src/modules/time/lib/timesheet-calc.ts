@@ -163,6 +163,20 @@ export function outsideHoursMinutes(from: number, to: number): { minutes: number
   return { minutes };
 }
 
+/**
+ * Idle claims an approval step reviews: a Project Lead step (L1, `scopeProjectId` set — null for the
+ * internal / no-project row) only its project's claims (the task's project, else the claim's own);
+ * the Reporting Manager step (`scopeProjectId` undefined) all of them.
+ */
+export function claimsInStepScope<C extends { taskId: string | null; projectId?: string | null }>(
+  claims: C[],
+  taskProject: (taskId: string) => string | null | undefined,
+  scopeProjectId: string | null | undefined,
+): C[] {
+  if (scopeProjectId === undefined) return claims;
+  return claims.filter((c) => ((c.taskId ? taskProject(c.taskId) : undefined) ?? c.projectId ?? null) === scopeProjectId);
+}
+
 /** "4:30" / "–" grid format. */
 export function hmm(minutes: number): string {
   if (!minutes) return '–';

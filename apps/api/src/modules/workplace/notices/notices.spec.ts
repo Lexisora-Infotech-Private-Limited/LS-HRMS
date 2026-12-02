@@ -38,6 +38,13 @@ describe('notice state machine', () => {
     expect(publishTarget(mins(2), now)).toBe('SCHEDULED');
   });
 
+  it('"Publish now" goes live even when a future publish time is set', () => {
+    expect(publishTarget(mins(24 * 60), now, true)).toBe('PUBLISHED');
+    expect(publishTarget(null, now, true)).toBe('PUBLISHED');
+    // The scheduler / form path (no explicit "now") still schedules.
+    expect(publishTarget(mins(24 * 60), now, false)).toBe('SCHEDULED');
+  });
+
   it('requires expiry after the publish time (or now)', () => {
     expect(datesError(null, null, now)).toBeNull();
     expect(datesError(null, mins(60), now)).toBeNull();

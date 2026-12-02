@@ -28,9 +28,11 @@ import { CrossReader } from '../cross';
 import {
   computeDay,
   countsAsLateMark,
+  inPrevNightShift,
   isCountedLate,
   isWeeklyOff,
   latePenaltyDays,
+  overrideKeepsLateHalfDay,
   punchLateness,
   requiredMinutes,
   secondHalfStart,
@@ -42,6 +44,7 @@ import {
 import { freePart, idleSpanLabel, splitByIdle } from '../lib/idle-spans';
 import { NOT_EMPTY_DRAFT } from '../lib/timesheet-calc';
 import { KeyedLock } from '../lib/keyed-lock';
+import { monthLockState } from '../lib/compliance';
 import { effectiveAudience, evaluatePunch, modeNote, trackerMode, webPunchAllowed, type GeoInput } from '../lib/policy';
 import { addDays, dateOf, dayLabel, daysBetween, fmtMinute, istHm, istInstant, istKeyOf, keyOf, monthOf, monthRange, prevMonth, shortDur } from '../lib/time-utils';
 import { PeriodLockService } from './period-lock.service';
@@ -142,9 +145,11 @@ export class AttendanceService {
 
     let open = await this.openSession(emp.id);
     if (open) open = await this.closeIfStale(open, at);
+    // Day a new session belongs to: the calendar day, or yesterday while inside yesterday's night shift.
+    const inDay = open ? istKeyOf(at) : await this.shiftDayOf(emp, at);
     // Biometric FIRST_LAST: the first tap of the day is IN, every later tap moves the day's OUT.
     if (input.storeUnknownDirection && !open && !input.direction) {
-      const last = await this.prisma.workSession.findFirst({ where: { employeeId: emp.id, attendanceDate: dateOf(istKeyOf(at)), endedAt: { not: null } }, orderBy: { startedAt: 'desc' } });
+      const last = await this.prisma.workSession.findFirst({ where: { employeeId: emp.id, attendanceDate: dateOf(inDay), endedAt: { not: null } }, orderBy: { startedAt: 'desc' } });
       if (last && last.endedAt! <= at) return this.extendLastOut(emp.id, last, at, input);
     }
     const direction: 'IN' | 'OUT' = input.direction ?? (open ? 'OUT' : 'IN');
@@ -164,7 +169,7 @@ export class AttendanceService {
       }
     }
 
-    const date = direction === 'OUT' && open ? keyOf(open.attendanceDate) : istKeyOf(at);
+    const date = direction === 'OUT' && open ? keyOf(open.attendanceDate) : inDay;
     const reject = async (code: string, message: string, status = 403, geo?: { geoStatus: string; distanceM: number | null }) => {
       await this.prisma.attendancePunch.create({
         data: {
@@ -255,6 +260,17 @@ export class AttendanceService {
     this.events.emit('attendance.punched', { employeeId: emp.id, date, direction, source: input.source });
     if (emp.userId) this.realtime.toUser(emp.userId, 'attendance.state', { state: direction, sessionStart: direction === 'IN' ? at.toISOString() : null, source: input.source });
     return { ok: true, direction, day, session, punchId: punch.id };
+  }
+
+  /**
+   * Business day of a punch-in at `at`: the previous day while `at` is inside that day's night shift
+   * (shift 22:00–06:00: a late punch-in at 00:40 is yesterday's shift, as its punch-out already is),
+   * otherwise the calendar day.
+   */
+  private async shiftDayOf(emp: EmployeeLite, at: Date): Promise<string> {
+    const today = istKeyOf(at);
+    const prev = addDays(today, -1);
+    return inPrevNightShift(at, prev, toShiftLike(await this.policies.shiftFor(emp, prev))) ? prev : today;
   }
 
   /** FIRST_LAST biometric: a later tap moves the day's last OUT instead of opening a new session. */
@@ -448,9 +464,10 @@ export class AttendanceService {
       lateOrdinal: limited && sessions.length ? await this.lateOrdinal(employeeId, key) : 0,
       policy: r.policy,
     });
+    const overridden = !!existing?.overriddenByName;
     const data = {
-      status: existing?.overriddenByName ? existing.status : res.status,
-      presentFraction: existing?.overriddenByName ? existing.presentFraction : res.presentFraction,
+      status: overridden ? existing!.status : res.status,
+      presentFraction: overridden ? existing!.presentFraction : res.presentFraction,
       firstInAt: res.firstInAt,
       lastOutAt: res.lastOutAt,
       primarySource: res.primarySource,
@@ -462,7 +479,9 @@ export class AttendanceService {
       isLate: res.isLate,
       lateByMinutes: res.lateByMinutes,
       lateExcused: res.lateExcused,
-      lateHalfDay: res.lateHalfDay,
+      // An HR override that leaves no worked half (present, absent, …) drops the late half day, so
+      // leave removes the half-day leave booked for it and a later recompute doesn't book it again.
+      lateHalfDay: res.lateHalfDay && (!overridden || overrideKeepsLateHalfDay(existing!.status, existing!.presentFraction)),
       isEarlyOut: res.isEarlyOut,
       leaveFraction: res.leaveFraction,
       leaveTypeCode: res.leaveTypeCode,
@@ -686,7 +705,7 @@ export class AttendanceService {
     };
   }
 
-  async month(employeeId: string, month: string): Promise<AttendanceMonth> {
+  async month(employeeId: string, month: string): Promise<AttendanceMonth & { lockedUpTo: string | null }> {
     const emp = await this.policies.employee(employeeId);
     if (!emp) throw notFound('Employee');
     const { from, to } = monthRange(month);
@@ -704,9 +723,10 @@ export class AttendanceService {
       for (const d of [...missing, ...stale]) await this.recomputeDay(employeeId, d);
       rows = await load();
     }
-    const [regs, locked, r, unclosed] = await Promise.all([
+    const [regs, lockedUpTo, r, unclosed] = await Promise.all([
       this.prisma.attendanceRegularization.findMany({ where: { employeeId, date: { gte: dateOf(from), lte: dateOf(to) }, status: { in: ['PENDING', 'APPROVED'] } }, select: { date: true, status: true } }),
-      this.locks.isLocked(to),
+      // Checking only the month end missed a month locked up to the 15th: read the lock's own day.
+      this.locks.lockedUpTo(month),
       this.resolve(emp, last >= start ? last : today),
       // Sessions never punched out (open, or auto-closed at shift end) → "open since" on missed-punch rows.
       this.prisma.workSession.findMany({ where: { employeeId, attendanceDate: { gte: dateOf(from), lte: dateOf(to) }, OR: [{ endedAt: null }, { autoClosed: true, source: { not: 'DESKTOP' } }] }, select: { attendanceDate: true, startedAt: true }, orderBy: { startedAt: 'asc' } }),
@@ -775,7 +795,8 @@ export class AttendanceService {
         correctionsLeft,
       },
       days,
-      locked,
+      // locked = the whole month; lockedUpTo also names a partial lock ("Locked up to 15 Nov").
+      ...monthLockState(lockedUpTo, to),
     };
   }
 
@@ -956,9 +977,13 @@ export class AttendanceService {
     if (!day) throw notFound('Attendance day');
     if (day.isLocked) throw new AppError(409, 'PERIOD_LOCKED', 'This date is in a locked attendance period');
     const ctx = getContext();
-    const saved = await this.prisma.attendanceDay.update({ where: { id }, data: { status: input.status, presentFraction: input.presentFraction, overriddenByName: ctx?.userName ?? 'HR', overrideReason: input.reason } });
+    // Same rule as corrections, leave and timesheets: nobody decides their own attendance.
+    if (ctx?.employeeId && day.employeeId === ctx.employeeId) throw forbidden("You can't override your own attendance · ask another HR admin");
+    await this.prisma.attendanceDay.update({ where: { id }, data: { status: input.status, presentFraction: input.presentFraction, overriddenByName: ctx?.userName ?? 'HR', overrideReason: input.reason } });
     await this.audit.record({ action: 'day.overridden', entity: 'AttendanceDay', entityId: id, meta: { before: { status: day.status, presentFraction: day.presentFraction }, after: input } as any });
-    return saved;
+    // Recompute keeps the override and tells leave (attendance.dayComputed): an override that leaves no
+    // late half day removes the half-day leave booked for the late arrival (LeaveLateArrivalService).
+    return (await this.recomputeDay(day.employeeId, keyOf(day.date))) ?? (await this.prisma.attendanceDay.findFirstOrThrow({ where: { id } }));
   }
 
   /** Profile → Attendance tab: Month | Present | Leave | Idle | Late for the last N months. */

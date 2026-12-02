@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { activeTimezone } from '../region';
 
 /**
  * Workplace domain contracts: dashboard, notices, feed, kudos/EOTM, certificates, chat,
@@ -80,9 +81,9 @@ export type DashboardResponse = {
   failed?: ('todos' | 'approvals' | 'announcements' | 'events' | 'quote')[];
 };
 
-/** "Good morning" before 12:00, afternoon until 16:59, evening after (IST). */
-export function dayPartFor(d: Date = new Date()): 'morning' | 'afternoon' | 'evening' {
-  const h = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', hour12: false }).format(d));
+/** "Good morning" before 12:00, afternoon until 16:59, evening after (tenant zone: IST / UK time). */
+export function dayPartFor(d: Date = new Date(), tz: string = activeTimezone()): 'morning' | 'afternoon' | 'evening' {
+  const h = Number(new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', hourCycle: 'h23' }).format(d));
   return h < 12 ? 'morning' : h < 17 ? 'afternoon' : 'evening';
 }
 
@@ -413,6 +414,8 @@ export type ChatChannelRow = {
   archived: boolean;
   /** May archive / unarchive: channel managers, except on #general and #announcements (never archived). */
   canArchive: boolean;
+  /** May start a new call (rings every member): in #general / #announcements only HR/Admin. Joining a live call is always allowed. */
+  canStartCall?: boolean;
 };
 export type ChatAttachment = { fileId: string; name: string; mime: string; size: number };
 export type ChatMessageRow = {

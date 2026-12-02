@@ -172,6 +172,14 @@ export default function ChatPage() {
       </aside>
       {active ? (
         <ChannelPane key={active.id} channel={active} myUserId={myUserId} callsEnabled={data.callsEnabled} onStartCall={startCall} onLeft={() => setParams({})} onOpenChannel={open} channels={data.channels} />
+      ) : params.get('c') ? (
+        // A shared ?c= link to a channel that was deleted, or that you are not a member of.
+        <div className="wp-chat-empty">
+          <Empty>
+            This channel was not found, or you’re not a member of it. Public channels can be joined from{' '}
+            <button className="wp-link" onClick={() => setBrowse(true)}>Browse channels</button>; for a private one, ask its owner to add you.
+          </Empty>
+        </div>
       ) : (
         <div className="wp-chat-empty"><Empty>Pick a channel or start a conversation.</Empty></div>
       )}
@@ -192,6 +200,12 @@ export default function ChatPage() {
       {newDm && <NewMessageModal myUserId={myUserId} onClose={() => setNewDm(false)} onOpen={(id) => { setNewDm(false); open(id); }} />}
     </div>
   );
+}
+
+/** "#m42" in the URL (a copied message link) → 42. */
+function linkedSeq(): number | null {
+  const m = /^#m(\d+)$/.exec(window.location.hash);
+  return m ? Number(m[1]) : null;
 }
 
 function beep() {
@@ -336,6 +350,9 @@ function ChannelPane({ channel, myUserId, callsEnabled, onStartCall, onLeft, onO
   const lastTyping = useRef(0);
   const typingOff = useRef<ReturnType<typeof setTimeout>>();
   const restore = useRef<number | null>(null);
+  // "Copy link" → /chat?c=<channel>#m<seq>: jump to (and highlight) that message once it is loaded.
+  const jumpTo = useRef<number | null>(linkedSeq());
+  const [flash, setFlash] = useState<number | null>(null);
   const members = useQuery({ queryKey: hubKeys.members(channel.id), queryFn: () => hubApi.members(channel.id), staleTime: 60_000 });
   const dm = channel.kind === 'DM' || channel.kind === 'GROUP_DM';
 
@@ -354,9 +371,18 @@ function ChannelPane({ channel, myUserId, callsEnabled, onStartCall, onLeft, onO
     emitRealtime('chat:join', { channelId: channel.id });
     hubApi
       .messages(channel.id, { limit: 50 })
-      .then((p) => {
+      .then(async (p) => {
+        let { items, hasMore } = p;
+        const target = jumpTo.current;
+        // A linked message older than the first page: page back (up to ~1,000 messages) until it is loaded.
+        for (let i = 0; target && hasMore && items.length && items[0]!.seq > target && i < 10; i++) {
+          const older = await hubApi.messages(channel.id, { beforeSeq: items[0]!.seq, limit: 100 });
+          items = [...older.items, ...items];
+          hasMore = older.hasMore;
+        }
         if (!alive) return;
-        setPage({ items: p.items, hasMore: p.hasMore });
+        if (target) stick.current = false;
+        setPage({ items, hasMore });
         markRead(p.lastSeq);
       })
       .catch((e) => alive && setError(e));
@@ -426,11 +452,45 @@ function ChannelPane({ channel, myUserId, callsEnabled, onStartCall, onLeft, onO
     };
   }, [channel.id, myUserId, markRead]);
 
+  // Messages that arrived while the tab was hidden were not marked read (above). When the user
+  // comes back to the tab (or the window regains focus), mark the open channel read up to the
+  // newest message so its unread badge doesn't stay stuck.
+  const channelRef = useRef(channel);
+  channelRef.current = channel;
+  useEffect(() => {
+    const onBack = () => {
+      if (document.visibilityState !== 'visible') return;
+      const c = channelRef.current;
+      const items = pageRef.current?.items ?? [];
+      const newest = Math.max(c.lastSeq, items.length ? items[items.length - 1]!.seq : 0);
+      if (newest > c.lastReadSeq || c.unread > 0) markRead(newest);
+    };
+    document.addEventListener('visibilitychange', onBack);
+    window.addEventListener('focus', onBack);
+    return () => {
+      document.removeEventListener('visibilitychange', onBack);
+      window.removeEventListener('focus', onBack);
+    };
+  }, [markRead]);
+
   // Scroll: stick to the bottom for new messages; keep position when older pages load.
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el || !page) return;
-    if (restore.current !== null) {
+    if (jumpTo.current !== null) {
+      const seq = jumpTo.current;
+      jumpTo.current = null;
+      history.replaceState(history.state, '', location.pathname + location.search); // don't jump again on remount
+      const target = el.querySelector<HTMLElement>(`[data-seq="${seq}"]`);
+      if (target) {
+        target.scrollIntoView({ block: 'center' });
+        setFlash(seq);
+      } else {
+        el.scrollTop = el.scrollHeight;
+        stick.current = true;
+        toast('That message is no longer available — showing the latest messages');
+      }
+    } else if (restore.current !== null) {
       el.scrollTop = el.scrollHeight - restore.current;
       restore.current = null;
     } else if (stick.current) el.scrollTop = el.scrollHeight;
@@ -640,8 +700,8 @@ function ChannelPane({ channel, myUserId, callsEnabled, onStartCall, onLeft, onO
             <button
               key={k}
               className={`wp-call-btn k-${k.toLowerCase()}`}
-              disabled={!channel.canPost || !callsEnabled}
-              title={!callsEnabled ? CALLS_NOT_SET_UP : channel.canPost ? undefined : (channel.postingNote ?? undefined)}
+              disabled={!channel.canPost || !callsEnabled || channel.canStartCall === false}
+              title={!callsEnabled ? CALLS_NOT_SET_UP : !channel.canPost ? (channel.postingNote ?? undefined) : channel.canStartCall === false ? 'Only HR/Admin can start a call in a company-wide channel' : undefined}
               onClick={() => onStartCall(k)}
             >
               <Icon name={CALL_ICON[k]} size={15} />
@@ -692,14 +752,14 @@ function ChannelPane({ channel, myUserId, callsEnabled, onStartCall, onLeft, onO
                   {newDay && <div className="wp-day-sep"><span>{dayHeading(m.createdAt)}</span></div>}
                   {showDivider && <div className="wp-new-sep"><span>New messages</span></div>}
                   {m.kind !== 'USER' ? (
-                    <div className="wp-sys-msg">
+                    <div className="wp-sys-msg" data-seq={m.seq}>
                       <span>
                         {m.kind === 'CALL_SUMMARY' && <Icon name="phone" size={12} />}
                         {m.body} · {m.t}
                       </span>
                     </div>
                   ) : (
-                    <div className={`wp-msg${f.mine ? ' is-mine' : ''}${grouped(i) ? ' is-grouped' : ''}${m.mentions.includes(myUserId) ? ' is-mention' : ''}`}>
+                    <div className={`wp-msg${f.mine ? ' is-mine' : ''}${grouped(i) ? ' is-grouped' : ''}${m.mentions.includes(myUserId) ? ' is-mention' : ''}${flash === m.seq ? ' is-linked' : ''}`} data-seq={m.seq}>
                       {grouped(i) ? <span className="wp-msg-avatar ghost" aria-hidden /> : <span className={`wp-msg-avatar ${toneOf(m.who)}`} aria-hidden>{m.init}</span>}
                       <div className="wp-msg-body">
                         {!grouped(i) && <div className="wp-msg-head"><strong>{m.who}</strong> <span className="muted">{m.t}</span>{m.editedAt && !m.deleted && <span className="muted"> · edited</span>}</div>}

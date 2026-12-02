@@ -39,6 +39,24 @@ describe('payroll day classification', () => {
     expect(covered.paidLeaveDays).toBe(0.5);
   });
 
+  it('half-day leave with the other half not worked: the un-worked half is LOP', () => {
+    const r = classifyDays(input({ leave: lv({ '2026-09-08': [{ units: 0.5, isPaid: true, code: 'CL' }] }), attendance: att({ '2026-09-08': { status: 'HALF_DAY_LEAVE', presentFraction: 0 } }) }));
+    expect(r.paidLeaveDays).toBe(0.5);
+    expect(r.absentDays).toBe(0.5);
+    expect(r.presentDays).toBe(20); // the other 20 working days; 8 Sep adds nothing
+    // Unpaid half-day leave + absent other half: 0.5 unpaid leave + 0.5 LOP.
+    const lwp = classifyDays(input({ leave: lv({ '2026-09-08': [{ units: 0.5, isPaid: false, code: 'LWP' }] }), attendance: att({ '2026-09-08': { status: 'HALF_DAY_LEAVE', presentFraction: 0 } }) }));
+    expect(lwp).toMatchObject({ unpaidLeaveDays: 0.5, absentDays: 0.5 });
+  });
+
+  it('half-day leave missing from the leave rows keeps the old rule (only the uncovered half is LOP)', () => {
+    const worked = classifyDays(input({ attendance: att({ '2026-09-08': { status: 'HALF_DAY_LEAVE', presentFraction: 0.5 } }) }));
+    expect(worked.absentDays).toBe(0.5);
+    const partly = classifyDays(input({ leave: lv({ '2026-09-08': [{ units: 0.25, isPaid: true, code: 'CL' }] }), attendance: att({ '2026-09-08': { status: 'HALF_DAY_LEAVE', presentFraction: 0.5 } }) }));
+    expect(partly.absentDays).toBe(0.25);
+    expect(partly.presentDays).toBe(20.5);
+  });
+
   it('unpaid leave (LWP) is counted separately from absence', () => {
     const r = classifyDays(input({ leave: lv({ '2026-09-09': [{ units: 1, isPaid: false, code: 'LWP' }] }) }));
     expect(r.unpaidLeaveDays).toBe(1);

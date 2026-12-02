@@ -5,7 +5,8 @@ import { RequirePerm } from '../../../core/auth/decorators';
 import { ZodPipe } from '../../../core/http/zod.pipe';
 import { NoticesService } from './notices.service';
 
-const publishBody = z.object({ force: z.boolean().default(false) }).default({});
+/** `now: true` = the "Publish now" button: go live immediately even if a future publish time is set. */
+const publishBody = z.object({ force: z.boolean().default(false), now: z.boolean().default(false) }).default({});
 
 /** Notice board — /notices (spec §2). */
 @Controller('notices')
@@ -70,7 +71,7 @@ export class NoticesController {
   @Post(':id/publish')
   @RequirePerm('notices.publish.global', 'notices.publish.team')
   publish(@Param('id') id: string, @Body(new ZodPipe(publishBody)) b: z.infer<typeof publishBody>) {
-    return this.svc.publish(id, b.force);
+    return this.svc.publish(id, b.force, b.now);
   }
 
   @Post(':id/unschedule')

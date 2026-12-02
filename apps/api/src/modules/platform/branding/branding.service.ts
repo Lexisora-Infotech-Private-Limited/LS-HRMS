@@ -114,6 +114,15 @@ export class BrandingService {
     st.defaultId = id;
     await this.settings.set(PALETTES_KEY, st);
     await this.audit.record({ action: 'branding.palette.default', entity: 'Tenant', entityId: requireContext().tenantId, meta: { id, name: p.name } });
+    // The default palette is also the live theme: publish it straight away (logo, product name and
+    // login domain stay as they are). Skipped when it is already live, or the plan has no branding.
+    const t = await this.tenant();
+    const live = t.brandAccent.toLowerCase() === p.primary.toLowerCase() && t.brandAccent2.toLowerCase() === p.secondary.toLowerCase();
+    // Only a theme a person published counts (the automatic sign-up v1 has no publisher).
+    const published = (await this.prisma.brandingVersion.count({ where: { status: 'PUBLISHED', OR: [{ publishedById: { not: null } }, { version: { gt: 1 } }] } })) > 0;
+    if ((!live || !published) && PLAN_RANK[await this.plan()] >= PLAN_RANK.GROWTH) {
+      return this.publish({ presetKey: p.id, primaryHex: p.primary, secondaryHex: p.secondary, logoFileId: t.logoFileId, productName: t.brandName, domain: t.domain });
+    }
     return this.get();
   }
 

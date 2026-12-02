@@ -123,6 +123,35 @@ export function crossedEstimate(before: number, after: number, estimatedMinutes:
   return !!estimatedMinutes && estimatedMinutes > 0 && before < estimatedMinutes && after >= estimatedMinutes;
 }
 
+// ── Billable KPI ───────────────────────────────────────────────────────────
+
+/**
+ * Projects KPI "Billable hours this month": every billable client project (not internal), whatever its
+ * status today — a project cancelled, completed or archived later in the month still had billable work
+ * logged in it. Which hours count is decided by the month's time entries (WorkMetrics.billableMinutes);
+ * ₹ = minutes × (project rate ?? client default rate) / 60 per project, so hours and ₹ cover the same set.
+ */
+export function billableTotals(
+  projects: { id: string; name: string; billable: boolean; isInternal: boolean; ratePerHourPaise: number | null; clientRatePerHourPaise: number | null }[],
+  minutesByProject: ReadonlyMap<string, number>,
+): { minutes: number; paise: number; rateMissing: string[] } {
+  let minutes = 0;
+  let paise = 0;
+  const rateMissing: string[] = [];
+  for (const p of projects) {
+    if (!p.billable || p.isInternal) continue;
+    const min = minutesByProject.get(p.id) ?? 0;
+    const rate = p.ratePerHourPaise ?? p.clientRatePerHourPaise ?? null;
+    minutes += min;
+    if (rate == null) {
+      if (min > 0) rateMissing.push(p.name);
+      continue;
+    }
+    paise += Math.round((min * rate) / 60);
+  }
+  return { minutes, paise, rateMissing };
+}
+
 // ── Git naming ─────────────────────────────────────────────────────────────
 
 /** "feature/{key}" + "AT-101" → "feature/at-101" (lowercased, slug-safe, ≤ 100 chars). */
@@ -400,6 +429,14 @@ export function archiveAccessLevels(p: { canViewArchive: boolean; canViewProject
 export function canOpenArchiveItem(access: string, p: { canViewArchive: boolean; canViewProjects: boolean }): boolean {
   const levels = archiveAccessLevels(p);
   return levels === null || levels.includes(access as ArchiveAccessKey);
+}
+
+/**
+ * Client-vault documents (contracts, NDAs) — same rule everywhere: the live project page, the archive
+ * drawer, archive downloads and /files. `vaultPerms` is CLIENT_VAULT_PERMS from shared.
+ */
+export function canSeeClientVault<P extends string>(vaultPerms: readonly P[], has: (perm: P) => boolean): boolean {
+  return vaultPerms.some((perm) => has(perm));
 }
 
 // ── Interns ────────────────────────────────────────────────────────────────

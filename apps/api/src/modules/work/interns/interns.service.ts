@@ -11,7 +11,7 @@ import { hasPerm } from '../../../core/auth/decorators';
 import { AppError, forbidden, notFound } from '../../../core/http/errors';
 import { WorkMetricsService } from '../projects/work-metrics.service';
 import { addDays, internAccess, internDayStatus, internForbiddenFields, meanScore, nextWorkingDay, weekStartOf, type InternStatus } from '../work.rules';
-import { dateKey, dateOnly, hoursOf, istMinuteOfDay, todayKey } from '../work.util';
+import { dateKey, dateOnly, hoursOf, minuteOfDay, todayKey } from '../work.util';
 import { tenantsForCron } from '../../../core/region/region-cache';
 
 type Me = { employeeId: string | null; name: string; userId: string | null; viewAll: boolean; canAssign: boolean };
@@ -163,7 +163,7 @@ export class InternsService {
     const today = todayKey();
     return interns.map((i) => {
       const mine = tasks.filter((t) => t.internEmployeeId === i.id).map((t) => rows.get(t.id)!);
-      const st = internDayStatus(mine.map((t) => t.status as InternStatus), { isPastDay: date < today, afterCutoff: date === today && istMinuteOfDay() >= 18 * 60 + 30 });
+      const st = internDayStatus(mine.map((t) => t.status as InternStatus), { isPastDay: date < today, afterCutoff: date === today && minuteOfDay() >= 18 * 60 + 30 });
       return {
         internEmployeeId: i.id,
         internName: i.fullName,

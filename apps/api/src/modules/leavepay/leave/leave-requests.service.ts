@@ -26,7 +26,8 @@ import { SettingsService } from '../../../core/settings/settings.service';
 import { OrgService } from '../../../core/org/org.service';
 import { addDays, dayMonth, dd, diffDays, dk, eachDay, periodOf, rangeLabel, todayKey, yearOf, type DateKey } from '../common/dates';
 import { WorkCalendarService } from '../common/calendar.service';
-import { consumeCompOff, expandLeaveDays, fmtDays, markLop, round2, sessionsConflict, splitPaid, type Session } from './leave-calc';
+import { PeriodLockService } from '../../time/services/period-lock.service';
+import { consumeCompOff, expandLeaveDays, fmtDays, markLop, mergeSessions, round2, sessionsConflict, splitPaid, type Session } from './leave-calc';
 import { LeaveLedgerService } from './leave-ledger.service';
 import {
   ACTIVE_STATUSES,
@@ -68,6 +69,8 @@ export class LeaveRequestsService {
     private readonly seq: SequenceService,
     private readonly settings: SettingsService,
     private readonly org: OrgService,
+    // Exported by TimeModule, which LeavepayModule imports.
+    private readonly locks: PeriodLockService,
   ) {}
 
   // ── helpers ────────────────────────────────────────────────────────────
@@ -115,6 +118,18 @@ export class LeaveRequestsService {
       if (hit) out.set(r.id, payrollClosedLabel(hit.run));
     }
     return out;
+  }
+
+  /** Message when a leave date is in a locked attendance period (null = all open). */
+  private async lockedMessage(dates: string[], what: string): Promise<string | null> {
+    const hit = await this.locks.firstLocked(dates);
+    return hit ? `Attendance for ${dayMonth(hit)} is in a locked period, so this leave can't be ${what} · ask HR to unlock the period first` : null;
+  }
+
+  /** Leave on a date of a locked attendance period can't be approved, cancelled or added (422 PERIOD_LOCKED). */
+  private async assertPeriodOpen(days: { date: string; units?: number }[], what: string) {
+    const msg = await this.lockedMessage(days.filter((d) => (d.units ?? 1) > 0).map((d) => d.date), what);
+    if (msg) throw new AppError(422, 'PERIOD_LOCKED', msg);
   }
 
   private async assertPayrollOpen(r: { id: string; employeeId: string; status: string; fromDate: Date; toDate: Date }) {
@@ -284,11 +299,13 @@ export class LeaveRequestsService {
     });
     const coverage = new Map<string, Session>();
     const sandwichCoverage = new Map<string, Session>();
+    // Every row on a date counts (a first-half and a second-half request, or a day split into a paid
+    // and an unpaid half): both halves = the full day, so no third half day fits on that date.
     for (const r of existing) {
       for (const d of (r.dayBreakdown as BreakdownDay[]) ?? []) {
         if (d.units <= 0) continue;
-        coverage.set(d.date, d.session);
-        if (r.leaveType.sandwichWeeklyOffs || r.leaveType.sandwichHolidays) sandwichCoverage.set(d.date, d.session);
+        coverage.set(d.date, mergeSessions(coverage.get(d.date), d.session));
+        if (r.leaveType.sandwichWeeklyOffs || r.leaveType.sandwichHolidays) sandwichCoverage.set(d.date, mergeSessions(sandwichCoverage.get(d.date), d.session));
       }
     }
     const ex = expandLeaveDays({
@@ -312,6 +329,8 @@ export class LeaveRequestsService {
       }
     }
     if (emp.exitDate && to > dk(emp.exitDate)) blocks.push('Leave cannot extend past your last working day');
+    const lockedMsg = await this.lockedMessage(ex.days.filter((d) => d.units > 0).map((d) => d.date), 'added');
+    if (lockedMsg) blocks.push(lockedMsg);
 
     // Balance per leave year.
     const settings = await this.leaveSettings();
@@ -570,7 +589,8 @@ export class LeaveRequestsService {
   async cancelSystem(id: string, reason: string): Promise<void> {
     const r = await this.load(id);
     if (r.status === 'PENDING') {
-      await this.prisma.leaveRequest.update({ where: { id }, data: { status: 'WITHDRAWN', decidedAt: new Date(), cancelReason: reason, version: { increment: 1 } } });
+      const upd = await this.prisma.leaveRequest.updateMany({ where: { id, status: 'PENDING' }, data: { status: 'WITHDRAWN', decidedAt: new Date(), cancelReason: reason, version: { increment: 1 } } });
+      if (!upd.count) return;
       await this.recomputeYears(r.employeeId, r.leaveTypeId, (r.dayBreakdown as BreakdownDay[]) ?? []);
       this.events.emit('leave.decided', { requestId: r.id, employeeId: r.employeeId, status: 'WITHDRAWN' });
     } else if (r.status === 'APPROVED' || r.status === 'CANCELLATION_PENDING') {
@@ -584,6 +604,8 @@ export class LeaveRequestsService {
     this.assertDecider(r, opts);
     const ctx = requireContext();
     const days = ((r.dayBreakdown as BreakdownDay[]) ?? []).filter((d) => d.units > 0);
+    // The period may have been locked after the request was raised.
+    await this.assertPeriodOpen(days, 'approved');
     // Re-check comp-off availability at approval time (grants may have expired).
     let consumed: { grantId: string; units: number }[] = [];
     if (r.leaveType.isCompOff) {
@@ -641,7 +663,8 @@ export class LeaveRequestsService {
     if (r.employeeId !== me) throw forbidden('Only the applicant can withdraw a request');
     if (r.autoReason) throw forbidden(LATE_HALF_DAY_LOCKED);
     if (r.status !== 'PENDING') throw new AppError(409, 'LEAVE_STATE', 'Only pending requests can be withdrawn');
-    await this.prisma.leaveRequest.update({ where: { id }, data: { status: 'WITHDRAWN', decidedAt: new Date(), version: { increment: 1 } } });
+    const upd = await this.prisma.leaveRequest.updateMany({ where: { id, status: 'PENDING' }, data: { status: 'WITHDRAWN', decidedAt: new Date(), version: { increment: 1 } } });
+    if (!upd.count) throw new AppError(409, 'LEAVE_STATE', 'Only pending requests can be withdrawn');
     await this.recomputeYears(r.employeeId, r.leaveTypeId, (r.dayBreakdown as BreakdownDay[]) ?? []);
     await this.audit.record({ action: 'leave.request.withdrawn', entity: 'LeaveRequest', entityId: r.id });
     const users = await this.notifications.usersForEmployees([r.approverEmployeeId]);
@@ -666,7 +689,9 @@ export class LeaveRequestsService {
     if (r.status !== 'APPROVED') throw new AppError(409, 'LEAVE_STATE', 'Only approved requests can be cancelled');
     await this.assertPayrollOpen(r);
     if (hrForOther || dk(r.fromDate) > todayKey()) return this.doCancel(r, reason);
-    await this.prisma.leaveRequest.update({ where: { id }, data: { status: 'CANCELLATION_PENDING', cancelReason: reason || null, cancelRequestedAt: new Date(), version: { increment: 1 } } });
+    await this.assertPeriodOpen((r.dayBreakdown as BreakdownDay[]) ?? [], 'cancelled');
+    const upd = await this.prisma.leaveRequest.updateMany({ where: { id, status: 'APPROVED' }, data: { status: 'CANCELLATION_PENDING', cancelReason: reason || null, cancelRequestedAt: new Date(), version: { increment: 1 } } });
+    if (!upd.count) throw new AppError(409, 'LEAVE_STATE', 'Only approved requests can be cancelled');
     await this.audit.record({ action: 'leave.request.cancel_requested', entity: 'LeaveRequest', entityId: r.id, meta: { reason: reason ?? null } });
     const users = await this.notifications.usersForEmployees([r.approverEmployeeId]);
     await this.notifications.notify({ userIds: users, type: 'leave.cancel_requested', title: `${r.employee.fullName} asked to cancel approved leave`, body: `${r.leaveType.name} · ${requestDatesLabel(r.fromDate, r.toDate, r.halfDay)}${reason ? ` · ${reason}` : ''}`, link: '/leave?tab=team', from: r.employee.fullName, email: true });
@@ -684,7 +709,8 @@ export class LeaveRequestsService {
     }
     // The comment typed in the Reject dialog is kept and sent to the employee (L21: it used to be dropped).
     const note = comment?.trim() || null;
-    await this.prisma.leaveRequest.update({ where: { id }, data: { status: 'APPROVED', version: { increment: 1 }, ...(note ? { decisionNote: `Cancellation declined: ${note}` } : {}) } });
+    const upd = await this.prisma.leaveRequest.updateMany({ where: { id, status: 'CANCELLATION_PENDING' }, data: { status: 'APPROVED', version: { increment: 1 }, ...(note ? { decisionNote: `Cancellation declined: ${note}` } : {}) } });
+    if (!upd.count) throw new AppError(409, 'LEAVE_STATE', 'No cancellation is pending on this request');
     await this.audit.record({ action: 'leave.request.cancel_rejected', entity: 'LeaveRequest', entityId: r.id, meta: { comment: note } });
     const users = await this.notifications.usersForEmployees([r.employeeId]);
     await this.notifications.notify({
@@ -700,6 +726,12 @@ export class LeaveRequestsService {
 
   private async doCancel(r: Awaited<ReturnType<LeaveRequestsService['load']>>, reason?: string): Promise<LeaveRequestRow> {
     const today = todayKey();
+    // Cancelling gives the dates back to attendance: not inside a locked period.
+    await this.assertPeriodOpen((r.dayBreakdown as BreakdownDay[]) ?? [], 'cancelled');
+    // Claim the transition first, only from the status the caller checked: a double click (or HR and
+    // the approver at once) cancels — and refunds the balance — exactly once; the other call fails.
+    const claimed = await this.prisma.leaveRequest.updateMany({ where: { id: r.id, status: r.status }, data: { status: 'CANCELLED', cancelledAt: new Date(), cancelReason: reason ?? r.cancelReason, version: { increment: 1 } } });
+    if (!claimed.count) throw new AppError(409, 'LEAVE_STATE', 'This request was already cancelled or changed; refresh and try again');
     const days = await this.prisma.leaveRequestDay.findMany({ where: { requestId: r.id, active: true } });
     await this.prisma.leaveRequestDay.updateMany({ where: { requestId: r.id }, data: { active: false } });
     // Comp-off consumption reversal (only restorable while the grant is unexpired).
@@ -722,7 +754,6 @@ export class LeaveRequestsService {
       if (expiredUnits > 0) entries.push({ employeeId: r.employeeId, leaveTypeId: r.leaveTypeId, leaveYear: yearOf(today), txType: 'EXPIRY', days: -round2(expiredUnits), effectiveDate: today, requestId: r.id, note: 'Grant expired before cancellation' });
       await this.ledger.post(entries);
     }
-    await this.prisma.leaveRequest.update({ where: { id: r.id }, data: { status: 'CANCELLED', cancelledAt: new Date(), cancelReason: reason ?? r.cancelReason, version: { increment: 1 } } });
     await this.recomputeYears(r.employeeId, r.leaveTypeId, days.map((d) => ({ date: dk(d.date) })));
     await this.markPayrollStale(r.employeeId, days.map((d) => dk(d.date)));
     await this.audit.record({ action: 'leave.request.cancelled', entity: 'LeaveRequest', entityId: r.id, meta: { reason: reason ?? null } });
@@ -844,8 +875,11 @@ export class LeaveRequestsService {
 
   /** Every date an employee is (going to be) on leave — for "On leave today" consumers. */
   async onLeave(employeeId: string, date = todayKey()) {
-    const d = await this.prisma.leaveRequestDay.findFirst({ where: { employeeId, date: dd(date), active: true }, include: { request: { include: { leaveType: true } } } });
-    return d ? { onLeave: true, session: d.session, type: d.request.leaveType.name } : { onLeave: false };
+    const rows = await this.prisma.leaveRequestDay.findMany({ where: { employeeId, date: dd(date), active: true }, include: { request: { include: { leaveType: true } } } });
+    const d = rows[0];
+    // Two halves on the date (e.g. a day split into a paid and an unpaid half) = the whole day.
+    const session = rows.some((x) => x.session === 'FULL') || new Set(rows.map((x) => x.session)).size > 1 ? 'FULL' : d?.session;
+    return d ? { onLeave: true, session, type: d.request.leaveType.name } : { onLeave: false };
   }
 
   eachRequestDay(from: DateKey, to: DateKey) {

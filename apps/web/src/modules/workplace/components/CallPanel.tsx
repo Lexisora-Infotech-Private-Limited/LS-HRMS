@@ -60,6 +60,7 @@ export function CallPanel({ call: initial, onClose }: Props) {
       onRealtime<{ callId: string; on: boolean }>('call:recording', (p) => p.callId === call.callId && setCall((c) => ({ ...c, recording: p.on }))),
       onRealtime<{ callId: string }>('call:ended', (p) => {
         if (p.callId !== call.callId) return;
+        left.current = true; // nothing to leave any more
         toast('Call ended');
         cleanup();
         onClose();
@@ -131,6 +132,25 @@ export function CallPanel({ call: initial, onClose }: Props) {
     return () => {
       cancelled = true;
       cleanup();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Closing the panel any other way (navigating away from the hub, switching module) must leave
+  // the call on the server too, or the user stays listed as a participant. Deferred one tick so
+  // React StrictMode's dev-only unmount/remount doesn't drop the user from a call they are in.
+  const pendingLeave = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    if (pendingLeave.current) clearTimeout(pendingLeave.current);
+    pendingLeave.current = null;
+    const callId = call.callId;
+    return () => {
+      if (left.current) return;
+      pendingLeave.current = setTimeout(() => {
+        if (left.current) return;
+        left.current = true;
+        void hubApi.leaveCall(callId).catch(() => undefined);
+      }, 0);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

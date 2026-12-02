@@ -103,7 +103,10 @@ function LockDialog({ month, readiness, onClose }: { month: string; readiness?: 
   const today = istToday();
   const [y, m] = month.split('-').map(Number) as [number, number];
   const monthEnd = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
-  const [upTo, setUpTo] = useState(monthEnd < today ? monthEnd : today);
+  // The running month locks up to yesterday at most (today's sessions still need to punch out).
+  const yesterday = new Date(Date.parse(`${today}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+  const maxUpTo = monthEnd < today ? monthEnd : yesterday;
+  const [upTo, setUpTo] = useState(maxUpTo < `${month}-01` ? '' : maxUpTo);
   const act = useAction(() => post<PeriodLockRow>('/period-locks', { month, upTo }), {
     success: (r) => `${monthLabel(r.month)} locked up to ${dayKeyLabel(r.lockedUpTo)}`,
     invalidate: [tk.all],
@@ -124,7 +127,7 @@ function LockDialog({ month, readiness, onClose }: { month: string; readiness?: 
       <div className="stack" style={{ gap: 12 }}>
         <div className="field">
           <label htmlFor="lock-upto">Lock attendance up to</label>
-          <input id="lock-upto" className="input" type="date" value={upTo} min={`${month}-01`} max={monthEnd < today ? monthEnd : today} onChange={(e) => setUpTo(e.target.value)} />
+          <input id="lock-upto" className="input" type="date" value={upTo} min={`${month}-01`} max={maxUpTo} onChange={(e) => setUpTo(e.target.value)} />
           <div className="field-hint">Days from the 1st up to this date reject punches, corrections and timesheet edits (PERIOD_LOCKED).</div>
         </div>
         {pending > 0 && <div className="note">{pending} open item{pending === 1 ? '' : 's'} (corrections or timesheets) will be frozen as they are.</div>}

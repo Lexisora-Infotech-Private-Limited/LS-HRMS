@@ -10,6 +10,8 @@ import { hasPerm } from '../../../core/auth/decorators';
 import { requireContext, type RequestContext } from '../../../core/context/request-context';
 import { AppError, forbidden, notFound } from '../../../core/http/errors';
 import { CrossReader } from '../cross';
+import { attachmentError, CORRECTION_ATTACHMENT } from '../lib/attachments';
+import { canExcuseLate } from '../lib/day-calc';
 import { addDays, dateOf, dayLabel, istHm, istInstant, istKeyOf, keyOf, monthOf, monthRange, parseHm } from '../lib/time-utils';
 import { AttendanceService } from './attendance.service';
 import { PeriodLockService } from './period-lock.service';
@@ -58,8 +60,9 @@ export class RegularizationService {
     let inAt: Date | null = null;
     let outAt: Date | null = null;
     if (input.type === 'LATE_EXCUSE') {
-      const day = await this.prisma.attendanceDay.findFirst({ where: { employeeId, date: dateOf(input.date) }, select: { isLate: true, lateExcused: true, lateByMinutes: true } });
-      if (!day?.isLate || day.lateExcused || day.lateByMinutes <= 0) throw new AppError(422, 'NOT_LATE', 'There is no late mark to excuse on this date');
+      // Any late mark that counts toward the month — also an early leave counted as late (late by 0).
+      const day = await this.prisma.attendanceDay.findFirst({ where: { employeeId, date: dateOf(input.date) }, select: { isLate: true, lateExcused: true } });
+      if (!day || !canExcuseLate(day)) throw new AppError(422, 'NOT_LATE', 'There is no late mark to excuse on this date');
     } else {
       inAt = input.correctedIn ? istInstant(input.date, parseHm(input.correctedIn)) : null;
       outAt = input.correctedOut ? istInstant(input.date, parseHm(input.correctedOut)) : null;
@@ -70,6 +73,11 @@ export class RegularizationService {
       if (!span.inAt || !span.outAt) throw new AppError(422, 'REGULARIZATION_INCOMPLETE', span.inAt ? 'Enter the punch-out time too' : 'Enter the punch-in time too', { fieldErrors: { [span.inAt ? 'correctedOut' : 'correctedIn']: ['Required for this correction'] } });
       if (span.outAt <= span.inAt) throw new AppError(422, 'REGULARIZATION_SPAN', 'The punch-out must be after the punch-in');
       if (span.outAt.getTime() - span.inAt.getTime() > 16 * 3600_000) throw new AppError(422, 'REGULARIZATION_SPAN', 'The corrected span can be at most 16 hours');
+    }
+    if (input.attachmentFileId) {
+      const f = await this.prisma.fileObject.findFirst({ where: { id: input.attachmentFileId }, select: { ownerUserId: true, mime: true, size: true } });
+      const err = attachmentError(f, ctx.userId, CORRECTION_ATTACHMENT);
+      if (err) throw new AppError(422, 'ATTACHMENT_INVALID', err, { fieldErrors: { attachmentFileId: [err] } });
     }
     // First manager up the line who can approve corrections (a manager without that permission is
     // skipped); nobody → null, and HR (attendance.manage) gets it, as before.
@@ -116,7 +124,8 @@ export class RegularizationService {
     const r = await this.prisma.attendanceRegularization.findFirst({ where: { id, employeeId } });
     if (!r) throw notFound('Correction request');
     if (r.status !== 'PENDING') throw new AppError(409, 'NOT_PENDING', 'Only pending requests can be cancelled');
-    await this.prisma.attendanceRegularization.update({ where: { id }, data: { status: 'CANCELLED', decidedAt: new Date() } });
+    const upd = await this.prisma.attendanceRegularization.updateMany({ where: { id, status: 'PENDING' }, data: { status: 'CANCELLED', decidedAt: new Date() } });
+    if (!upd.count) throw new AppError(409, 'NOT_PENDING', 'This request was decided in the meantime · refresh to see the result');
     await this.audit.record({ action: 'regularization.cancelled', entity: 'AttendanceRegularization', entityId: id });
     return { ok: true };
   }
@@ -150,6 +159,12 @@ export class RegularizationService {
     return { ctx, r };
   }
 
+  /** Move a correction out of PENDING only if it still is (409 NOT_PENDING when someone got there first). */
+  private async claim(id: string, data: { status: 'APPROVED' | 'REJECTED'; decidedAt: Date; decidedByName: string | null; decisionComment: string | null }) {
+    const upd = await this.prisma.attendanceRegularization.updateMany({ where: { id, status: 'PENDING' }, data });
+    if (!upd.count) throw new AppError(409, 'NOT_PENDING', 'This request was already decided or cancelled by the employee · refresh the list');
+  }
+
   /**
    * The span a correction leaves the day with: requested in/out, else the first recorded punch-in /
    * last real punch-out. openNow = today's session is still running (correct it after punching out).
@@ -169,12 +184,21 @@ export class RegularizationService {
     const { ctx, r } = await this.loadForDecision(id);
     const date = keyOf(r.date);
     await this.locks.assertOpen(date);
-    // Replace conflicting punches: accepted punches on that day in the corrected direction are superseded.
+    let span: Awaited<ReturnType<RegularizationService['correctedSpan']>> | null = null;
     if (r.requestedIn || r.requestedOut) {
-      const { sessions, inAt, outAt, openNow } = await this.correctedSpan(r.employeeId, date, r.requestedIn, r.requestedOut);
-      if (openNow) throw new AppError(409, 'PUNCHED_IN', `${(await this.policies.employee(r.employeeId))?.fullName ?? 'The employee'} is punched in right now · approve after they punch out`);
+      span = await this.correctedSpan(r.employeeId, date, r.requestedIn, r.requestedOut);
+      if (span.openNow) throw new AppError(409, 'PUNCHED_IN', `${(await this.policies.employee(r.employeeId))?.fullName ?? 'The employee'} is punched in right now · approve after they punch out`);
       // Never leave an open session behind (it would block their next punch-in).
-      if (!inAt || !outAt || outAt <= inAt) throw new AppError(422, 'REGULARIZATION_INCOMPLETE', 'This correction has no complete in–out span · reject it and ask for both times');
+      if (!span.inAt || !span.outAt || span.outAt <= span.inAt) throw new AppError(422, 'REGULARIZATION_INCOMPLETE', 'This correction has no complete in–out span · reject it and ask for both times');
+    }
+    // Claim the decision first, only while still pending: the employee cancelling (or a second approver)
+    // at the same moment → exactly one wins, the other gets NOT_PENDING and no punches are rewritten.
+    await this.claim(id, { status: 'APPROVED', decidedAt: new Date(), decidedByName: ctx.userName ?? null, decisionComment: comment ?? null });
+    // Replace conflicting punches: accepted punches on that day in the corrected direction are superseded.
+    if (span) {
+      const { sessions } = span;
+      const inAt = span.inAt!;
+      const outAt = span.outAt!;
       const punchIds = sessions.flatMap((s) => [s.inPunchId, s.outPunchId].filter((x): x is string => !!x));
       if (punchIds.length) await this.prisma.attendancePunch.updateMany({ where: { id: { in: punchIds } }, data: { status: 'SUPERSEDED' } });
       await this.prisma.workSession.deleteMany({ where: { employeeId: r.employeeId, attendanceDate: r.date } });
@@ -188,7 +212,7 @@ export class RegularizationService {
         data: { employeeId: r.employeeId, attendanceDate: r.date, inPunchId: pin.id, outPunchId: pout.id, startedAt: inAt, endedAt: outAt, source: 'REGULARIZATION' } as any,
       });
     }
-    const saved = await this.prisma.attendanceRegularization.update({ where: { id }, data: { status: 'APPROVED', decidedAt: new Date(), decidedByName: ctx.userName ?? null, decisionComment: comment ?? null } });
+    const saved = await this.prisma.attendanceRegularization.findFirstOrThrow({ where: { id } });
     await this.attendance.recomputeDay(r.employeeId, date);
     await this.audit.record({ action: 'regularization.approved', entity: 'AttendanceRegularization', entityId: id, meta: { date, type: r.type } });
     await this.notifyEmployee(saved, `Attendance correction for ${dayLabel(date)} approved`, comment);
@@ -197,7 +221,8 @@ export class RegularizationService {
 
   async reject(id: string, comment: string) {
     const { ctx, r } = await this.loadForDecision(id);
-    const saved = await this.prisma.attendanceRegularization.update({ where: { id }, data: { status: 'REJECTED', decidedAt: new Date(), decidedByName: ctx.userName ?? null, decisionComment: comment } });
+    await this.claim(id, { status: 'REJECTED', decidedAt: new Date(), decidedByName: ctx.userName ?? null, decisionComment: comment });
+    const saved = await this.prisma.attendanceRegularization.findFirstOrThrow({ where: { id } });
     await this.audit.record({ action: 'regularization.rejected', entity: 'AttendanceRegularization', entityId: id, meta: { date: keyOf(r.date), comment } });
     await this.notifyEmployee(saved, `Attendance correction for ${dayLabel(keyOf(r.date))} rejected`, comment);
     return (await this.rows([saved]))[0]!;

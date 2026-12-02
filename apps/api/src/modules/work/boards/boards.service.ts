@@ -180,6 +180,8 @@ export class BoardsService {
   async revoke(projectId: string, departmentId: string, employeeId: string) {
     const { v, project, dept, rights } = await this.load(projectId, departmentId);
     if (!rights.canAllocate) throw forbidden(`Only the ${dept.name} lead can change this board's members`);
+    // Same lock as allocate: archived projects are read-only (members included).
+    if (project.status === 'ARCHIVED') throw new AppError(423, 'PROJECT_LOCKED', 'Archived projects are read-only');
     const row = await this.prisma.boardMember.findFirst({ where: { projectId, departmentId, employeeId } });
     if (!row) throw notFound('Board member');
     await this.prisma.boardMember.delete({ where: { id: row.id } });
