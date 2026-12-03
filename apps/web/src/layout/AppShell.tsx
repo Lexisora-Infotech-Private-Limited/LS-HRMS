@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { navFor } from '@lexisora/shared';
@@ -9,8 +10,10 @@ import { useToast } from '@/lib/toast';
 import { Avatar } from '@/components/ui';
 import { Icon, NAV_ICONS } from '@/components/icons';
 import { IdleWatcher } from '@/modules/time/idle';
-import { LatePunchDialog, PunchButton } from '@/modules/time/punch';
+import { LatePunchDialog, PunchButton, PunchedInSignOutDialog, usePunch } from '@/modules/time/punch';
 import { GlobalSearch } from '@/modules/platform/GlobalSearch';
+import { isDoNotDisturb, PresenceSync, usePresenceSelf } from '@/lib/presence';
+import { selfStatus, StatusMenuSection } from '@/components/presence';
 
 export function AppShell() {
   const me = useMe();
@@ -23,6 +26,14 @@ export function AppShell() {
   const [menu, setMenu] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const granted = new Set(me.permissions);
+  const myPresence = usePresenceSelf();
+  const punch = usePunch();
+  const [signOutAsk, setSignOutAsk] = useState(false);
+  const signOut = async () => {
+    setSignOutAsk(false);
+    await logout();
+    nav('/login');
+  };
 
   const count = useQuery({ queryKey: ['notifications', 'count'], queryFn: () => get<{ unread: number }>('/notifications/count'), refetchInterval: 60_000 });
   // Keyed under the workplace notices prefix so reading/publishing a notice refreshes the badge.
@@ -37,7 +48,8 @@ export function AppShell() {
   useEffect(() => {
     return onRealtime<{ title: string }>('notification', (n) => {
       void qc.invalidateQueries({ queryKey: ['notifications'] });
-      toast(n.title);
+      // Do not disturb: the alert is still kept (badge + Alerts page), just no pop-up.
+      if (!isDoNotDisturb()) toast(n.title);
     });
   }, [qc, toast]);
 
@@ -56,10 +68,9 @@ export function AppShell() {
   }, []);
 
   const groups = navFor(granted, me.region);
-  // The top bar (search, punch, alerts, profile) shows only on the dashboard; every other page is bare.
+  // The top bar (search, punch, alerts, profile) shows on every page; the Comms hub fills the height under it.
   const onPage = (p: string) => loc.pathname === p || loc.pathname.startsWith(`${p}/`);
   const fullHeight = onPage('/chat');
-  const fullScreen = fullHeight || !onPage('/dashboard');
 
   return (
     <div className="shell">
@@ -107,15 +118,7 @@ export function AppShell() {
         ))}
       </aside>
 
-      <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-        {fullScreen ? (
-          // Every page except the dashboard: no top bar; keep the late-punch dialog, idle watcher and the phone menu button.
-          <>
-            <button className="btn btn-secondary btn-icon mobile-nav-toggle mobile-nav-float" aria-label="Menu" onClick={() => setOpen((o) => !o)}>☰</button>
-            <LatePunchDialog />
-            <IdleWatcher />
-          </>
-        ) : (
+      <div className={`shell-col${fullHeight ? ' shell-col-full' : ''}`}>
         <header className="topbar">
           <button className="btn btn-secondary btn-icon mobile-nav-toggle" aria-label="Menu" onClick={() => setOpen((o) => !o)}>☰</button>
           <GlobalSearch />
@@ -123,6 +126,7 @@ export function AppShell() {
           <PunchButton />
           <LatePunchDialog />
           <IdleWatcher />
+          <PresenceSync />
           <button className="btn topbar-alerts tb-al" onClick={() => nav('/alerts')}>
             <Icon name="bell" size={16} />
             <span>Alerts</span>
@@ -131,7 +135,7 @@ export function AppShell() {
           <span className="tb-div" aria-hidden="true" />
           <div className="topbar-user" style={{ position: 'relative' }} ref={menuRef}>
             <button className="user-btn" onClick={() => setMenu((m) => !m)} aria-haspopup="menu" aria-expanded={menu}>
-              <Avatar initials={me.initials} name={me.name} size={38} />
+              <Avatar initials={me.initials} name={me.name} size={38} status={selfStatus(myPresence.data)} />
               <span className="topbar-user-text" style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.2 }}>
                 <span className="topbar-user-name">{me.name}</span>
                 <span className="topbar-user-role">{me.roleName}</span>
@@ -139,14 +143,26 @@ export function AppShell() {
               <Icon name="chevronDown" size={15} className="tb-chev" />
             </button>
             {menu && (
-              <div className="menu" role="menu">
+              <div className="menu pm-menu" role="menu">
+                {/* Teams-style: who I am, my status (change it, for a while, or reset), then the account links. */}
+                <div className="pm-head">
+                  <Avatar initials={me.initials} name={me.name} size={44} status={selfStatus(myPresence.data)} />
+                  <div style={{ minWidth: 0 }}>
+                    <div className="pm-head-name">{me.name}</div>
+                    <div className="pm-head-mail">{me.email}</div>
+                  </div>
+                </div>
+                <StatusMenuSection onDone={() => setMenu(false)} />
+                <div className="menu-sep" />
                 <button onClick={() => { setMenu(false); nav('/me'); }}>My profile &amp; devices</button>
                 <button onClick={() => { setMenu(false); nav('/visiting-card'); }}>{granted.has('vcard.self') ? 'ID & visiting card' : 'My ID card'}</button>
                 <button onClick={() => { setMenu(false); nav('/change-password'); }}>Change password</button>
                 <button
-                  onClick={async () => {
-                    await logout();
-                    nav('/login');
+                  onClick={() => {
+                    setMenu(false);
+                    // Still punched in: ask to punch out first (signing out does not stop the clock).
+                    if (punch.enabled && punch.punchedIn) setSignOutAsk(true);
+                    else void signOut();
                   }}
                 >
                   Sign out
@@ -155,8 +171,8 @@ export function AppShell() {
             )}
           </div>
         </header>
-        )}
-        <main className={`main${fullHeight ? ' main-full' : fullScreen ? ' main-bare' : ''}`}>
+        {signOutAsk && createPortal(<PunchedInSignOutDialog onClose={() => setSignOutAsk(false)} onSignOut={signOut} />, document.body)}
+        <main className={`main${fullHeight ? ' main-full' : ''}`}>
           <Outlet />
         </main>
       </div>

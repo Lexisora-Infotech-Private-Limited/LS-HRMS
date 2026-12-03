@@ -4,6 +4,7 @@ export * from './work';
 export * from './finance';
 export * from './people';
 export * from './workplace';
+export * from './presence';
 export * from './platform';
 export * from './payslip-design';
 export * from './payslip-canvas';

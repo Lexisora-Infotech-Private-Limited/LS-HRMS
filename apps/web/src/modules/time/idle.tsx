@@ -4,6 +4,7 @@ import type { IdleSpanReason, IdleSpanResult } from '@lexisora/shared';
 import { Modal } from '@/components/ui';
 import { HttpError, post } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import { Detector, requestIdlePermission, useDetectorGranted } from '@/lib/idle-detector';
 import { useToast } from '@/lib/toast';
 import { dur, timeOf, useToday } from './api';
 
@@ -60,46 +61,8 @@ export function useIdlePending(): PendingIdle | null {
   );
 }
 
-// ── system-wide idle detection (IdleDetector; not in lib.dom yet) ──
-type IdleDetectorLike = EventTarget & {
-  userState: 'active' | 'idle' | null;
-  screenState: 'locked' | 'unlocked' | null;
-  start(o: { threshold: number; signal?: AbortSignal }): Promise<void>;
-};
-type IdleDetectorApi = { new (): IdleDetectorLike; requestPermission(): Promise<PermissionState> };
-const Detector = (globalThis as { IdleDetector?: IdleDetectorApi }).IdleDetector;
-
-/** Ask for system-wide idle detection. Needs a click to show the prompt; a no-op where unsupported. */
-export function requestIdlePermission() {
-  try {
-    void Detector?.requestPermission().catch(() => undefined);
-  } catch {
-    /* not supported */
-  }
-}
-
-function useDetectorGranted(): boolean {
-  const [granted, setGranted] = useState(false);
-  useEffect(() => {
-    if (!Detector || !navigator.permissions) return;
-    let live = true;
-    let status: PermissionStatus | null = null;
-    const update = () => live && setGranted(status?.state === 'granted');
-    navigator.permissions
-      .query({ name: 'idle-detection' as PermissionName })
-      .then((s) => {
-        status = s;
-        update();
-        s.addEventListener('change', update);
-      })
-      .catch(() => undefined);
-    return () => {
-      live = false;
-      status?.removeEventListener('change', update);
-    };
-  }, []);
-  return granted;
-}
+// System-wide idle detection lives in lib/idle-detector (presence uses it too).
+export { requestIdlePermission };
 
 const uuid = () =>
   globalThis.crypto?.randomUUID?.() ??

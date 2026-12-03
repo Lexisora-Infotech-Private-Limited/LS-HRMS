@@ -38,7 +38,7 @@ export default function EmployeesPage() {
       header: 'Name',
       render: (r) => (
         <span className="row" style={{ gap: 10, flexWrap: 'nowrap' }}>
-          <Avatar name={r.fullName} photoFileId={r.photoFileId} size={28} />
+          <Avatar name={r.fullName} photoFileId={r.photoFileId} size={28} employeeId={r.id} />
           <span>{r.fullName}</span>
         </span>
       ),

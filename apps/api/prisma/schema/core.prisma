@@ -89,6 +89,7 @@ model User {
   // @backrel:work:User
   // @backrel:finance:User
   // @backrel:workplace:User
+  presence        UserPresence?
 
   @@unique([tenantId, email])
   @@index([tenantId])

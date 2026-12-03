@@ -7,6 +7,8 @@ import { useMe } from '@/lib/auth';
 import { useAction } from '@/lib/query';
 import { emitRealtime, getSocket, onRealtime } from '@/lib/socket';
 import { useToast } from '@/lib/toast';
+import { isDoNotDisturb, presenceOf, usePresence, usePresenceVersion } from '@/lib/presence';
+import { PresenceRing, presenceText } from '@/components/presence-dot';
 import { ConfirmDialog, Empty, ErrorBlock, Loading, Modal } from '@/components/ui';
 import { MultiSelect } from '@/components/form';
 import { opts, useLookups } from '@/components/lookups';
@@ -80,7 +82,8 @@ export default function ChatPage() {
       onRealtime('connect', () => void qc.invalidateQueries({ queryKey: hubKeys.channels })),
       onRealtime<{ callId: string; channelId: string; channelLabel: string; kind: string; from: string; fromUserId: string }>('call:ring', (p) => {
         patchChannel(p.channelId, (c) => ({ ...c, liveCall: { callId: p.callId, kind: p.kind } }));
-        if (p.fromUserId !== myUserId) {
+        // Do not disturb: the call still shows on the channel, but nothing rings.
+        if (p.fromUserId !== myUserId && !isDoNotDisturb()) {
           setRing(p);
           beep();
         }
@@ -260,6 +263,28 @@ const initialsOf = (name: string) =>
     .join('')
     .toUpperCase();
 
+/** A person's live status as the colour of the ring round their avatar. */
+function ChatPresence({ userId, online }: { userId: string | null; online: boolean }) {
+  const e = usePresence({ userId });
+  // Until presence has loaded, the plain online flag decides (green / grey).
+  return <PresenceRing status={e?.status ?? (online ? 'AVAILABLE' : 'OFFLINE')} title={e ? presenceText(e) : undefined} />;
+}
+
+function ChatPresenceText({ userId, online }: { userId: string | null; online: boolean }) {
+  const e = usePresence({ userId });
+  return <span className="sr-only">{e ? presenceText(e) : online ? 'Online' : 'Offline'}</span>;
+}
+
+/** Members who are not Offline, live ("Appear offline" counts as offline). */
+function OnlineCount({ members }: { members: { userId: string; online: boolean }[] }) {
+  usePresenceVersion();
+  const n = members.filter((m) => {
+    const e = presenceOf({ userId: m.userId });
+    return e ? e.status !== 'OFFLINE' : m.online;
+  }).length;
+  return <>{n}</>;
+}
+
 /** Channel glyph: # for public, a lock for private; DMs get the person's initials with a presence dot. */
 function ChannelGlyph({ c, size = 'sm' }: { c: ChatChannelRow; size?: 'sm' | 'lg' }) {
   const dm = c.kind === 'DM' || c.kind === 'GROUP_DM';
@@ -267,7 +292,7 @@ function ChannelGlyph({ c, size = 'sm' }: { c: ChatChannelRow; size?: 'sm' | 'lg
     return (
       <span className={`wp-rail-ic dm ${size} ${toneOf(c.label)}`} aria-hidden="true">
         {c.kind === 'GROUP_DM' ? <Icon name="users" size={size === 'lg' ? 18 : 13} /> : initialsOf(c.label)}
-        {c.kind === 'DM' && <i className={`wp-presence${c.online ? ' is-on' : ''}`} />}
+        {c.kind === 'DM' && <ChatPresence userId={c.dmUserId} online={!!c.online} />}
       </span>
     );
   return (
@@ -285,7 +310,7 @@ function RailItem({ c, active, onPick }: { c: ChatChannelRow; active: boolean; o
       <span className="wp-rail-label">
         <ChannelGlyph c={c} />
         <span className="wp-rail-name">{dm ? c.label : bareName(c.label)}</span>
-        {dm && <span className="sr-only">{c.online ? 'Online' : 'Offline'}</span>}
+        {c.kind === 'DM' && <ChatPresenceText userId={c.dmUserId} online={!!c.online} />}
         {c.liveCall && <span className="wp-live-dot" title="Call in progress" />}
       </span>
       {badge && (
@@ -691,7 +716,7 @@ function ChannelPane({ channel, myUserId, callsEnabled, onStartCall, onLeft, onO
             </span>
             <span className="wp-online">
               <i />
-              {members.data.filter((p) => p.online).length} online
+              <OnlineCount members={members.data} /> online
             </span>
           </button>
         )}
@@ -951,7 +976,7 @@ function MembersModal({ channel, onClose }: { channel: ChatChannelRow; me: strin
         <div className="wp-member-list wp-pick-list">
           {(members.data ?? []).map((m) => (
             <div key={m.userId} className="wp-pick person">
-              <span className={`wp-rail-ic dm ${toneOf(m.name)}`} aria-hidden="true">{initialsOf(m.name)}<i className={`wp-presence${m.online ? ' is-on' : ''}`} /></span>
+              <span className={`wp-rail-ic dm ${toneOf(m.name)}`} aria-hidden="true">{initialsOf(m.name)}<ChatPresence userId={m.userId} online={m.online} /></span>
               <span className="wp-pick-main">
                 <strong>{m.name}</strong>
                 <span className="muted">{m.title ?? ''}</span>
@@ -1141,7 +1166,7 @@ function NewMessageModal({ myUserId, onClose, onOpen }: { myUserId: string; onCl
           return (
             <label key={p.userId} className={`wp-pick person${on ? ' on' : ''}`}>
               <input type="checkbox" className="sr-only" checked={on} disabled={!on && picked.length >= 8} onChange={() => setPicked((x) => (on ? x.filter((y) => y !== p.userId) : [...x, p.userId]))} />
-              <span className={`wp-rail-ic dm ${toneOf(p.name)}`} aria-hidden="true">{initialsOf(p.name)}<i className={`wp-presence${p.online ? ' is-on' : ''}`} /></span>
+              <span className={`wp-rail-ic dm ${toneOf(p.name)}`} aria-hidden="true">{initialsOf(p.name)}<ChatPresence userId={p.userId} online={p.online} /></span>
               <span className="wp-pick-main">
                 <strong>{p.name}</strong>
                 <span className="muted">{p.title ?? ''}</span>

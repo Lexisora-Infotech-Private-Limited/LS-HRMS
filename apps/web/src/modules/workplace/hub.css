@@ -78,6 +78,9 @@
 .wp-rail-ic.lg.dm { border-radius: 50%; }
 .wp-rail-ic.lg.private { color: #fde68a; }
 .wp-rail-ic.lg .wp-presence { border-color: #fff; width: 12px; height: 12px; }
+/* Live status ring round a person (components/presence-dot PresenceRing). */
+/* Drawn on the avatar's own edge (the rail clips anything outside it), with a thin white gap inside. */
+.wp-rail-ic .presence-ring { inset: 0; border-width: 2.5px; box-shadow: inset 0 0 0 1.5px #fff; }
 .wp-chat-head .wp-menu-anchor { align-self: center; }
 .wp-chat-head .wp-menu-anchor .menu { left: auto; right: 0; }
 .wp-chat-title { font-family: var(--font-heading); font-weight: 600; font-size: 23px; line-height: 1.15; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
