@@ -24,7 +24,7 @@ describe('READ_ONLY workspaces (spec M10: writes → 423 except the exempt route
     expect(readOnlyBlocks('HEAD', '/employees', 'READ_ONLY')).toBe(false);
   });
   it('keeps sign-in, billing, support, alerts, punches and tracker ingest working', () => {
-    for (const p of ['/auth/login', '/auth/refresh', '/billing/checkout', '/billing/invoices/i1/pay', '/billing/webhooks/razorpay', '/support/tickets', '/notifications/n1/read', '/notifications/read-all', '/attendance/me/punch', '/tracker/sync', '/tracker/punch', '/tracker/screenshots', '/tracker/heartbeat']) {
+    for (const p of ['/auth/login', '/auth/refresh', '/billing/checkout', '/billing/invoices/i1/pay', '/billing/webhooks/razorpay', '/support/tickets', '/notifications/n1/read', '/notifications/read-all', '/attendance/me/punch', '/tracker/sync', '/tracker/punch', '/tracker/screenshots', '/tracker/heartbeat', '/tracker/unpair']) {
       expect(readOnlyExempt(p), p).toBe(true);
       expect(readOnlyBlocks('POST', p, 'READ_ONLY'), p).toBe(false);
     }

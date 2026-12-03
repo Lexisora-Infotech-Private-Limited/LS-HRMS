@@ -76,17 +76,52 @@ export class DevicesService {
   }
 
   // ── desktop: sign-in & pairing ─────────────────────────────────────────
+  /**
+   * The same email + password that open the web portal open the tracker. The workspace is optional:
+   * when it is empty, unknown, or not the user's own, the account is found by email across workspaces
+   * (only a password match counts, so this reveals nothing about other workspaces).
+   */
+  private async findLoginUser(input: TrackerLoginInput) {
+    const bad = () => new AppError(401, 'INVALID_CREDENTIALS', 'Email or password is incorrect');
+    const matches = async (u: { passwordHash: string | null } | null) => !!u?.passwordHash && (await bcrypt.compare(input.password, u.passwordHash));
+
+    const ws = input.workspace?.trim();
+    if (ws) {
+      const tenant = await this.auth.resolveTenant(ws).catch((e) => {
+        if (e instanceof AppError && (e.getResponse() as { code?: string })?.code === 'WORKSPACE_NOT_FOUND') return null;
+        throw e;
+      });
+      if (tenant) {
+        const user = await this.prisma.raw.user.findUnique({ where: { tenantId_email: { tenantId: tenant.id, email: input.email } }, include: { employee: true } });
+        if (user) {
+          if (!(await matches(user))) throw bad();
+          return { tenant, user };
+        }
+      }
+    }
+    // Workspace left empty / mistyped / someone else's: find the account by email.
+    const candidates = await this.prisma.raw.user.findMany({ where: { email: input.email }, include: { employee: true }, take: 10 });
+    const ok: typeof candidates = [];
+    for (const u of candidates) if (await matches(u)) ok.push(u);
+    if (!ok.length) throw bad();
+    if (ok.length > 1) throw new AppError(409, 'WORKSPACE_REQUIRED', 'This email is used in more than one workspace. Enter your workspace (e.g. yourcompany.hrms.app).');
+    const user = ok[0]!;
+    const tenant = await this.prisma.raw.tenant.findUniqueOrThrow({ where: { id: user.tenantId } });
+    if (tenant.status === 'SUSPENDED') throw new AppError(403, 'WORKSPACE_SUSPENDED', 'This workspace is suspended');
+    return { tenant, user };
+  }
+
   async login(input: TrackerLoginInput, ip?: string): Promise<TrackerLoginResponse> {
-    const tenant = await this.auth.resolveTenant(input.workspace);
-    const user = await this.prisma.raw.user.findUnique({
-      where: { tenantId_email: { tenantId: tenant.id, email: input.email } },
-      include: { employee: true },
-    });
-    const ok = user?.passwordHash && (await bcrypt.compare(input.password, user.passwordHash));
-    if (!user || !ok) throw new AppError(401, 'INVALID_CREDENTIALS', 'Email or password is incorrect');
+    const { tenant, user } = await this.findLoginUser(input);
     if (user.status === 'DISABLED') throw new AppError(403, 'ACCOUNT_DISABLED', 'Your account is disabled');
     const e = user.employee;
-    if (!e) throw new AppError(403, 'TRACKER_NOT_ELIGIBLE', 'The tracker is for employees. Your account is not linked to an employee record.');
+    if (!e) {
+      throw new AppError(
+        403,
+        'TRACKER_NOT_ELIGIBLE',
+        'Your sign-in is correct, but your account is not linked to an employee record, so there is no work time to track. Ask HR to add you as an employee in HRMS (People → Employees).',
+      );
+    }
     if (e.status === 'EXITED') throw new AppError(403, 'ACCOUNT_EXITED', 'Your employment has ended');
 
     return runAsTenant(tenant.id, async () => {
@@ -101,6 +136,7 @@ export class DevicesService {
       return {
         pairingToken: token,
         expiresAt: expiresAt.toISOString(),
+        workspace: tenant.domain ?? tenant.slug,
         mode,
         modeMessage: message,
         user: {
@@ -284,7 +320,9 @@ export class DevicesService {
     }
     const active = await this.prisma.trackerDevice.count({ where: { userId: ctx.userId!, status: 'ACTIVE' } });
     if (active >= MAX_ACTIVE_DEVICES) {
-      await this.prisma.devicePairingRequest.update({ where: { id: req.id }, data: { status: 'AWAITING_HR' } });
+      // HR may take hours: keep the tracker's pairing session alive as long as the request (72 h, see expireCodes)
+      // so the waiting tracker picks up the approval instead of losing its session after the 10-minute code life.
+      await this.prisma.devicePairingRequest.update({ where: { id: req.id }, data: { status: 'AWAITING_HR', sessionExpiresAt: new Date(Date.now() + 72 * 3600_000) } });
       await this.audit.record({ action: 'device.pairing.awaiting_hr', entity: 'TrackerDevice', entityId: device.id, meta: { hostname: device.hostname, active } });
       const hr = await this.notifications.usersWithPermission('devices.manage');
       await this.notifications.notify({

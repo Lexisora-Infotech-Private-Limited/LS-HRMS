@@ -57,6 +57,8 @@ export class ApiClient {
   onUnauthorized: ((err: ApiError) => void) | null = null;
   /** Reachability signal after every request: true = the server answered (< 500), false = network error / 5xx. */
   onOutcome: ((reachable: boolean) => void) | null = null;
+  /** The server's clock (HTTP Date header) at the last response — lets server deadlines be turned into local ones. */
+  lastServerDate: number | null = null;
 
   constructor(
     serverUrl: string,
@@ -95,6 +97,8 @@ export class ApiClient {
       clearTimeout(timer);
     }
     this.onOutcome?.(res.status < 500);
+    const serverDate = Date.parse(res.headers.get('date') ?? '');
+    if (Number.isFinite(serverDate)) this.lastServerDate = serverDate;
     const text = await res.text().catch(() => '');
     let json: any = null;
     try {
@@ -186,6 +190,16 @@ export class ApiClient {
       if (e instanceof ApiError && [404, 405, 501].includes(e.status)) return null;
       throw e;
     }
+  }
+}
+
+/** True for http://localhost / 127.x / [::1] — "this computer", which is never the server for an employee's laptop. */
+export function isLoopback(url: string): boolean {
+  try {
+    const host = new URL(normalizeServerUrl(url)).hostname.toLowerCase();
+    return host === 'localhost' || host === '[::1]' || host === '::1' || /^127\./.test(host);
+  } catch {
+    return false;
   }
 }
 

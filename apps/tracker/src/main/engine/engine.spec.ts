@@ -248,6 +248,16 @@ describe('lock / suspend / app gaps', () => {
     expect(mins(e.totals(ist('10:10')).workedSec)).toBe(40);
   });
 
+  it('with auto-idle off (threshold 0) a long lock still prompts; a short one is still work', () => {
+    const e = make({ idleThresholdSec: 0 });
+    e.punchIn(ist('09:30'), 'AT-101');
+    e.lock(ist('10:00'), 'LOCK');
+    expect(e.unlock(ist('10:02'), 'UNLOCK').idleStarted).toBe(false);
+    e.lock(ist('13:00'), 'LOCK');
+    expect(e.unlock(ist('14:00'), 'UNLOCK').idleStarted).toBe(true);
+    expect(e.idleCause()).toBe('LOCK');
+  });
+
   it('suspend/resume behaves like lock with cause SUSPEND', () => {
     const e = make();
     e.punchIn(ist('09:30'), 'AT-101');

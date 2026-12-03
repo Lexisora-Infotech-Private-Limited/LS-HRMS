@@ -18,7 +18,7 @@ import { TrustedClock, formatDrift, type ClockChange } from '../engine/clock';
 import { TrackerEngine, type EngineSnapshot } from '../engine/engine';
 import { combine, computeTotals, localSpans, timelineFromSpans, type Bar, type DayTotals, type TimelineSpan } from '../engine/summary';
 import { EngineError, type EngineConfig, type EngineEvent, type EngineOutput, type Segment } from '../engine/types';
-import { ApiClient, ApiError, type LatestRelease } from '../services/api-client';
+import { ApiClient, ApiError, isLoopback, normalizeServerUrl, type LatestRelease } from '../services/api-client';
 import type { KeyProtector } from '../services/crypto-box';
 import { OutboxStore } from '../services/outbox-store';
 import { RealtimeClient } from '../services/realtime';
@@ -157,6 +157,9 @@ export class TrackerController {
     this.prefs = this.local.readPrefs();
     this.creds = this.local.readCredentials();
     this.cache = this.local.readCache();
+    // Unpaired: follow the server baked into this build (installing a new build moves the tracker to the live server)
+    // unless the user typed an address themselves. A paired device stays on the server it was paired with.
+    if (!this.creds && !this.prefs.serverUrlCustom) this.prefs.serverUrl = null;
     this.api = new ApiClient(this.creds?.serverUrl ?? this.prefs.serverUrl ?? opts.defaultServerUrl, `LexisoraTracker/${opts.appVersion}`);
     this.loginForm = { workspace: this.prefs.lastWorkspace, email: this.prefs.lastEmail, busy: false, error: null, notEligible: false, notice: null };
     this.engine = this.makeEngine(null);
@@ -775,6 +778,8 @@ export class TrackerController {
         if (this.creds) return fail('PAIRED', 'Sign out first to change the server');
         this.api.setServer(cmd.url);
         this.prefs.serverUrl = this.api.baseUrl;
+        // Typing the build's own address again goes back to following future builds.
+        this.prefs.serverUrlCustom = this.api.baseUrl !== normalizeServerUrl(this.opts.defaultServerUrl);
         this.savePrefs();
         this.conn.success();
         return ok(`Server set to ${this.api.baseUrl}`);
@@ -907,16 +912,27 @@ export class TrackerController {
     this.loginForm = { workspace, email, busy: true, error: null, notEligible: false, notice: null };
     this.push();
     try {
-      const res = await this.api.login({ workspace, email, password });
-      this.prefs.lastWorkspace = workspace;
+      let res: TrackerLoginResponse;
+      try {
+        res = await this.api.login({ workspace, email, password });
+      } catch (e) {
+        // The saved address doesn't answer (an old office IP, localhost…): fall back to this build's server once.
+        const fallback = normalizeServerUrl(this.opts.defaultServerUrl);
+        if (!(e instanceof ApiError && e.network) || this.api.baseUrl === fallback || this.prefs.serverUrlCustom) throw e;
+        this.log.add(`${this.api.baseUrl} did not answer · trying ${fallback}`, 'warn');
+        this.api.setServer(fallback);
+        res = await this.api.login({ workspace, email, password });
+      }
+      const ws = res.workspace ?? workspace;
+      this.prefs.lastWorkspace = ws;
       this.prefs.lastEmail = email;
       this.prefs.serverUrl = this.api.baseUrl;
       this.savePrefs();
       this.pair = {
         pairingToken: res.pairingToken,
-        sessionExpiresAt: Date.parse(res.expiresAt),
+        sessionExpiresAt: this.serverDeadline(res.expiresAt),
         login: res,
-        workspace,
+        workspace: ws,
         deviceId: null,
         code: null,
         codeExpiresAt: null,
@@ -934,12 +950,18 @@ export class TrackerController {
       if (err.code === 'TRACKER_NOT_ELIGIBLE') this.loginForm.notEligible = true;
       this.loginForm.error =
         err.code === 'TRACKER_NOT_ELIGIBLE'
-          ? vm.FOOTER_NOTE
+          ? err.message || vm.FOOTER_NOTE
           : err.code === 'WORKSPACE_NOT_FOUND'
-            ? 'Workspace not found'
-            : err.network
-              ? `Can't reach ${this.api.baseUrl}. Check your connection or the server address.`
-              : err.message;
+            ? 'Workspace not found. Leave it empty to find it from your email.'
+            : err.network && isLoopback(this.api.baseUrl)
+              ? `Can't reach ${this.api.baseUrl} — that is this laptop, not the HRMS server. Click Change below and enter the server address from HRMS → My profile → Devices.`
+              : err.network
+                ? `Can't reach ${this.api.baseUrl}. Check your internet connection and the server address (Change below).`
+                : err.code === 'HTTP_404' || err.code === 'HTTP_405' || (err.status === 404 && /^Cannot (GET|POST)/.test(err.message))
+                  ? `${this.api.baseUrl} isn't a Lexisora HRMS server. Check the server address.`
+                  : err.status >= 500
+                    ? 'The server is starting up or had a problem. Try signing in again in a minute.'
+                    : err.message;
       return fail(err.code, this.loginForm.error);
     } finally {
       this.loginForm.busy = false;
@@ -957,7 +979,9 @@ export class TrackerController {
       if (this.pair !== p) return;
       p.deviceId = r.deviceId;
       p.code = r.code;
-      p.codeExpiresAt = Date.parse(r.expiresAt);
+      p.codeExpiresAt = this.serverDeadline(r.expiresAt);
+      // The server keeps the sign-in alive for the code's life + 5 min (devices.service pairStart).
+      p.sessionExpiresAt = Math.max(p.sessionExpiresAt, p.codeExpiresAt + 5 * 60_000);
       p.permissions = r.permissions?.length ? r.permissions : vm.DEFAULT_PERMISSIONS;
       p.status = 'PENDING';
       this.log.add('Pairing code issued');
@@ -970,6 +994,16 @@ export class TrackerController {
       p.busy = false;
       this.push();
     }
+  }
+
+  /**
+   * A server timestamp as a deadline on this PC's clock. PCs are often hours off (wrong time zone with the
+   * clock set by hand to IST), which made every pairing code look expired the moment it was issued.
+   */
+  private serverDeadline(iso: string): number {
+    const at = Date.parse(iso);
+    const serverNow = this.api.lastServerDate;
+    return serverNow ? this.now() + (at - serverNow) : at;
   }
 
   private pairSessionExpired() {
@@ -993,7 +1027,8 @@ export class TrackerController {
   private async pollPair(manual: boolean): Promise<CommandResult> {
     const p = this.pair;
     if (!p || !p.deviceId) return fail('NO_PAIRING', 'Get a pairing code first');
-    if (p.status === 'EXPIRED' || (p.codeExpiresAt && this.now() > p.codeExpiresAt)) {
+    // The 10-minute code life only matters until the code is entered: an AWAITING_HR request waits for HR (up to 72 h).
+    if (p.status === 'EXPIRED' || (p.status === 'PENDING' && p.codeExpiresAt && this.now() > p.codeExpiresAt)) {
       p.status = 'EXPIRED';
       return fail('EXPIRED', 'This code has expired. Get a new code.');
     }
