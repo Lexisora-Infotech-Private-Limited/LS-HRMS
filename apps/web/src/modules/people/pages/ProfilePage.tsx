@@ -23,6 +23,8 @@ import { FormModal, type FieldDef } from '@/components/form';
 import { opts, useLookups } from '@/components/lookups';
 import { DataTable, type Column } from '@/components/table';
 import { ConfirmDialog, ErrorBlock, Loading, Modal, Tag } from '@/components/ui';
+import { presenceRingStyle, presenceText } from '@/components/presence-dot';
+import { usePresence } from '@/lib/presence';
 import { DevicesPanel } from '@/modules/tracker/DevicesPanel';
 import { ScreenshotGrid, ScreenshotIntervalEditor } from '@/modules/tracker/widgets';
 import { peopleApi, peopleKeys } from '../api';
@@ -58,9 +60,12 @@ export default function ProfilePage({ self }: { self?: boolean }) {
     <div data-screen-label={self ? 'My profile' : 'Employee profile'} className="stack" style={{ gap: 18 }}>
       {!self && can('employees.view') && <button className="btn btn-ghost" style={{ alignSelf: 'flex-start' }} onClick={() => nav('/employees')}>← Employees</button>}
       <div className="pp-prof-head">
-        <div className="pp-prof-photo">{p.photoFileId ? <img src={fileUrl(p.photoFileId)} alt="" /> : p.initials}</div>
+        <ProfilePhoto employeeId={p.id} photoFileId={p.photoFileId} initials={p.initials} />
         <div style={{ flex: 1, minWidth: 220 }}>
-          <h2 style={{ margin: 0 }}>{p.fullName}</h2>
+          <h2 style={{ margin: 0 }}>
+            {p.fullName}
+            <ProfilePresence employeeId={p.id} />
+          </h2>
           <div className="pp-prof-meta">{[p.designation, p.department, p.empCode, p.manager ? `Reports to ${p.manager}` : null].filter(Boolean).join(' · ')}</div>
           <div className="pp-tags">
             <Tag tone="accent">{WORK_MODE_SHORT[p.workMode]}</Tag>
@@ -118,6 +123,23 @@ export default function ProfilePage({ self }: { self?: boolean }) {
       {dialog === 'convert' && <ConvertModal p={p} onClose={() => setDialog(null)} />}
       {dialog === 'invite' && <ResendInvite p={p} onClose={() => setDialog(null)} />}    </div>
   );
+}
+
+/** The profile photo; its ring takes the person's live status colour. */
+function ProfilePhoto({ employeeId, photoFileId, initials }: { employeeId: string; photoFileId: string | null; initials: string }) {
+  const e = usePresence({ employeeId });
+  return (
+    <div className={`pp-prof-photo${e ? ' has-presence' : ''}`} style={e ? presenceRingStyle(e.status) : undefined} title={e ? presenceText(e) : undefined}>
+      {photoFileId ? <img src={fileUrl(photoFileId)} alt="" /> : initials}
+    </div>
+  );
+}
+
+/** "Available" / "Offline · last seen 2 h ago" next to the name, live. */
+function ProfilePresence({ employeeId }: { employeeId: string }) {
+  const e = usePresence({ employeeId });
+  if (!e) return null;
+  return <span className="pp-presence">{presenceText(e)}</span>;
 }
 
 function Overview({ p }: { p: ProfileDto }) {

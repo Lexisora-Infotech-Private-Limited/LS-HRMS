@@ -28,6 +28,7 @@ import { SpineReader } from '../common/spine';
 import { dayMonth, hhmm } from '../common/dates';
 import { rtcProviderFromEnv, type RtcProvider } from './adapters/rtc';
 import { AudienceService } from '../common/audience';
+import { PresenceService } from '../presence/presence.service';
 import { outOfScope } from '../notices/notices.rules';
 import { callSummaryText, canDeleteMessage, canEditMessage, canPostIn, canStartCallIn, channelLabel, COMPANY_CHANNEL_LINKS, dmKeyFor, isDmKind, normalizeBody, resolveMentions } from './chat.rules';
 
@@ -58,6 +59,7 @@ export class ChatService {
     private readonly audit: AuditService,
     private readonly spine: SpineReader,
     private readonly audience: AudienceService,
+    private readonly presence: PresenceService,
   ) {}
 
   // ── Helpers ─────────────────────────────────────────────────────────────
@@ -106,6 +108,15 @@ export class ChatService {
     } catch {
       return new Set();
     }
+  }
+
+  /** Online as shown on screen: connected, minus anyone who chose "Appear offline" (notifications still use onlineUserIds). */
+  private async shownOnline(): Promise<Set<string>> {
+    const on = await this.onlineUserIds();
+    const ctx = getContext();
+    if (!on.size || !ctx) return on;
+    for (const id of await this.presence.hiddenUserIds(ctx.tenantId, [...on])) on.delete(id);
+    return on;
   }
 
   /** Make every socket of these users join / leave a channel room. */
@@ -231,7 +242,7 @@ export class ChatService {
     const dmUserIds = list.filter((c) => c.kind === 'DM' || c.kind === 'GROUP_DM').flatMap((c) => c.members.map((m) => m.userId));
     const [briefs, online, calls] = await Promise.all([
       this.userBriefs(dmUserIds),
-      this.onlineUserIds(),
+      this.shownOnline(),
       this.prisma.chatCall.findMany({ where: { channelId: { in: list.map((c) => c.id) }, endedAt: null } }),
     ]);
     const liveBy = new Map(calls.map((c) => [c.channelId, c]));
@@ -351,7 +362,7 @@ export class ChatService {
   async members(channelId: string): Promise<ChatMemberRow[]> {
     await this.assertMember(channelId);
     const rows = await this.prisma.chatMember.findMany({ where: { channelId }, orderBy: { joinedAt: 'asc' } });
-    const [briefs, online] = await Promise.all([this.userBriefs(rows.map((r) => r.userId)), this.onlineUserIds()]);
+    const [briefs, online] = await Promise.all([this.userBriefs(rows.map((r) => r.userId)), this.shownOnline()]);
     return rows
       .map((r) => {
         const b = briefs.get(r.userId);
@@ -429,7 +440,7 @@ export class ChatService {
       where: { status: { not: 'DISABLED' } },
       select: { id: true, name: true, employee: { select: { id: true, fullName: true, status: true, designation: { select: { name: true } } } } },
     });
-    const online = await this.onlineUserIds();
+    const online = await this.shownOnline();
     return users
       .filter((u) => u.employee?.status !== 'EXITED')
       .map((u) => {
@@ -712,6 +723,7 @@ export class ChatService {
       data: { tenantId: currentTenantId(), channelId, kind, roomName: `lx-${ctx.tenantId.slice(-6)}-${channelId.slice(-8)}-${Date.now().toString(36)}`, startedByUserId: userId, participantIds: [userId], maxParticipants: 1 },
     });
     this.realtime.toRoom(`ch:${channelId}`, 'call:ring', { callId: call.id, channelId, channelLabel: row.label, kind, from: ctx.userName ?? 'Someone', fromUserId: userId });
+    this.presence.touch(call.tenantId, [userId]); // In a call → Busy
     await this.audit.record({ action: 'chat.call.start', entity: 'ChatCall', entityId: call.id, meta: { channelId, kind, provider: this.rtc.name } });
     return this.callJoin(call, row.label);
   }
@@ -733,6 +745,7 @@ export class ChatService {
       return tx.chatCall.update({ where: { id: callId }, data: { participantIds: participants, maxParticipants: Math.max(cur.maxParticipants, participants.length) } });
     });
     this.realtime.toRoom(`ch:${call.channelId}`, 'call:participants', { callId, channelId: call.channelId, count: updated.participantIds.length });
+    this.presence.touch(call.tenantId, [userId]);
     return this.callJoin(updated);
   }
 
@@ -754,6 +767,7 @@ export class ChatService {
     });
     if (!r) return { ok: true, ended: true };
     const { call, participants, endedAt } = r;
+    this.presence.touch(call.tenantId, [userId]);
     if (!endedAt) {
       this.realtime.toRoom(`ch:${call.channelId}`, 'call:participants', { callId, channelId: call.channelId, count: participants.length });
       if (call.recordingByUserId === userId) this.realtime.toRoom(`ch:${call.channelId}`, 'call:recording', { callId, channelId: call.channelId, on: false });
@@ -775,6 +789,7 @@ export class ChatService {
 
   /** Room teardown, the "Call · 23 min" summary line and the ended event (once, after the call row is closed). */
   private async afterCallEnded(call: ChatCall, endedAt: Date): Promise<void> {
+    this.presence.touch(call.tenantId, call.participantIds);
     await this.rtc.endRoom(call.roomName);
     await this.systemMessage(call.channelId, callSummaryText(call.kind, call.startedAt, endedAt, call.maxParticipants), 'CALL_SUMMARY');
     this.realtime.toRoom(`ch:${call.channelId}`, 'call:ended', { callId: call.id, channelId: call.channelId });

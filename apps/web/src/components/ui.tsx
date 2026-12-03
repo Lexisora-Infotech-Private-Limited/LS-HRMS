@@ -1,6 +1,8 @@
 import { useEffect, type ReactNode } from 'react';
-import { regionText } from '@lexisora/shared';
+import { PRESENCE_LABELS, regionText, type PresenceStatus } from '@lexisora/shared';
 import { fileUrl } from '@/lib/api';
+import { usePresence } from '@/lib/presence';
+import { presenceRingStyle, presenceText } from './presence-dot';
 
 /** Text in the tenant's region wording (UK: Clock in, Rotas, Performance reviews…). India: unchanged. */
 export const rt = (n: ReactNode): ReactNode => (typeof n === 'string' ? regionText(n) : n);
@@ -131,10 +133,21 @@ export function Card({ kicker, title, children, actions, style }: { kicker?: Rea
   );
 }
 
-export function Avatar({ name, initials, photoFileId, size = 32 }: { name?: string; initials?: string; photoFileId?: string | null; size?: number }) {
+/**
+ * Round avatar (photo or initials). Pass `userId` or `employeeId` and its ring takes that person's
+ * live status colour (green / red / yellow / grey), or `status` for a fixed one (your own status).
+ */
+export function Avatar({ name, initials, photoFileId, size = 32, userId, employeeId, status }: { name?: string; initials?: string; photoFileId?: string | null; size?: number; userId?: string | null; employeeId?: string | null; status?: PresenceStatus }) {
   const init = initials ?? (name ?? '?').split(/\s+/).map((p) => p[0]).slice(0, 2).join('').toUpperCase();
+  const live = usePresence({ userId, employeeId });
+  const shown = status ?? (userId || employeeId ? live?.status : undefined);
+  const title = shown ? `${name ? `${name} · ` : ''}${status ? PRESENCE_LABELS[status] : presenceText(live)}` : name;
   return (
-    <span className="avatar" style={{ width: size, height: size, fontSize: Math.round(size * 0.42) }} title={name}>
+    <span
+      className={`avatar${shown ? ' has-presence' : ''}`}
+      style={{ width: size, height: size, fontSize: Math.round(size * 0.42), ...(shown ? presenceRingStyle(shown) : {}) }}
+      title={title}
+    >
       {photoFileId ? <img src={fileUrl(photoFileId)} alt={name ?? ''} /> : init}
     </span>
   );

@@ -861,3 +861,31 @@ model CameraViewSession {
 
   @@index([tenantId, cameraId, startedAt])
 }
+
+// ── Presence (Teams-style availability) ───────────────────────────────────────
+
+enum PresenceStatus {
+  AVAILABLE
+  BUSY
+  DO_NOT_DISTURB
+  BE_RIGHT_BACK
+  AWAY
+  OFFLINE
+}
+
+/// A user's chosen availability and when they were last connected. The automatic status
+/// (Available / Away / Offline) comes from live sessions and is never stored.
+model UserPresence {
+  userId      String          @id
+  tenantId    String
+  user        User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// Chosen status; null = automatic.
+  manual      PresenceStatus?
+  /// When the chosen status ends; null = until changed.
+  manualUntil DateTime?
+  lastSeenAt  DateTime?
+  updatedAt   DateTime        @updatedAt
+
+  @@index([tenantId])
+  @@index([manualUntil])
+}
