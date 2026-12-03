@@ -58,5 +58,28 @@ jobs:
           LEXISORA_SERVER_URL: ${{ vars.LEXISORA_SERVER_URL }}
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+      # latest.json next to the installer: the deploy job publishes both on the server (deploy.sh),
+      # so the portal's "Download for Windows" always offers the build that went live.
+      - name: Release manifest
+        shell: bash
+        env:
+          LEXISORA_SERVER_URL: ${{ vars.LEXISORA_SERVER_URL }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const version = require("./apps/tracker/package.json").version;
+            const file = `Lexisora-Tracker-Setup-${version}-x64.exe`;
+            if (!fs.existsSync(`apps/tracker/dist/${file}`)) throw new Error(`apps/tracker/dist/${file} was not built`);
+            const serverUrl = (process.env.LEXISORA_SERVER_URL || "").trim()
+              || JSON.parse(fs.readFileSync("apps/tracker/tracker.config.json", "utf8")).serverUrl;
+            const manifest = { version, file, serverUrl, notes: null, mandatory: false, publishedAt: new Date().toISOString() };
+            fs.writeFileSync("apps/tracker/dist/latest.json", JSON.stringify(manifest, null, 2));
+            console.log(manifest);
+          '
       - uses: actions/upload-artifact@v4
-        with: { name: lexisora-tracker-installer, path: apps/tracker/dist/*.exe, if-no-files-found: error }
+        with:
+          name: lexisora-tracker-installer
+          path: |
+            apps/tracker/dist/*.exe
+            apps/tracker/dist/latest.json
+          if-no-files-found: error
