@@ -111,15 +111,16 @@ export function usePunch() {
   const outElsewhere = !!today && punchedIn && !today.canPunchOut;
   const label = regionText(punchedIn ? 'Punch out' : 'Punch in');
 
-  async function toggle() {
-    if (!today || state.busy) return;
+  /** Punch in / out; resolves true once the punch is recorded. */
+  async function toggle(): Promise<boolean> {
+    if (!today || state.busy) return false;
     if (blocked) {
       toast(regionText(today.blockReason ?? 'Web punch is not allowed for you right now'));
-      return;
+      return false;
     }
     if (outElsewhere) {
       toast(regionText(today.blockReason ?? `Punch out where you punched in (${(today.openSessionSource ?? 'device').toLowerCase()})`));
-      return;
+      return false;
     }
     // The browser only shows this prompt on a click; with it, idle sees input in other apps too.
     if (!punchedIn) requestIdlePermission();
@@ -151,7 +152,7 @@ export function usePunch() {
           if (e instanceof HttpError && (e.code === 'LATE_REASON_REQUIRED' || e.code === 'LATE_CONFIRM_REQUIRED') && !lateAnswered && e.details) {
             const prompt = e.details as LatePrompt;
             const a = await askLate(prompt);
-            if (!a) return; // cancelled: nothing was punched
+            if (!a) return false; // cancelled: nothing was punched
             lateAnswered = true;
             lateReason = a.reason;
             lateAck = prompt.overLimit;
@@ -160,14 +161,16 @@ export function usePunch() {
           throw e;
         }
       }
-      if (!res) return;
+      if (!res) return false;
       qc.setQueryData(tk.today, res.today);
       void qc.invalidateQueries({ queryKey: ['time', 'month'] });
       void qc.invalidateQueries({ queryKey: ['time', 'timeline'] });
       if (res.today.late.lateHalfDay && direction === 'IN') void qc.invalidateQueries({ queryKey: ['leavepay'] });
       toast(res.message);
+      return true;
     } catch (e) {
       toastError(e);
+      return false;
     } finally {
       setState({ busy: false });
     }
@@ -215,6 +218,62 @@ export function PunchButton() {
       <Icon name={p.punchedIn ? 'logout' : 'login'} size={15} />
       {p.punchedIn ? `${p.label} · ${p.elapsed}` : p.label}
     </button>
+  );
+}
+
+/**
+ * Shown when someone signs out while still punched in: signing out does not stop the working-hours
+ * clock, so they are asked to punch out first (or, punched in on a biometric sensor, to punch out there).
+ */
+export function PunchedInSignOutDialog({ onClose, onSignOut }: { onClose: () => void; onSignOut: () => void | Promise<void> }) {
+  const p = usePunch();
+  const t = p.today;
+  const since = t?.openSessionStart ? new Date(t.openSessionStart).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : null;
+  const where = (t?.openSessionSource ?? 'device').toLowerCase();
+  return (
+    <Modal
+      title={
+        <span className="signout-warn-title">
+          <Icon name="alert" size={18} />
+          {regionText("You're still punched in")}
+        </span>
+      }
+      onClose={onClose}
+      actions={
+        <>
+          <button type="button" className="btn btn-secondary" onClick={onClose} disabled={p.busy}>Stay signed in</button>
+          {p.outElsewhere ? (
+            <button type="button" className="btn btn-danger" onClick={() => void onSignOut()}>Sign out anyway</button>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={p.busy}
+              onClick={async () => {
+                if (await p.toggle()) await onSignOut();
+              }}
+            >
+              {p.busy ? regionText('Punching out…') : regionText('Punch out and sign out')}
+            </button>
+          )}
+        </>
+      }
+    >
+      <div className="signout-warn" role="alert">
+        {p.outElsewhere ? (
+          <p>
+            {regionText(`You punched in on the ${where}${since ? ` at ${since}` : ''} and have not punched out yet. Signing out here will not stop your working hours. Please punch out on the ${where} before you leave.`)}
+          </p>
+        ) : (
+          <>
+            <p>
+              {regionText(`You punched in${since ? ` at ${since}` : ''} and have not punched out yet (worked ${p.elapsed} today).`)}
+            </p>
+            <p className="faint">{regionText('Please punch out before you sign out. Otherwise your working hours keep counting and you will still show as online to your team.')}</p>
+          </>
+        )}
+      </div>
+    </Modal>
   );
 }
 
