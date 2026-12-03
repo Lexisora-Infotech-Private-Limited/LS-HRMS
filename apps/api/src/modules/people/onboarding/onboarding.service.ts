@@ -38,10 +38,12 @@ import { KitsService } from '../kits/kits.service';
 import {
   applyOnboardingEvent,
   currentStep,
+  aadhaarError,
   incompleteSteps,
   isValidAadhaar,
   isValidPan,
   lookupIfsc,
+  panError,
   maskAccount,
   maskPan,
   namesMatch,
@@ -451,11 +453,11 @@ export class OnboardingService {
     const marks = i.marksheetFileIds ?? [];
     if (needPan) {
       if (!i.panFileId) throw new AppError(422, 'PAN_REQUIRED', 'Upload your PAN card');
-      if (!i.panNumber || !isValidPan(i.panNumber)) throw new AppError(422, 'PAN_INVALID', 'Enter a valid PAN (5 letters, 4 digits, 1 letter; 4th letter P)');
+      if (!i.panNumber || !isValidPan(i.panNumber)) throw new AppError(422, 'PAN_INVALID', panError(i.panNumber ?? '') ?? 'Enter a valid PAN');
     }
     if (needAadhaar) {
       if (!i.aadhaarFileId) throw new AppError(422, 'AADHAAR_REQUIRED', 'Upload your Aadhaar card');
-      if (!i.aadhaarNumber || !isValidAadhaar(i.aadhaarNumber)) throw new AppError(422, 'AADHAAR_INVALID', 'Enter a valid 12-digit Aadhaar number');
+      if (!i.aadhaarNumber || !isValidAadhaar(i.aadhaarNumber)) throw new AppError(422, 'AADHAAR_INVALID', aadhaarError(i.aadhaarNumber ?? '') ?? 'Enter a valid Aadhaar number');
     }
     if (marks.length < needMarks) throw new AppError(422, 'MARKSHEET_REQUIRED', needMarks > 1 ? `Re-upload ${needMarks} education marksheets` : 'Upload your education marksheet');
 

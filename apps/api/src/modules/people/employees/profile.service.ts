@@ -7,6 +7,7 @@ import {
   type ProfileAttendanceRow,
   type ProfileDocumentRow,
   type ProfileDto,
+  type ProfileIdentity,
   type ProfilePayRow,
   type ProfileTab,
 } from '@lexisora/shared';
@@ -22,7 +23,7 @@ import { loadCompensation } from '../compensation';
 import { VaultService } from '../documents/vault.service';
 import { KitsService } from '../kits/kits.service';
 import { isHr, PeopleAccess } from '../people.access';
-import { employeeStatusLabel, initials, maskAccount, maskPan } from '../people.rules';
+import { canChangeOfficialEmail, employeeStatusLabel, initials, maskAadhaar, maskAccount, maskPan } from '../people.rules';
 import { dbDateKey, fmt, model, todayKey } from '../people.util';
 import { EmployeesService } from './employees.service';
 
@@ -145,6 +146,8 @@ export class ProfileService {
       canEdit: hr,
       canEditSelf: rel.self,
       canLifecycle: hr,
+      officialEmail: e.officialEmail,
+      canChangeEmail: canChangeOfficialEmail(ctx) && !e.deletedAt,
       deletedAt: e.deletedAt?.toISOString() ?? null,
       deletedByName: e.deletedByName,
       deleteReason: e.deleteReason,
@@ -174,7 +177,25 @@ export class ProfileService {
             photoFileId: e.photoFileId,
           }
         : {},
+      identity: hr && currentRegion() !== 'GB' ? await this.identityFor(e) : null,
       exitCase: hr || rel.self || rel.manager ? await this.employees.exitCaseDto(id) : null,
+    };
+  }
+
+  /** HR edit form: masked PAN / Aadhaar on file and the current card images (front / back). */
+  private async identityFor(e: { id: string; panEnc: string | null; aadhaarLast4: string | null }): Promise<ProfileIdentity> {
+    const docs = await this.prisma.employeeDocument.findMany({
+      where: { employeeId: e.id, docType: { in: ['PAN', 'PAN_BACK', 'AADHAAR', 'AADHAAR_BACK'] }, isCurrent: true, deletedAt: null },
+      select: { docType: true, fileId: true },
+    });
+    const file = (t: string) => docs.find((d) => d.docType === t)?.fileId ?? null;
+    return {
+      panMasked: e.panEnc ? maskPan(this.crypto.decrypt(e.panEnc)) : null,
+      aadhaarMasked: e.aadhaarLast4 ? maskAadhaar(e.aadhaarLast4) : null,
+      panFrontFileId: file('PAN'),
+      panBackFileId: file('PAN_BACK'),
+      aadhaarFrontFileId: file('AADHAAR'),
+      aadhaarBackFileId: file('AADHAAR_BACK'),
     };
   }
 

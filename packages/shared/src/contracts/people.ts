@@ -74,7 +74,23 @@ export const deleteEmployeeSchema = z.object({ reason: z.string().trim().min(3, 
 export type DeleteEmployeeInput = z.infer<typeof deleteEmployeeSchema>;
 export type EmployeeCounts = Record<(typeof EMPLOYEE_TABS)[number], number>;
 
+/**
+ * PAN / Aadhaar entered by HR on Add / Edit employee (India). Numbers are encrypted at rest; card images
+ * go to the vault as HR uploads (front = PAN / AADHAAR, back = PAN_BACK / AADHAAR_BACK). Empty = unchanged.
+ */
+const employeeIdentityFields = {
+  panNumber: z.string().transform((s) => s.replace(/\s+/g, '').toUpperCase()).optional().nullable(),
+  aadhaarNumber: z.string().transform((s) => s.replace(/\s+/g, '')).optional().nullable(),
+  panFrontFileId: z.string().optional().nullable(),
+  panBackFileId: z.string().optional().nullable(),
+  aadhaarFrontFileId: z.string().optional().nullable(),
+  aadhaarBackFileId: z.string().optional().nullable(),
+};
+export const EMPLOYEE_IDENTITY_KEYS = Object.keys(employeeIdentityFields) as (keyof typeof employeeIdentityFields)[];
+export type EmployeeIdentityInput = { [K in keyof typeof employeeIdentityFields]?: string | null };
+
 export const createEmployeeSchema = z.object({
+  ...employeeIdentityFields,
   fullName: z.string().trim().min(2, 'Enter the full name').max(120),
   officialEmail: z.string().trim().toLowerCase().email('Enter a valid official email'),
   personalEmail: z.string().trim().toLowerCase().email('Enter a valid personal email').optional().nullable(),
@@ -106,6 +122,7 @@ export const createEmployeeSchema = z.object({
 export type CreateEmployeeInput = z.infer<typeof createEmployeeSchema>;
 
 export const updateEmployeeSchema = z.object({
+  ...employeeIdentityFields,
   fullName: z.string().trim().min(2).max(120).optional(),
   personalEmail: z.string().trim().toLowerCase().email().optional().nullable(),
   phone: z.string().trim().regex(/^\+?[0-9 ()X-]{10,18}$/, 'Enter a valid phone number').optional(),
@@ -141,6 +158,12 @@ export const updateSelfSchema = z.object({
   photoFileId: z.string().optional().nullable(),
 });
 export type UpdateSelfInput = z.infer<typeof updateSelfSchema>;
+
+/** HR / Admin change of an employee's official email: also their login email and where mail goes. */
+export const changeOfficialEmailSchema = z.object({
+  email: z.string().trim().toLowerCase().email('Enter a valid official email').max(254),
+});
+export type ChangeOfficialEmailInput = z.infer<typeof changeOfficialEmailSchema>;
 
 export const startExitSchema = z.object({
   exitType: z.enum(EXIT_TYPES),
@@ -283,6 +306,9 @@ export type ProfileDto = {
   canEdit: boolean;
   canEditSelf: boolean;
   canLifecycle: boolean;
+  /** Official (login) email; changing it is limited to HR and Admin / CEO. */
+  officialEmail: string;
+  canChangeEmail: boolean;
   /** Soft delete: set when the record was deleted (HR can restore it). */
   deletedAt?: string | null;
   deletedByName?: string | null;
@@ -290,7 +316,17 @@ export type ProfileDto = {
   exitedOn: string | null;
   overview: { label: string; value: string }[];
   editable: Record<string, unknown>;
+  /** HR only, India: PAN / Aadhaar on file (masked) and the current card images. */
+  identity: ProfileIdentity | null;
   exitCase: ExitCaseDto | null;
+};
+export type ProfileIdentity = {
+  panMasked: string | null;
+  aadhaarMasked: string | null;
+  panFrontFileId: string | null;
+  panBackFileId: string | null;
+  aadhaarFrontFileId: string | null;
+  aadhaarBackFileId: string | null;
 };
 
 export type ProfileDocumentRow = { id: string; title: string; category: string; categoryLabel: string; docType: string; status: string; statusLabel: string; uploadedAt: string; fileId: string; rejectionReason: string | null; canVerify: boolean };
@@ -313,14 +349,16 @@ export const DOC_CATEGORY_LABELS: Record<(typeof DOC_CATEGORIES)[number], string
   OTHER: 'Other',
 };
 export const DOC_TYPES = [
-  'OFFER_LETTER', 'NDA', 'COMPENSATION_BREAKDOWN', 'PAN', 'AADHAAR', 'PASSPORT', 'MARKSHEET_10', 'MARKSHEET_12', 'DEGREE', 'PREV_EMPLOYMENT',
+  'OFFER_LETTER', 'NDA', 'COMPENSATION_BREAKDOWN', 'PAN', 'AADHAAR', 'PAN_BACK', 'AADHAAR_BACK', 'PASSPORT', 'MARKSHEET_10', 'MARKSHEET_12', 'DEGREE', 'PREV_EMPLOYMENT',
   'RELIEVING_LETTER', 'EXPERIENCE_LETTER', 'CANCELLED_CHEQUE', 'RESUME', 'POLICY_ACK', 'CERTIFICATE', 'OTHER',
 ] as const;
 export type PeopleDocType = (typeof DOC_TYPES)[number];
 /** Document types an employee can upload from the vault ("Folder / category"). */
 export const VAULT_UPLOAD_TYPES: { value: PeopleDocType; label: string }[] = [
   { value: 'PAN', label: 'Government ID · PAN card' },
+  { value: 'PAN_BACK', label: 'Government ID · PAN card (back)' },
   { value: 'AADHAAR', label: 'Government ID · Aadhaar card' },
+  { value: 'AADHAAR_BACK', label: 'Government ID · Aadhaar card (back)' },
   { value: 'PASSPORT', label: 'Government ID · Passport' },
   { value: 'MARKSHEET_10', label: 'Education · 10th marksheet' },
   { value: 'MARKSHEET_12', label: 'Education · 12th marksheet' },

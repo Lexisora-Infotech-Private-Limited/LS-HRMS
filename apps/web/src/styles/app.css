@@ -82,6 +82,84 @@
 }
 .dialog .dropzone:hover, .dialog .dropzone.drag { border-color: var(--color-accent); background: var(--color-accent-100); }
 
+/* Password input with an always-visible show / hide button (PasswordInput). */
+.password-input { position: relative; display: block; width: 100%; }
+.password-input > .input { width: 100%; padding-right: 44px; }
+.password-input > .input::-ms-reveal, .password-input > .input::-ms-clear { display: none; } /* Edge's own reveal button would duplicate ours */
+.password-toggle {
+  position: absolute; top: 50%; right: 6px; transform: translateY(-50%); width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px;
+  display: grid; place-items: center; background: transparent; color: var(--color-neutral-600); cursor: pointer;
+}
+.password-toggle:hover { color: var(--color-neutral-900); background: var(--color-neutral-100); }
+.password-toggle:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
+
+/* Photo cropper (components/photo-crop.tsx): ID card frame with the profile circle as a guide. */
+.photo-crop-backdrop { z-index: 70; }
+.photo-crop { width: min(780px, 100%); max-height: 94vh; }
+/* Photo on the left, tools on the right (stacked on narrow screens), so nothing hides below the fold. */
+.photo-crop-body { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 22px; align-items: start; padding-top: 4px; opacity: 1; }
+@media (max-width: 760px) { .photo-crop-body { grid-template-columns: 1fr; justify-items: center; } .photo-crop-panel { width: 100%; } }
+.photo-crop-stage { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.photo-crop-frame {
+  position: relative; overflow: hidden; border-radius: 6px; cursor: grab; touch-action: none; user-select: none;
+  background: repeating-conic-gradient(var(--color-neutral-100) 0 25%, var(--color-bg) 0 50%) 0 0 / 16px 16px;
+  box-shadow: 0 0 0 2px var(--color-accent), 0 10px 30px rgba(15, 23, 42, 0.18);
+}
+.photo-crop-frame:active { cursor: grabbing; }
+.photo-crop-frame:focus-visible { outline: 3px solid var(--color-accent-300); outline-offset: 3px; }
+.photo-crop-frame > img, .photo-crop-mini-stage > img { position: absolute; max-width: none; pointer-events: none; }
+.photo-crop-panel { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.photo-crop-section { display: flex; flex-direction: column; gap: 8px; }
+.photo-crop-section + .photo-crop-section { border-top: 1px solid var(--color-neutral-200); padding-top: 12px; }
+.photo-crop-section-head { display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--color-neutral-600); }
+.photo-crop-reset { border: 0; background: none; padding: 0; cursor: pointer; font: inherit; font-size: 12px; font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--color-accent); }
+.photo-crop-reset:hover { text-decoration: underline; }
+.photo-crop-slider { display: grid; grid-template-columns: 78px minmax(0, 1fr) 46px; align-items: center; gap: 8px; font-size: 13px; color: var(--color-neutral-800); }
+.photo-crop-slider input[type='range'] { width: 100%; accent-color: var(--color-accent); }
+.photo-crop-value { text-align: right; font-variant-numeric: tabular-nums; font-size: 12px; color: var(--color-neutral-600); }
+.photo-crop-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+.photo-crop-buttons .btn { gap: 5px; }
+.photo-crop-mirror { display: inline-flex; transform: scaleX(-1); }
+.photo-crop-swatches { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.photo-crop-swatch { width: 28px; height: 28px; border-radius: 50%; cursor: pointer; padding: 0; border: 1px solid var(--color-neutral-300, #cbd5e1); box-shadow: inset 0 0 0 2px var(--color-bg); position: relative; }
+.photo-crop-swatch.on { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.photo-crop-swatch.custom { background: conic-gradient(#f87171, #fbbf24, #34d399, #60a5fa, #a78bfa, #f87171); overflow: hidden; }
+.photo-crop-swatch.custom input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; border: 0; padding: 0; }
+.photo-crop-note { font-size: 11.5px; flex-basis: 100%; }
+.photo-crop-previews { display: flex; align-items: flex-end; gap: 18px; }
+.photo-crop-previews figure { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 11.5px; color: var(--color-neutral-600); }
+.photo-crop-mini { position: relative; overflow: hidden; border-radius: 3px; box-shadow: 0 0 0 1px var(--color-neutral-200), 0 2px 6px rgba(15, 23, 42, 0.12); }
+.photo-crop-mini.round { border-radius: 50%; }
+.photo-crop-mini-stage { position: absolute; transform-origin: 0 0; overflow: hidden; }
+.photo-crop-actions { align-items: center; }
+.photo-crop-spacer { flex: 1; }
+/* Outside the circle is dimmed slightly: still on the ID card, but not on the round profile picture. */
+.photo-crop-circle {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); border-radius: 50%; pointer-events: none;
+  border: 2px dashed rgba(255, 255, 255, 0.95); box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25), 0 0 0 999px rgba(11, 21, 48, 0.28);
+}
+.photo-crop-grid {
+  position: absolute; inset: 0; pointer-events: none; opacity: 0.35;
+  background:
+    linear-gradient(to right, transparent calc(33.33% - 0.5px), #fff calc(33.33% - 0.5px), #fff calc(33.33% + 0.5px), transparent calc(33.33% + 0.5px), transparent calc(66.66% - 0.5px), #fff calc(66.66% - 0.5px), #fff calc(66.66% + 0.5px), transparent calc(66.66% + 0.5px)),
+    linear-gradient(to bottom, transparent calc(33.33% - 0.5px), #fff calc(33.33% - 0.5px), #fff calc(33.33% + 0.5px), transparent calc(33.33% + 0.5px), transparent calc(66.66% - 0.5px), #fff calc(66.66% - 0.5px), #fff calc(66.66% + 0.5px), transparent calc(66.66% + 0.5px));
+}
+.photo-crop-legend { display: flex; gap: 16px; font-size: 12px; }
+.photo-crop-legend > span { display: inline-flex; align-items: center; gap: 6px; }
+.photo-crop-key { display: inline-block; width: 12px; height: 14px; border: 2px solid var(--color-accent); border-radius: 2px; }
+.photo-crop-key.round { width: 13px; height: 13px; border-radius: 50%; border-style: dashed; border-color: var(--color-neutral-600); }
+.photo-crop-help { font-size: 12px; text-align: center; max-width: 280px; }
+
+/* Image field (FieldInput, accept image/*): preview + Change / Remove. */
+.image-field { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--color-neutral-200); background: color-mix(in srgb, var(--color-accent) 4%, var(--color-bg)); }
+.image-field-thumb { width: 64px; height: 64px; flex: none; border-radius: 12px; overflow: hidden; background: var(--color-neutral-100); display: grid; place-items: center; font-size: 11px; text-align: center; }
+.image-field-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.image-field-thumb.portrait { width: 56px; height: 65px; border-radius: 8px; }
+.image-field-info { flex: 1; min-width: 0; font-size: 12.5px; }
+.image-field-name { font-size: 14px; font-weight: 600; color: var(--color-neutral-900); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.image-field-remove { color: var(--color-danger); }
+.image-field-remove:hover:not(:disabled) { background: var(--color-danger-100); }
+
 /* Dropdown menu with an icon tile per item (dashboard "Add task"). */
 .pmenu { min-width: 230px; padding: 6px; border-radius: 14px; border: 1px solid var(--color-neutral-200); box-shadow: 0 18px 40px rgba(11, 21, 48, 0.18), 0 2px 6px rgba(15, 23, 42, 0.06); animation: pmenu-in .14s ease-out; }
 @keyframes pmenu-in { from { opacity: 0; transform: translateY(6px) scale(0.98); } to { opacity: 1; transform: none; } }

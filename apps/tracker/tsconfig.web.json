@@ -5,8 +5,7 @@
     "jsx": "react-jsx",
     "types": [],
     "noEmit": true,
-    "baseUrl": ".",
-    "paths": { "@tracker-shared/*": ["src/shared/*"] }
+    "paths": { "@tracker-shared/*": ["./src/shared/*"] }
   },
   "include": ["src/renderer/**/*", "src/shared/**/*", "src/preload/api.d.ts"]
 }
