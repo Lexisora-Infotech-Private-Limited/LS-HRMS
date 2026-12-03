@@ -36,6 +36,7 @@ const EXEMPT_PREFIXES = [
   '/tracker/sync',
   '/tracker/screenshots',
   '/tracker/heartbeat',
+  '/tracker/unpair', // signing a laptop out must free its device slot even while read-only
 ];
 
 /** Writes a READ_ONLY workspace may still make. */

@@ -80,7 +80,8 @@ export type TrackerPolicyResponse = TrackerPolicy & {
 // ── Sign-in & pairing ────────────────────────────────────────────────────────
 
 export const trackerLoginSchema = z.object({
-  workspace: z.string().trim().min(1, 'Workspace is required'),
+  /** Optional: when empty or not the user's workspace, the server finds the workspace from the email. */
+  workspace: z.string().trim().max(200).optional().default(''),
   email: z.string().trim().toLowerCase().email('Enter your official email'),
   password: z.string().min(1, 'Password is required'),
 });
@@ -90,6 +91,8 @@ export type TrackerLoginResponse = {
   /** Opaque, 15-minute token. Send as `Authorization: Bearer <pairingToken>` to /tracker/pair/*. */
   pairingToken: string;
   expiresAt: string;
+  /** The workspace the account belongs to (e.g. "lexisora.hrms.app"), resolved by the server. */
+  workspace?: string;
   mode: TrackerMode;
   modeMessage: string | null;
   user: {

@@ -11,7 +11,7 @@ export function LoginScreen({ s }: { s: ViewState }) {
   const [serverOpen, setServerOpen] = useState(false);
   const [server, setServer] = useState(s.serverUrl);
   const busy = s.login.busy;
-  const canSubmit = !busy && workspace.trim() !== '' && email.trim() !== '' && password !== '';
+  const canSubmit = !busy && email.trim() !== '' && password !== '';
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -25,8 +25,8 @@ export function LoginScreen({ s }: { s: ViewState }) {
     if (r.ok) setServerOpen(false);
   };
 
-  // TRACKER_NOT_ELIGIBLE shows the footer note itself as the error (spec T1).
-  const inlineError = s.login.error && !s.login.notEligible ? s.login.error : null;
+  // The server's own reason is shown (TRACKER_NOT_ELIGIBLE included) — it says what to do next.
+  const inlineError = s.login.error;
 
   return (
     <form className="tw-pane tw-auth" onSubmit={submit} noValidate data-screen-label="Sign in">
@@ -37,10 +37,6 @@ export function LoginScreen({ s }: { s: ViewState }) {
           {s.login.notice}
         </div>
       )}
-      <div className="field">
-        <label htmlFor="tw-ws">Workspace</label>
-        <input id="tw-ws" className="input" value={workspace} onChange={(e) => setWorkspace(e.target.value)} autoComplete="organization" spellCheck={false} />
-      </div>
       <div className="field">
         <label htmlFor="tw-email">Official email</label>
         <input
@@ -67,6 +63,20 @@ export function LoginScreen({ s }: { s: ViewState }) {
           aria-invalid={inlineError ? true : undefined}
         />
       </div>
+      <div className="field">
+        <label htmlFor="tw-ws">
+          Workspace <span className="tw-muted-11">(optional · found from your email)</span>
+        </label>
+        <input
+          id="tw-ws"
+          className="input"
+          value={workspace}
+          onChange={(e) => setWorkspace(e.target.value)}
+          placeholder="yourcompany.hrms.app"
+          autoComplete="organization"
+          spellCheck={false}
+        />
+      </div>
       {inlineError && (
         <div className="field-error" role="alert">
           {inlineError}
@@ -83,7 +93,7 @@ export function LoginScreen({ s }: { s: ViewState }) {
               className="input"
               value={server}
               onChange={(e) => setServer(e.target.value)}
-              placeholder="http://localhost:4000"
+              placeholder="http://your-hrms-server"
               spellCheck={false}
               aria-label="Server address"
             />

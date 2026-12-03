@@ -24,11 +24,19 @@ export type Simulation = (typeof SIMULATIONS)[number];
 export const commandSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('login'),
-    workspace: z.string().trim().min(1, 'Workspace is required').max(200),
+    // Optional: the server finds the workspace from the email.
+    workspace: z.string().trim().max(200).default(''),
     email: z.string().trim().toLowerCase().email('Enter your official email'),
     password: z.string().min(1, 'Password is required').max(200),
   }),
-  z.object({ type: z.literal('server.set'), url: z.string().trim().url('Enter a valid URL, e.g. http://localhost:4000').max(300) }),
+  z.object({
+    type: z.literal('server.set'),
+    // "hrms.example.com" is accepted too: http:// is added when no scheme is typed.
+    url: z.preprocess(
+      (v) => (typeof v === 'string' && v.trim() && !/^https?:\/\//i.test(v.trim()) ? `http://${v.trim()}` : v),
+      z.string().trim().url('Enter the server address, e.g. http://hrms.example.com').max(300),
+    ),
+  }),
   z.object({ type: z.literal('pair.poll') }),
   z.object({ type: z.literal('pair.newCode') }),
   z.object({ type: z.literal('pair.cancel') }),

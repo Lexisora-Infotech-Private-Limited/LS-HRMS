@@ -51,6 +51,12 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:shared
       - run: pnpm --filter @lexisora/tracker test
+      
+      # Authenticode signing (secrets) — a signed installer is what Smart App Control / SmartScreen accept.
       - run: pnpm --filter @lexisora/tracker dist:win
+        env:
+          LEXISORA_SERVER_URL: ${{ vars.LEXISORA_SERVER_URL }}
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
       - uses: actions/upload-artifact@v4
-        with: { name: lexisora-tracker-installer, path: apps/tracker/release/*.exe }
+        with: { name: lexisora-tracker-installer, path: apps/tracker/dist/*.exe, if-no-files-found: error }

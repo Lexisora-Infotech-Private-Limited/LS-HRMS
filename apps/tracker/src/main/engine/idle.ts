@@ -44,6 +44,13 @@ export const MIN_BACK_MS = 60_000;
 /** Input this long after going away, on a screen known to be unlocked, means a lost unlock / resume signal. */
 export const MISSED_SIGNAL_GRACE_MS = 10_000;
 
+/**
+ * Lock / sleep / app-not-running gaps still need a threshold when HR switches auto-idle off
+ * (threshold 0 turns off only the no-input prompt) — otherwise a lid closed overnight counts as work.
+ */
+export const AWAY_FALLBACK_SEC = 300;
+const awayThreshold = (thresholdSec: number) => (thresholdSec > 0 ? thresholdSec : AWAY_FALLBACK_SEC);
+
 type Prompt = Extract<IdlePhase, { phase: 'PROMPT' }>;
 
 /** Input can't end the idle span before its start or before the user last went away again. */
@@ -122,7 +129,7 @@ export class IdleMachine {
     if (s.phase !== 'AWAY') return null;
     // Woke up to the lock screen: nobody is back until it unlocks.
     if (kind === 'RESUME' && s.locked) return null;
-    if (thresholdSec <= 0 || now - s.since < thresholdSec * 1000) {
+    if (now - s.since < awayThreshold(thresholdSec) * 1000) {
       this.state = { phase: 'ACTIVE' };
       return 'VOID';
     }
@@ -133,7 +140,7 @@ export class IdleMachine {
 
   /** The app wasn't running between `since` and `now` while punched in. */
   gap(since: number, now: number, thresholdSec: number): 'VOID' | 'PROMPT' {
-    if (thresholdSec <= 0 || now - since < thresholdSec * 1000) return 'VOID';
+    if (now - since < awayThreshold(thresholdSec) * 1000) return 'VOID';
     this.state = { phase: 'PROMPT', since, cause: 'APP_NOT_RUNNING', detectedAt: now, inputAt: now };
     return 'PROMPT';
   }

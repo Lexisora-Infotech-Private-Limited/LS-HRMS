@@ -89,17 +89,27 @@ export class TrackerContextService {
     return this.prisma.shift.findFirst({ where: { isDefault: true } });
   }
 
-  /** PUNCH for remote / hybrid-WFH days; MONITOR_ONLY for office staff or a hybrid day with a biometric IN. */
+  /**
+   * PUNCH when the employee's attendance policy allows desktop punch-in (the same rule the attendance
+   * service enforces: not biometric-mandatory, "Allow desktop app punch-in" on, location not biometric-only);
+   * otherwise MONITOR_ONLY. A day that already has a biometric IN is MONITOR_ONLY too.
+   * Office staff therefore stay MONITOR_ONLY under the default office policy, but get the Punch-in
+   * button once HR ticks "Allow desktop app punch-in" for office employees.
+   */
   async modeFor(e: TrackerEmployee, now = new Date()): Promise<{ mode: TrackerMode; message: string | null }> {
     const audience = this.audienceOf(e);
-    if (audience === 'OFFICE') return { mode: 'MONITOR_ONLY', message: MONITOR_ONLY_MESSAGE };
     if (e.workLocationId) {
       const loc = await this.prisma.workLocation.findUnique({ where: { id: e.workLocationId } }).catch(() => null);
       if (loc && loc.punchMode === 'BIOMETRIC_ONLY' && !loc.isRemote) return { mode: 'MONITOR_ONLY', message: MONITOR_ONLY_MESSAGE };
     }
-    const policy = await this.policyRow('REMOTE');
-    if (!policy.allowDesktopPunch) return { mode: 'MONITOR_ONLY', message: 'Desktop punch-in is turned off in your attendance policy. The tracker records activity after you punch in.' };
-    if (e.workMode === 'HYBRID') {
+    const policy = await this.policyRow(audience);
+    if (policy.biometricMandatory || !policy.allowDesktopPunch) {
+      return {
+        mode: 'MONITOR_ONLY',
+        message: audience === 'OFFICE' ? MONITOR_ONLY_MESSAGE : 'Desktop punch-in is turned off in your attendance policy. The tracker records activity after you punch in.',
+      };
+    }
+    if (e.workMode !== 'REMOTE') {
       const bio = await this.prisma.attendancePunch
         .findFirst({ where: { employeeId: e.id, attendanceDate: dbDate(trackerWorkDate(now)), source: 'BIOMETRIC', status: 'ACCEPTED' } })
         .catch(() => null);

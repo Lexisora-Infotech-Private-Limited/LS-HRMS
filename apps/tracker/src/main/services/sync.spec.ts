@@ -262,5 +262,10 @@ describe('SyncService — permanent failures never block the queue', () => {
     expect(isPermanent(new ApiError(503, 'DOWN', 'x'))).toBe(false);
     expect(isPermanent(new ApiError(401, 'UNAUTHORIZED', 'x'))).toBe(false);
     expect(isPermanent(new ApiError(0, 'NETWORK', 'x', true))).toBe(false);
+    // Per-entry refusal vs account / workspace state (must not drain the queue).
+    expect(isPermanent(new ApiError(403, 'PUNCH_NOT_ALLOWED', 'x'))).toBe(true);
+    expect(isPermanent(new ApiError(403, 'TRACKER_NOT_ELIGIBLE', 'x'))).toBe(false);
+    expect(isPermanent(new ApiError(403, 'WORKSPACE_SUSPENDED', 'x'))).toBe(false);
+    expect(isPermanent(new ApiError(423, 'TENANT_READ_ONLY', 'x'))).toBe(false);
   });
 });

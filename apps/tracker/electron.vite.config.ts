@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { defineConfig } from 'electron-vite';
 import react from '@vitejs/plugin-react';
@@ -47,9 +48,26 @@ function trackerCsp(): Plugin {
   };
 }
 
+/**
+ * The server address baked into this build (used until the user changes it on the sign-in screen):
+ * LEXISORA_SERVER_URL if set, else tracker.config.json (the live HRMS). Dev runs keep localhost.
+ */
+function buildServerUrl(): string {
+  const fromEnv = (process.env.LEXISORA_SERVER_URL ?? '').trim();
+  if (fromEnv) return fromEnv;
+  try {
+    const cfg = JSON.parse(readFileSync(resolve(__dirname, 'tracker.config.json'), 'utf8')) as { serverUrl?: string };
+    return (cfg.serverUrl ?? '').trim();
+  } catch {
+    return '';
+  }
+}
+const BUILD_SERVER_URL = buildServerUrl();
+
 export default defineConfig({
   main: {
     resolve: { alias: shared },
+    define: { __BUILD_SERVER_URL__: JSON.stringify(BUILD_SERVER_URL) },
     build: {
       outDir: 'out/main',
       rollupOptions: { input: { index: resolve(__dirname, 'src/main/index.ts') } },

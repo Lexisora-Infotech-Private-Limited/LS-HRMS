@@ -242,25 +242,17 @@ exit /b 1
       goto :done_fail
     )
   )
-  if not exist "node_modules" (
-    echo  Installing dependencies ^(first time only^)...
-    call pnpm install
-    if errorlevel 1 goto :done_fail
-  )
-  call pnpm --filter @lexisora/shared build
-  if errorlevel 1 goto :done_fail
-  call pnpm --filter @lexisora/tracker dist:win
+  :: Builds the installer for the live server (apps\tracker\tracker.config.json) and uploads it there
+  :: (asks for a platform-admin login): My profile ^> Devices ^> Download for Windows.
+  powershell -NoProfile -ExecutionPolicy Bypass -File "deploy\publish-tracker.ps1"
   if errorlevel 1 (
     echo  ERROR: Tracker build failed. See the output above.
     goto :done_fail
   )
   echo.
-  echo  Installer ready in: apps\tracker\dist\
+  echo  Share the portal's download button ^(or the .exe below^). Employees sign in, then pair
+  echo  the 6-digit code under My profile ^> Devices in the web portal.
   dir /b "apps\tracker\dist\*.exe" 2>nul
-  echo.
-  echo  Install it on remote employees' laptops. At sign-in use server address
-  echo  http://^<this PC's IP^>:!API_PORT!  ^(this PC: http://localhost:4000^), then pair the
-  echo  6-digit code under My profile ^> Devices in the web portal.
   if not defined NOPAUSE start "" "apps\tracker\dist"
   goto :done_ok
 
