@@ -18,7 +18,7 @@ export async function signIn(page: Page, email: string) {
   await page.goto('/login');
   await page.getByLabel('Workspace').fill(WORKSPACE);
   await page.getByLabel('Official email').fill(email);
-  await page.getByLabel('Password').fill(PASSWORD);
+  await page.getByLabel('Password', { exact: true }).fill(PASSWORD);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page).toHaveURL(/\/dashboard/);
 }

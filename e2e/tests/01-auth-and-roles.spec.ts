@@ -6,7 +6,7 @@ test.describe('Sign in & role-based navigation', () => {
     await page.goto('/login');
     await page.getByLabel('Workspace').fill(WORKSPACE);
     await page.getByLabel('Official email').fill(PERSONA.employee);
-    await page.getByLabel('Password').fill('not-the-password');
+    await page.getByLabel('Password', { exact: true }).fill('not-the-password');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await expect(page.getByRole('alert')).toContainText('Email or password is incorrect');
   });

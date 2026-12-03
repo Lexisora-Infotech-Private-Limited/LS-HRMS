@@ -4,8 +4,7 @@
     "lib": ["ES2023"],
     "types": ["node"],
     "noEmit": true,
-    "baseUrl": ".",
-    "paths": { "@tracker-shared/*": ["src/shared/*"] }
+    "paths": { "@tracker-shared/*": ["./src/shared/*"] }
   },
   "include": ["electron.vite.config.ts", "vitest.config.ts", "src/main/**/*", "src/preload/**/*", "src/shared/**/*"]
 }

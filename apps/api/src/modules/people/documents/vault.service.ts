@@ -16,6 +16,8 @@ export const DOC_TYPE_CATEGORY: Record<PeopleDocType, PeopleDocCategory> = {
   POLICY_ACK: 'LEGAL',
   PAN: 'GOVERNMENT_ID',
   AADHAAR: 'GOVERNMENT_ID',
+  PAN_BACK: 'GOVERNMENT_ID',
+  AADHAAR_BACK: 'GOVERNMENT_ID',
   PASSPORT: 'GOVERNMENT_ID',
   MARKSHEET_10: 'EDUCATION',
   MARKSHEET_12: 'EDUCATION',
@@ -36,6 +38,8 @@ export const DOC_TYPE_TITLE: Record<PeopleDocType, string> = {
   POLICY_ACK: 'Policy acknowledgement',
   PAN: 'PAN card',
   AADHAAR: 'Aadhaar card',
+  PAN_BACK: 'PAN card (back)',
+  AADHAAR_BACK: 'Aadhaar card (back)',
   PASSPORT: 'Passport',
   MARKSHEET_10: '10th marksheet',
   MARKSHEET_12: '12th marksheet',
@@ -50,9 +54,9 @@ export const DOC_TYPE_TITLE: Record<PeopleDocType, string> = {
 };
 
 /** Types HR must verify; the rest are NOT_REQUIRED. */
-const NEEDS_VERIFICATION = new Set<PeopleDocType>(['PAN', 'AADHAAR', 'PASSPORT', 'MARKSHEET_10', 'MARKSHEET_12', 'DEGREE', 'PREV_EMPLOYMENT', 'EXPERIENCE_LETTER', 'RELIEVING_LETTER', 'CANCELLED_CHEQUE']);
+const NEEDS_VERIFICATION = new Set<PeopleDocType>(['PAN', 'AADHAAR', 'PAN_BACK', 'AADHAAR_BACK', 'PASSPORT', 'MARKSHEET_10', 'MARKSHEET_12', 'DEGREE', 'PREV_EMPLOYMENT', 'EXPERIENCE_LETTER', 'RELIEVING_LETTER', 'CANCELLED_CHEQUE']);
 /** Types where a new upload replaces the previous one (versioned). */
-const SINGLE_INSTANCE = new Set<PeopleDocType>(['PAN', 'AADHAAR', 'PASSPORT', 'MARKSHEET_10', 'MARKSHEET_12', 'CANCELLED_CHEQUE', 'RESUME']);
+const SINGLE_INSTANCE = new Set<PeopleDocType>(['PAN', 'AADHAAR', 'PAN_BACK', 'AADHAAR_BACK', 'PASSPORT', 'MARKSHEET_10', 'MARKSHEET_12', 'CANCELLED_CHEQUE', 'RESUME']);
 const SENSITIVE = new Set<PeopleDocCategory>(['GOVERNMENT_ID', 'BANK_TAX', 'OFFER_COMPENSATION']);
 
 /** Vault status display mapping (spec M4). */
