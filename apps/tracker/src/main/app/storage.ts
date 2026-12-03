@@ -31,6 +31,8 @@ export type Credentials = {
 
 export type StoredPrefs = Prefs & {
   serverUrl: string | null;
+  /** The user typed the server address (Server · Change). Otherwise each new build's server wins. */
+  serverUrlCustom: boolean;
   lastWorkspace: string;
   lastEmail: string;
   lastPairedEmail: string | null;
@@ -44,7 +46,9 @@ export const DEFAULT_PREFS: StoredPrefs = {
   showTrayWidget: true,
   breakReminders: true,
   serverUrl: null,
-  lastWorkspace: 'lexisora.hrms.app',
+  serverUrlCustom: false,
+  // Empty: the server finds the workspace from the email (any HRMS account works).
+  lastWorkspace: '',
   lastEmail: '',
   lastPairedEmail: null,
   widgetPos: null,

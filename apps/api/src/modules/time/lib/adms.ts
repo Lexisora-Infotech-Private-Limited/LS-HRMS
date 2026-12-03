@@ -1,4 +1,5 @@
 /** ZKTeco ADMS (iclock) push protocol helpers — pure, unit-tested. */
+import { activeTimezone, zoneOffsetMinutes, zonedInstant } from '@lexisora/shared';
 import { IST_OFFSET_MIN } from './time-utils';
 
 export type AttLogLine = { pin: string; local: string; status: number | null; verify: number | null; workCode: string | null; raw: string };
@@ -25,9 +26,24 @@ export function parseAttLog(body: string): AttLogLine[] {
   return out;
 }
 
-/** Device-local IST "YYYY-MM-DD HH:MM:SS" → instant. */
-export function localToInstant(local: string): Date {
-  return new Date(new Date(`${local.replace(' ', 'T')}Z`).getTime() - IST_OFFSET_MIN * 60_000);
+/**
+ * Device-local "YYYY-MM-DD HH:MM:SS" (wall clock of the tenant's zone) → instant.
+ * India: fixed IST maths exactly as before. Other zones (Europe/London) are DST-aware.
+ */
+export function localToInstant(local: string, tz: string = activeTimezone()): Date {
+  if (tz === 'Asia/Kolkata') return new Date(new Date(`${local.replace(' ', 'T')}Z`).getTime() - IST_OFFSET_MIN * 60_000);
+  const [h, m, s] = local.slice(11).split(':').map(Number);
+  return new Date(zonedInstant(local.slice(0, 10), (h ?? 0) * 60 + (m ?? 0), tz).getTime() + (s ?? 0) * 1000);
+}
+
+/** Instant → device-local "YYYY-MM-DD HH:MM:SS" in the tenant's zone. */
+export function instantToLocal(instant: Date, tz: string = activeTimezone()): string {
+  return new Date(instant.getTime() + zoneOffsetMinutes(instant, tz) * 60_000).toISOString().slice(0, 19).replace('T', ' ');
+}
+
+/** ADMS handshake `TimeZone=` value: the zone's current UTC offset in minutes (IST 330; London 0 / 60 in BST). */
+export function deviceTimeZoneMinutes(now: Date = new Date(), tz: string = activeTimezone()): number {
+  return zoneOffsetMinutes(now, tz);
 }
 
 /** ZKTeco status codes: 0 check-in, 1 check-out, 2 break-out, 3 break-in, 4 OT-in, 5 OT-out. */

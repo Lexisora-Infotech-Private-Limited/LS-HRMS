@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type PointerEvent as RPointerEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type PointerEvent as RPointerEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -15,6 +15,7 @@ import {
   idCardBgPlacement,
   idCardDrawOrder,
   idCardShrinks,
+  idCardShapePath,
   idCardPhotoPlacement,
   formatDate,
   formatTime,
@@ -898,9 +899,28 @@ function PhotoFrame({ src, wMm, hMm, scale, frame }: { src: string; wMm: number;
   );
 }
 
+/** A shape as drawn on the printed card: rectangle, rounded rectangle or polygon, flat colour or diagonal gradient. */
+function ShapeBody({ el }: { el: IdCardElement }) {
+  const gid = `idc-sg-${useId().replace(/:/g, '')}`;
+  if (!el.points?.length && !el.radius && !el.fill2) return <div style={{ width: '100%', height: '100%', background: el.fill ?? '#b68235' }} />;
+  return (
+    <svg width="100%" height="100%" viewBox={`0 0 ${el.wMm} ${el.hMm}`} preserveAspectRatio="none" style={{ display: 'block', overflow: 'visible' }} aria-hidden="true">
+      {el.fill2 && (
+        <defs>
+          <linearGradient id={gid} x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stopColor={el.fill ?? '#b68235'} />
+            <stop offset="1" stopColor={el.fill2} />
+          </linearGradient>
+        </defs>
+      )}
+      <path d={idCardShapePath(el, el.wMm, el.hMm, el.radius ?? 0)} fill={el.fill2 ? `url(#${gid})` : (el.fill ?? '#b68235')} />
+    </svg>
+  );
+}
+
 function NodeBody({ el, data, qr, qrBranded, scale, editing, onText, onStopEdit }: { el: IdCardElement; data: IdCardPreviewData | undefined; qr: string | undefined; qrBranded?: string; scale: number; editing?: boolean; onText?: (v: string) => void; onStopEdit?: () => void }) {
   if (el.type === 'IMAGE') return el.fileId ? <img src={fileUrl(el.fileId)} alt="" draggable={false} style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }} /> : <div className="pp-idc-ph">Image</div>;
-  if (el.type === 'SHAPE') return <div style={{ width: '100%', height: '100%', background: el.fill ?? '#b68235' }} />;
+  if (el.type === 'SHAPE') return <ShapeBody el={el} />;
   if (el.type === 'PHOTO') {
     const id = data?.['employee.photo'];
     return id ? <PhotoFrame src={fileUrl(id) ?? ''} wMm={el.wMm} hMm={el.hMm} scale={scale} frame={el.photo ?? DEFAULT_ID_CARD_PHOTO_FRAME} /> : <div className="pp-idc-ph">Photo</div>;
@@ -1185,6 +1205,25 @@ function ElementProps({ visiting = false, el, photoMoving, onPhotoMove, cardW, c
         <div className="field">
           <label htmlFor="idc-fill">Fill</label>
           <input id="idc-fill" className="input" type="color" value={el.fill ?? '#b68235'} style={{ padding: 2, height: 36 }} onChange={(e) => onPatch({ fill: e.target.value })} />
+        </div>
+      )}
+      {el.type === 'SHAPE' && (
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, alignItems: 'end' }}>
+          <div className="field">
+            <label htmlFor="idc-fill2">
+              <input type="checkbox" checked={!!el.fill2} onChange={(e) => onPatch({ fill2: e.target.checked ? (el.fill ?? '#b68235') : null })} style={{ marginRight: 6 }} />
+              Gradient to
+            </label>
+            <input id="idc-fill2" className="input" type="color" disabled={!el.fill2} value={el.fill2 ?? el.fill ?? '#b68235'} style={{ padding: 2, height: 36 }} onChange={(e) => onPatch({ fill2: e.target.value })} />
+          </div>
+          {!el.points?.length ? (
+            <div className="field">
+              <label htmlFor="idc-radius">Corner radius (mm)</label>
+              <input id="idc-radius" className="input" type="number" min={0} max={20} step={0.5} value={el.radius ?? 0} onChange={(e) => onPatch({ radius: Math.max(0, Math.min(20, Number(e.target.value) || 0)) || null })} />
+            </div>
+          ) : (
+            <span className="faint" style={{ fontSize: 12 }}>Diagonal shape: resize it with the box.</span>
+          )}
         </div>
       )}
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>

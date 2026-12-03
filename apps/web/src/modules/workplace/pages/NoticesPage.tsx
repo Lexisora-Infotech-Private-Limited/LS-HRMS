@@ -5,7 +5,8 @@ import { noticeReadLabel, WP_EVENT_KIND_LABEL, WP_EVENT_KINDS, type CompanyEvent
 import { useCan } from '@/lib/auth';
 import { useAction } from '@/lib/query';
 import { onRealtime } from '@/lib/socket';
-import { Check, ConfirmDialog, ErrorBlock, PageHeader, Tabs, Tag } from '@/components/ui';
+import { Check, ConfirmDialog, ErrorBlock, Loading, Tag } from '@/components/ui';
+import { Icon, IconTile, type IconName } from '@/components/icons';
 import { DataTable, Pager, type Column } from '@/components/table';
 import { FormModal, type FieldDef } from '@/components/form';
 import { dayMonthOf, dayMonthTime, fromLocalInput, toLocalInput, wpApi, wpKeys } from '../api';
@@ -15,6 +16,7 @@ import '../workplace.css';
 
 type PageTab = NoticeTab | 'events' | 'quotes';
 const PAGE_SIZE = 25;
+const EVENT_ICON: Record<string, IconName> = { TOWN_HALL: 'megaphone', CELEBRATION: 'gift', TRAINING: 'graduation', OTHER: 'calendar' };
 
 /** Notice board — GEN.notices + FORMS.notice (spec §2), with Events and Thought of the day tabs. */
 export default function NoticesPage() {
@@ -51,95 +53,83 @@ export default function NoticesPage() {
   useEffect(() => onRealtime('notice:new', () => void qc.invalidateQueries({ queryKey: wpKeys.notices })), [qc]);
   useEffect(() => onRealtime('notice:receipt', () => void qc.invalidateQueries({ queryKey: wpKeys.notices })), [qc]);
 
-  const tabs: { value: PageTab; label: string }[] = [
-    { value: 'all', label: 'All' },
-    { value: 'global', label: 'Global' },
+  const tabs: { value: PageTab; label: string; icon: IconName }[] = [
+    { value: 'all', label: 'All', icon: 'layers' },
+    { value: 'global', label: 'Global', icon: 'globe' },
     // HR / Admin see every team notice there (L7); everyone else, the notices for their own teams.
-    { value: 'teams', label: can('notices.publish.global') ? 'Team notices' : 'My teams' },
-    ...(canPublish ? [{ value: 'drafts' as const, label: `Drafts & scheduled${counts?.drafts ? ` · ${counts.drafts}` : ''}` }] : []),
-    { value: 'events', label: 'Events' },
-    ...(can('quotes.manage') ? [{ value: 'quotes' as const, label: 'Thought of the day' }] : []),
+    { value: 'teams', label: can('notices.publish.global') ? 'Team notices' : 'My teams', icon: 'users' },
+    ...(canPublish ? [{ value: 'drafts' as const, label: 'Drafts & scheduled', icon: 'pen' as IconName }] : []),
+    { value: 'events', label: 'Events', icon: 'calendar' },
+    ...(can('quotes.manage') ? [{ value: 'quotes' as const, label: 'Thought of the day', icon: 'sparkle' as IconName }] : []),
   ];
-
-  const cols: Column<NoticeRow>[] = [
-    {
-      key: 'title',
-      header: 'Title',
-      render: (r) => (
-        <span>
-          {r.title}
-          {r.pinned && (
-            <span className="faint" style={{ fontSize: 11.5, marginLeft: 8, letterSpacing: '.06em', textTransform: 'uppercase' }}>
-              Pinned
-            </span>
-          )}
-          {r.hasAttachment && (
-            <span className="faint" title="Has attachments" style={{ marginLeft: 8, fontSize: 12 }}>
-              · attachment
-            </span>
-          )}
-          {r.myRead === false && r.status === 'PUBLISHED' && <span className="wp-dot" title="New" />}
-        </span>
-      ),
-    },
-    { key: 'vis', header: 'Visibility', render: (r) => <Tag tone={r.visibility === 'GLOBAL' ? 'accent' : 'outline'}>{r.visibility === 'GLOBAL' ? 'Global' : 'Team'}</Tag> },
-    { key: 'aud', header: 'Audience', render: (r) => <span title={r.audienceLabel}>{r.audienceLabel}</span> },
-    {
-      key: 'pub',
-      header: 'Published',
-      render: (r) =>
-        r.status === 'DRAFT' || r.status === 'SCHEDULED' ? (
-          <Tag tone="outline">{statusLabel(r)}</Tag>
-        ) : (
-          <span>
-            {dayMonthOf(r.publishedAt)}
-            {r.status === 'EXPIRED' && (
-              <>
-                {' '}
-                <Tag tone="neutral">Expired</Tag>
-              </>
-            )}
-          </span>
-        ),
-    },
-    {
-      key: 'read',
-      header: 'Read',
-      render: (r) => {
-        const l = noticeReadLabel(r);
-        return l.tone === 'plain' ? <span className="tnum">{l.text}</span> : <Tag tone={l.tone}>{l.text}</Tag>;
-      },
-    },
-  ];
+  const countOf = (t: PageTab) => (t === 'events' || t === 'quotes' ? undefined : counts?.[t]);
+  const empty = tab === 'drafts' ? 'No drafts or scheduled notices.' : tab === 'teams' ? 'No team notices for your teams yet.' : 'No notices yet.';
 
   return (
     <div data-screen-label="Notice board" className="stack" style={{ gap: 18 }}>
-      <PageHeader
-        title=" Notice board"
-        sub="Global notices reach everyone. Team-specific notices are visible only to the selected department or project."
-        actions={
-          canPublish ? (
+      <section className="phero">
+        <svg className="phero-art" viewBox="0 0 220 180" aria-hidden="true">
+          <g fill="none" stroke="currentColor" strokeWidth="1.2">
+            <circle cx="150" cy="70" r="38" />
+            <circle cx="150" cy="70" r="66" />
+            <circle cx="150" cy="70" r="94" strokeDasharray="3 6" />
+          </g>
+        </svg>
+        <div className="phero-main">
+          <span className="phero-ic" aria-hidden="true">
+            <Icon name="megaphone" size={26} />
+          </span>
+          <div className="phero-text">
+            <h2>Notice board</h2>
+            <p>Global notices reach everyone. Team-specific notices are visible only to the selected department or project.</p>
+          </div>
+          {canPublish && (
             <button className="btn btn-primary" onClick={() => setForm({ notice: null })}>
+              <Icon name="plus" size={17} />
               Publish notice
             </button>
-          ) : undefined
-        }
-      />
-      <Tabs tabs={tabs} value={tab} onChange={setTab} />
+          )}
+        </div>
+      </section>
+
+      <div className="ptabs" role="tablist" aria-label="Notice board sections">
+        {tabs.map((t) => {
+          const n = countOf(t.value);
+          return (
+            <button key={t.value} type="button" role="tab" aria-selected={tab === t.value} className={`ptab${tab === t.value ? ' on' : ''}`} onClick={() => setTab(t.value)}>
+              <Icon name={t.icon} size={15} />
+              <span>{t.label}</span>
+              {!!n && <span className="ptab-count">{n}</span>}
+            </button>
+          );
+        })}
+      </div>
 
       {tab === 'events' && <EventsTab />}
       {tab === 'quotes' && can('quotes.manage') && <QuotesTab />}
       {tab !== 'events' && tab !== 'quotes' && (
         <>
           {list.error && <ErrorBlock error={list.error} retry={() => void list.refetch()} />}
-          <DataTable
-            columns={cols}
-            rows={list.data?.items}
-            rowKey={(r) => r.id}
-            loading={list.isLoading}
-            onRowClick={(r) => setOpen(r.id)}
-            empty={tab === 'drafts' ? 'No drafts or scheduled notices.' : tab === 'teams' ? 'No team notices for your teams yet.' : 'No notices yet.'}
-          />
+          {list.isLoading && !list.data ? (
+            <Loading label="Loading notices…" />
+          ) : list.data?.items.length ? (
+            <ul className="nb-list">
+              {list.data.items.map((r) => (
+                <li key={r.id}>
+                  <NoticeCard r={r} onOpen={() => setOpen(r.id)} />
+                </li>
+              ))}
+            </ul>
+          ) : (
+            list.data && (
+              <div className="nb-empty">
+                <span className="nb-empty-ic" aria-hidden="true">
+                  <Icon name="megaphone" size={28} />
+                </span>
+                <p>{empty}</p>
+              </div>
+            )
+          )}
           {list.data && list.data.total > PAGE_SIZE && <Pager page={page} pageSize={PAGE_SIZE} total={list.data.total} onPage={setPage} />}
         </>
       )}
@@ -156,6 +146,63 @@ export default function NoticesPage() {
       )}
       {form && <NoticeFormModal notice={form.notice} onClose={() => setForm(null)} onSaved={(n) => n.status === 'DRAFT' && tab !== 'drafts' && canPublish && setTab('drafts')} />}
     </div>
+  );
+}
+
+/** One notice: scope icon, title with pinned / attachment / new marks, visibility · audience · published, read state. */
+function NoticeCard({ r, onOpen }: { r: NoticeRow; onOpen: () => void }) {
+  const global = r.visibility === 'GLOBAL';
+  const unread = r.myRead === false && r.status === 'PUBLISHED';
+  const read = noticeReadLabel(r);
+  return (
+    <button type="button" className={`nb-card${unread ? ' unread' : ''}${r.pinned ? ' pinned' : ''}`} onClick={onOpen}>
+      <span className={`nb-av${global ? '' : ' team'}`} aria-hidden="true">
+        <Icon name={global ? 'globe' : 'users'} size={21} />
+      </span>
+      <span className="nb-main">
+        <span className="nb-title">
+          {r.title}
+          {unread && <span className="wp-dot" title="New" />}
+        </span>
+        <span className="nb-meta">
+          <Tag tone={global ? 'accent' : 'outline'}>{global ? 'Global' : 'Team'}</Tag>
+          {r.pinned && (
+            <span className="nb-chip pin">
+              <Icon name="pin" size={12} />
+              Pinned
+            </span>
+          )}
+          {r.hasAttachment && (
+            <span className="nb-chip" title="Has attachments">
+              <Icon name="fileText" size={12} />
+              attachment
+            </span>
+          )}
+          <span className="nb-aud" title={r.audienceLabel}>
+            <Icon name="users" size={13} />
+            {r.audienceLabel}
+          </span>
+          {r.status === 'DRAFT' || r.status === 'SCHEDULED' ? (
+            <Tag tone="outline">{statusLabel(r)}</Tag>
+          ) : (
+            <span className="nb-date">
+              <Icon name="calendar" size={13} />
+              {dayMonthOf(r.publishedAt)}
+              {r.status === 'EXPIRED' && (
+                <>
+                  {' '}
+                  <Tag tone="neutral">Expired</Tag>
+                </>
+              )}
+            </span>
+          )}
+        </span>
+      </span>
+      <span className="nb-read">{read.tone === 'plain' ? <span className="tnum">{read.text}</span> : <Tag tone={read.tone}>{read.text}</Tag>}</span>
+      <span className="db-go" aria-hidden="true">
+        <Icon name="arrowRight" size={14} />
+      </span>
+    </button>
   );
 }
 
@@ -184,56 +231,80 @@ function EventsTab() {
   );
   const doCancel = useAction((id: string) => wpApi.cancelEvent(id), { success: 'Event cancelled', invalidate: inv });
 
-  const cols: Column<CompanyEventRow>[] = [
-    { key: 'title', header: 'Event', render: (e) => <span className={e.cancelled ? 'wp-strike' : undefined}>{e.title}</span> },
-    { key: 'when', header: 'When', render: (e) => <span className={e.cancelled ? 'wp-strike' : undefined}>{e.when}</span> },
-    { key: 'where', header: 'Where', render: (e) => e.location ?? <span className="faint">—</span> },
-    { key: 'kind', header: 'Type', render: (e) => (e.cancelled ? <Tag tone="danger">Cancelled</Tag> : <Tag tone={e.kind === 'TOWN_HALL' ? 'accent' : 'neutral'}>{WP_EVENT_KIND_LABEL[e.kind]}</Tag>) },
-    ...(manage
-      ? [
-          {
-            key: 'act',
-            header: '',
-            render: (e: CompanyEventRow) =>
-              e.cancelled ? null : (
-                <span className="row" style={{ gap: 4, justifyContent: 'flex-end' }}>
-                  <button className="btn btn-ghost btn-sm" onClick={() => setForm({ row: e })}>
-                    Edit
-                  </button>
-                  <button className="btn btn-ghost btn-sm" onClick={() => setCancel(e)}>
-                    Cancel
-                  </button>
-                </span>
-              ),
-          },
-        ]
-      : []),
-  ];
-
   return (
-    <div className="grid-2-1">
-      <div className="stack" style={{ gap: 10 }}>
-        <div className="row-between">
-          <h4 style={{ margin: 0 }}>Company events</h4>
+    <div className="nb-events">
+      <section className="pcard">
+        <div className="pcard-h">
+          <IconTile name="calendar" size={32} />
+          <h3>Company events</h3>
           {manage && (
-            <button className="btn btn-secondary btn-sm" onClick={() => setForm({ row: null })}>
-              Add event
-            </button>
+            <div className="end">
+              <button className="btn btn-soft btn-sm" onClick={() => setForm({ row: null })}>
+                <Icon name="plus" size={14} />
+                Add event
+              </button>
+            </div>
           )}
         </div>
         {events.error && <ErrorBlock error={events.error} retry={() => void events.refetch()} />}
-        <DataTable columns={cols} rows={events.data} rowKey={(e) => e.id} loading={events.isLoading} empty="No events in the next 60 days." />
-      </div>
-      <div className="stack" style={{ gap: 10 }}>
-        <h4 style={{ margin: 0 }}>Birthdays &amp; anniversaries</h4>
-        {(cel.data ?? []).map((c) => (
-          <div key={c.id} className="list-row">
-            <span>{c.what}</span>
-            <span className="faint">{c.when}</span>
-          </div>
-        ))}
-        {cel.data && !cel.data.length && <div className="list-row faint">None in the next two weeks.</div>}
-      </div>
+        {events.isLoading && <Loading />}
+        {!!events.data?.length && (
+          <ul className="nb-evs">
+            {events.data.map((e) => (
+              <li key={e.id} className={`nb-ev k-${e.kind.toLowerCase()}${e.cancelled ? ' cancelled' : ''}`}>
+                <span className="nb-ev-ic" aria-hidden="true">
+                  <Icon name={EVENT_ICON[e.kind] ?? 'calendar'} size={19} />
+                </span>
+                <span className="nb-ev-main">
+                  <span className={`nb-ev-title${e.cancelled ? ' wp-strike' : ''}`}>{e.title}</span>
+                  <span className="nb-meta">
+                    <span className={`nb-date${e.cancelled ? ' wp-strike' : ''}`}>
+                      <Icon name="clock" size={13} />
+                      {e.when}
+                    </span>
+                    <span className="nb-aud">
+                      <Icon name="mapPin" size={13} />
+                      {e.location ?? <span className="faint">—</span>}
+                    </span>
+                  </span>
+                </span>
+                {e.cancelled ? <Tag tone="danger">Cancelled</Tag> : <Tag tone={e.kind === 'TOWN_HALL' ? 'accent' : 'neutral'}>{WP_EVENT_KIND_LABEL[e.kind]}</Tag>}
+                {manage && !e.cancelled && (
+                  <span className="nb-ev-acts">
+                    <button className="btn btn-ghost btn-sm" onClick={() => setForm({ row: e })}>
+                      Edit
+                    </button>
+                    <button className="btn btn-ghost btn-sm" onClick={() => setCancel(e)}>
+                      Cancel
+                    </button>
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        {events.data && !events.data.length && <div className="db-muted">No events in the next 60 days.</div>}
+      </section>
+      <section className="pcard db-party">
+        <div className="pcard-h">
+          <IconTile name="cake" size={32} />
+          <h3>Birthdays &amp; anniversaries</h3>
+        </div>
+        {!!cel.data?.length && (
+          <ul className="db-events">
+            {cel.data.map((c) => (
+              <li key={c.id} className="db-event">
+                <span className={`db-event-ic k-${c.kind.toLowerCase()}`}>
+                  <Icon name={c.kind === 'ANNIVERSARY' ? 'award' : c.kind === 'BIRTHDAY' ? 'cake' : 'calendar'} size={17} />
+                </span>
+                <span className="db-event-what">{c.what}</span>
+                <span className="db-event-when">{c.when}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        {cel.data && !cel.data.length && <div className="db-muted">None in the next two weeks.</div>}
+      </section>
       {form && (
         <FormModal
           title={form.row ? 'Edit event' : 'Add event'}
@@ -346,7 +417,15 @@ function QuotesTab() {
         </button>
       </div>
       {q.error && <ErrorBlock error={q.error} retry={() => void q.refetch()} />}
-      <DataTable columns={cols} rows={q.data} rowKey={(r) => r.id} loading={q.isLoading} empty="No quotes yet — the dashboard falls back to the default set." />
+      <section className="pcard">
+        <div className="pcard-h">
+          <IconTile name="sparkle" size={32} />
+          <h3>Thought of the day</h3>
+        </div>
+        <div className="ptable">
+          <DataTable columns={cols} rows={q.data} rowKey={(r) => r.id} loading={q.isLoading} empty="No quotes yet — the dashboard falls back to the default set." />
+        </div>
+      </section>
       {form && (
         <FormModal
           title={form.row ? 'Edit quote' : 'Add quote'}

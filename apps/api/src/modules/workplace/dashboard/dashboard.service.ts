@@ -23,7 +23,7 @@ import { currentTenantId, requireContext, type RequestContext } from '../../../c
 import { badRequest, notFound } from '../../../core/http/errors';
 import { AudienceService } from '../common/audience';
 import { SpineReader } from '../common/spine';
-import { addDaysKey, dateOnly, dayMonth, DAY_MS, dueLabel, istInstant, keyOf, longDate, shortTime, todayKey, weekStartKey } from '../common/dates';
+import { addDaysKey, dateOnly, dayMonth, DAY_MS, dueLabel, istInstant, keyOf, localDateKey, longDate, shortTime, todayKey, weekStartKey } from '../common/dates';
 import { NoticesService } from '../notices/notices.service';
 import { approvalsFor, celebrationsWithin, DEFAULT_QUOTES, sectionGuard, sortTodos, taskLink, titleLine, weekRangeLabel } from './dashboard.rules';
 
@@ -201,7 +201,7 @@ export class DashboardService {
         for (const a of acks) {
           const p = a.version.policy;
           if (p.status !== 'PUBLISHED' || p.currentVersionId !== a.policyVersionId) continue;
-          push({ id: `sys:policy:${a.id}`, source: 'SYSTEM', text: `Acknowledge ${p.title}${a.version.version > 1 ? ' update' : ''}`, dueDate: keyOf(new Date(a.dueAt.getTime() + 330 * 60_000)), link: `/policies?read=${p.id}`, checkable: false, prio: 0, createdAt: 1 });
+          push({ id: `sys:policy:${a.id}`, source: 'SYSTEM', text: `Acknowledge ${p.title}${a.version.version > 1 ? ' update' : ''}`, dueDate: localDateKey(a.dueAt), link: `/policies?read=${p.id}`, checkable: false, prio: 0, createdAt: 1 });
         }
       })(),
       // 3. Code reviews: DEV_COMPLETED tasks on projects I lead or review (I hold the project's
@@ -228,7 +228,7 @@ export class DashboardService {
       (async () => {
         const enr = await this.prisma.enrollment.findMany({ where: { employeeId: me, required: true, status: { not: 'COMPLETED' }, dueAt: { lte: new Date(Date.now() + 7 * DAY_MS) } }, include: { course: true } });
         for (const e of enr)
-          push({ id: `sys:course:${e.id}`, source: 'SYSTEM', text: `Complete course: ${e.course.title}`, dueDate: e.dueAt ? keyOf(new Date(e.dueAt.getTime() + 330 * 60_000)) : null, link: '/learning', checkable: false, prio: 0, createdAt: 3 });
+          push({ id: `sys:course:${e.id}`, source: 'SYSTEM', text: `Complete course: ${e.course.title}`, dueDate: e.dueAt ? localDateKey(e.dueAt) : null, link: '/learning', checkable: false, prio: 0, createdAt: 3 });
       })(),
       // 6. Helpdesk tickets waiting on me as requester
       (async () => {
@@ -255,7 +255,7 @@ export class DashboardService {
         const done = new Set(cards.filter((c) => c.status === 'SUBMITTED').map((c) => c.interviewId));
         for (const iv of ivs)
           if (!done.has(iv.id))
-            push({ id: `sys:interview:${iv.id}`, source: 'SYSTEM', text: `Score interview${iv.roundName ? `: ${iv.roundName}` : ''}`, dueDate: keyOf(new Date(iv.startsAt.getTime() + 330 * 60_000)), link: '/interviews', checkable: false, prio: 0, createdAt: 6 });
+            push({ id: `sys:interview:${iv.id}`, source: 'SYSTEM', text: `Score interview${iv.roundName ? `: ${iv.roundName}` : ''}`, dueDate: localDateKey(iv.startsAt), link: '/interviews', checkable: false, prio: 0, createdAt: 6 });
       })(),
       // 9. Personal to-dos (open ones; completed ones leave the card)
       (async () => {
@@ -336,7 +336,7 @@ export class DashboardService {
   }
 
   private eventDate(e: Pick<CompanyEvent, 'startsAt'>): string {
-    return keyOf(new Date(e.startsAt.getTime() + 330 * 60_000));
+    return localDateKey(e.startsAt);
   }
 
   /** Audience-filtered events between two instants; cancelled ones linger 24 h when asked. */

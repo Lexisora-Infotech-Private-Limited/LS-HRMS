@@ -129,6 +129,22 @@ export function isWeeklyOff(date: string, shift: Pick<ShiftLike, 'weeklyOffDays'
   return shift.weeklyOffDays.includes(new Date(`${date}T00:00:00Z`).getUTCDay());
 }
 
+/** The shift runs past midnight (e.g. 22:00–06:00). */
+export function crossesMidnight(shift: Pick<ShiftLike, 'startMinute' | 'endMinute'>): boolean {
+  return shift.startMinute + shiftDurationMinutes(shift) > 1440;
+}
+
+/**
+ * A punch-in at `at` falls inside `prevDate`'s night shift (from its start until its end the next
+ * morning): it belongs to that shift's day, not the calendar day. E.g. shift 22:00–06:00, a late
+ * punch-in at 00:40 on the 2nd is the 1st's shift. Day shifts and weekly offs never move.
+ */
+export function inPrevNightShift(at: Date, prevDate: string, shift: Pick<ShiftLike, 'startMinute' | 'endMinute' | 'weeklyOffDays'>): boolean {
+  if (!crossesMidnight(shift) || isWeeklyOff(prevDate, shift)) return false;
+  const { expectedStart, expectedEnd } = shiftWindow(prevDate, shift);
+  return at.getTime() >= expectedStart.getTime() && at.getTime() < expectedEnd.getTime();
+}
+
 /** Late mark (B5): late when first in is after start + grace; lateBy is measured from start. */
 export function lateMark(firstIn: Date, expectedStart: Date, graceMinutes: number): { isLate: boolean; lateByMinutes: number } {
   const diff = Math.round((firstIn.getTime() - expectedStart.getTime()) / 60_000);
@@ -162,6 +178,24 @@ export function isOverLateLimit(ordinal: number, date: string, shift: Pick<Shift
  */
 export function isCountedLate(d: { isLate: boolean; lateExcused: boolean; status: string }): boolean {
   return d.isLate && !d.lateExcused && d.status !== 'ABSENT';
+}
+
+/**
+ * "Excuse late mark" is offered for every late mark not excused yet — the same days that count toward
+ * the month's late allowance, including an early leave counted as late (policy.earlyOutCountsAsLate,
+ * stored with late-by 0). Shared by the correction request check and the web form.
+ */
+export function canExcuseLate(d: { isLate: boolean; lateExcused: boolean }): boolean {
+  return d.isLate && !d.lateExcused;
+}
+
+/**
+ * An HR override sets the day's status by hand. The late half day (and the half-day leave booked for
+ * it) only stays when the override still leaves a half day worked; a full day present, an absence,
+ * leave or an off day has no late half to charge.
+ */
+export function overrideKeepsLateHalfDay(status: string, presentFraction: number): boolean {
+  return status === 'HALF_DAY' && presentFraction > 0 && presentFraction < 1;
 }
 
 /**
@@ -252,7 +286,7 @@ export function computeDay(input: DayInput): DayResult {
   if (firstInAt && !offDay) ({ isLate, lateByMinutes } = lateMark(firstInAt, lateStart, shift.graceMinutes));
   const chargeable = isLate && !input.lateExcused && !plannedFirst;
   const lateOverLimit = chargeable && isOverLateLimit(input.lateOrdinal ?? 0, date, shift);
-  const lateHalfDay = chargeable && (isLateHalfDay(lateByMinutes, shift) || lateOverLimit);
+  let lateHalfDay = chargeable && (isLateHalfDay(lateByMinutes, shift) || lateOverLimit);
   let isEarlyOut = false;
   if (lastOutAt && !hasOpen && !offDay && (isPast || now > expectedEnd)) {
     isEarlyOut = lastOutAt.getTime() < outEnd.getTime() - shift.earlyOutGraceMinutes * 60_000;
@@ -289,6 +323,11 @@ export function computeDay(input: DayInput): DayResult {
   } else {
     status = 'ABSENT';
   }
+  // A finished day without even a half day of presence (Absent, or the booked late half-day leave with
+  // nothing worked in the other half) has no worked half to charge: no late half day — it would book /
+  // keep half-day leave on top of the absence. A day still in progress (or a missed punch waiting for a
+  // correction) keeps it.
+  if (status !== 'PENDING' && status !== 'MISSED_PUNCH' && presence < shift.minHalfDayMinutes) lateHalfDay = false;
 
   const idleDeductibleMinutes = idleDeductible(idle, worked, shift, policy, presentFraction);
   return {

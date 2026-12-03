@@ -8,6 +8,7 @@ import { DataTable, type Column } from '@/components/table';
 import { Card, ErrorBlock, Loading } from '@/components/ui';
 import { ago, trackerApi, trackerKeys } from './api';
 import { DeviceStatusTag, HrDecisionDialog, PairDeviceModal, RevokeDeviceDialog } from './components';
+import { TrackerDownloadCard } from './TrackerDownloadCard';
 import './tracker.css';
 
 /**
@@ -79,6 +80,7 @@ function OwnDevices() {
 
   return (
     <div className="stack" data-screen-label="Profile · Devices">
+      <TrackerDownloadCard />
       <Card
         kicker="Devices"
         title="Desktop tracker"

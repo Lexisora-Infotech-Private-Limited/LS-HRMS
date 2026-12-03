@@ -6,6 +6,7 @@ import { IngestService } from './ingest.service';
 import { ReviewService } from './review.service';
 import { TimePort } from './time-port';
 import { TrackerContextService } from './tracker-context.service';
+import { TrackerReleasesController } from './releases.controller';
 import { TrackerDeviceController, TrackerReviewController } from './tracker.controller';
 import { DeviceOnlyGuard, UserSessionGuard } from './tracker.guards';
 import { TrackerJobs } from './tracker.jobs';
@@ -17,7 +18,8 @@ import { TrackerJobs } from './tracker.jobs';
  */
 @Module({
   imports: [TimeModule],
-  controllers: [TrackerDeviceController, TrackerReviewController, DevicesController],
+  // TrackerReleasesController first: its static 'releases/latest' must not be shadowed by a param route.
+  controllers: [TrackerReleasesController, TrackerDeviceController, TrackerReviewController, DevicesController],
   providers: [TrackerContextService, DevicesService, IngestService, ReviewService, TimePort, TrackerJobs, DeviceOnlyGuard, UserSessionGuard],
   exports: [IngestService, ReviewService, DevicesService],
 })

@@ -6,6 +6,7 @@ import { env } from '../../config/env';
 import { PrismaService } from '../prisma/prisma.service';
 import { AppError, badRequest } from '../http/errors';
 import { MailService } from '../mail/mail.service';
+import { resetPasswordEmail } from '../mail/templates/reset-password-email';
 import { AuditService } from '../audit/audit.service';
 import { randomToken, sha256, TokenService } from './token.service';
 import { applyVcardAccess } from './vcard-access';
@@ -122,6 +123,10 @@ export class AuthService {
       include: { role: true, employee: { include: { designation: true, department: true } } },
     });
     const t = await this.prisma.raw.tenant.findUniqueOrThrow({ where: { id: u.tenantId } });
+    // A theme someone published (Branding → Publish theme / Set default) is applied exactly as
+    // published. A workspace that only has the automatic v1 from sign-up (no publisher) keeps the
+    // app's built-in theme (session branding null).
+    const published = (await this.prisma.raw.brandingVersion.count({ where: { tenantId: t.id, status: 'PUBLISHED', OR: [{ publishedById: { not: null } }, { version: { gt: 1 } }] } })) > 0;
     const e = u.employee;
     const name = e?.fullName ?? u.name;
     const title = e ? [e.designation?.name, e.department?.name].filter(Boolean).join(' · ') || null : null;
@@ -141,11 +146,14 @@ export class AuthService {
       permissions: await applyVcardAccess(this.prisma, u.tenantId, { roleKey: u.role.key, employeeId: e?.id ?? null }, u.role.permissions),
       isPlatformAdmin: u.isPlatformAdmin,
       workMode: e?.workMode ?? null,
-      branding: {
-        accent: t.brandAccent,
-        accent2: t.brandAccent2,
-        logoUrl: t.logoFileId ? `/api/v1/files/${t.logoFileId}/public` : null,
-      },
+      branding:
+        published || t.logoFileId
+          ? {
+              accent: t.brandAccent,
+              accent2: t.brandAccent2,
+              logoUrl: t.logoFileId ? `/api/v1/files/${t.logoFileId}/public` : null,
+            }
+          : null,
       region: t.region === 'GB' ? 'GB' : 'IN',
     };
   }
@@ -159,12 +167,10 @@ export class AuthService {
     await this.prisma.raw.passwordResetToken.create({
       data: { tenantId: tenant.id, userId: user.id, tokenHash: sha256(token), expiresAt: new Date(Date.now() + 3600_000) },
     });
-    const link = `${env.WEB_ORIGIN}/reset-password?token=${token}`;
-    await this.mail.send({
-      to: user.email,
-      subject: 'Reset your Lexisora HRMS password',
-      text: `Hi ${user.name},\n\nUse this link within one hour to set a new password:\n${link}\n\nIf you did not ask for this, ignore this email.`,
-    });
+    const link = `${env.WEB_ORIGIN.replace(/\/+$/, '')}/reset-password?token=${token}`;
+    // HTML email with a "Reset Password" button; the plain-text part keeps the link for text-only mail apps.
+    const mail = resetPasswordEmail({ name: user.name, resetUrl: link, expiryMinutes: 60 });
+    await this.mail.send({ to: user.email, subject: mail.subject, html: mail.html, text: mail.text });
   }
 
   async resetPassword(token: string, password: string) {

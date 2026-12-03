@@ -92,7 +92,7 @@ export type AdminRequests = Paginated<LeaveRequestRow> & { counts: Record<string
 export const lpApi = {
   // leave — self
   balances: () => get<LeaveBalanceView[]>('/leave/me/balances'),
-  myRequests: (q: { page?: number; pageSize?: number; year?: number } = {}) => get<Paginated<LeaveRequestRow>>('/leave/me/requests', { pageSize: 50, ...q }),
+  myRequests: (q: { page?: number; pageSize?: number; year?: number; status?: string } = {}) => get<Paginated<LeaveRequestRow>>('/leave/me/requests', { pageSize: 50, ...q }),
   upcoming: () => get<UpcomingItem[]>('/leave/me/upcoming'),
   preview: (body: LeaveApplyInput) => post<LeavePreview>('/leave/requests/preview', body),
   apply: (body: LeaveApplyInput) => post<LeaveRequestRow>('/leave/requests', body),

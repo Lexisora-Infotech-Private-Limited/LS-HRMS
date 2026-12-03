@@ -7,11 +7,12 @@ import { useMe } from '@/lib/auth';
 import { useAction } from '@/lib/query';
 import { emitRealtime, getSocket, onRealtime } from '@/lib/socket';
 import { useToast } from '@/lib/toast';
-import { ConfirmDialog, Empty, ErrorBlock, Loading, Modal, Tabs } from '@/components/ui';
+import { ConfirmDialog, Empty, ErrorBlock, Loading, Modal } from '@/components/ui';
 import { MultiSelect } from '@/components/form';
 import { opts, useLookups } from '@/components/lookups';
 import { dayHeading, hubApi, hubKeys, newClientId, type ChatSendBody } from '../api-b';
 import { CallPanel } from '../components/CallPanel';
+import { Icon, type IconName } from '@/components/icons';
 import '../workplace.css';
 import '../hub.css';
 
@@ -46,6 +47,7 @@ export default function ChatPage() {
   const [call, setCall] = useState<CallJoin | null>(null);
   const [ring, setRing] = useState<{ callId: string; channelId: string; channelLabel: string; kind: string; from: string } | null>(null);
   const [showArchived, setShowArchived] = useState(false);
+  const [railQ, setRailQ] = useState('');
   const myUserId = list.data?.userId ?? '';
   const all = useMemo(() => [...(list.data?.channels ?? []), ...(list.data?.dms ?? []), ...(list.data?.archived ?? [])], [list.data]);
   const activeId = params.get('c') ?? list.data?.channels[0]?.id ?? null;
@@ -116,20 +118,48 @@ export default function ChatPage() {
   if (list.isLoading) return <Loading />;
   if (list.error) return <ErrorBlock error={list.error} retry={() => void list.refetch()} />;
   const data = list.data!;
+  const match = (c: ChatChannelRow) => !railQ.trim() || c.label.toLowerCase().includes(railQ.trim().toLowerCase());
+  const chans = data.channels.filter(match);
+  const dms = data.dms.filter(match);
 
   return (
     <div data-screen-label="Comms hub" className="wp-chat">
       <aside className="wp-chat-rail" aria-label="Channels and direct messages">
+        <div className="wp-rail-top">
+          <div className="wp-rail-brand">
+            <span className="wp-rail-brand-ic" aria-hidden="true">
+              <Icon name="chat" size={17} />
+            </span>
+            <span>Comms hub</span>
+          </div>
+          <label className="wp-rail-search">
+            <Icon name="search" size={14} />
+            <input value={railQ} onChange={(e) => setRailQ(e.target.value)} placeholder="Find a channel or person" aria-label="Find a channel or person" />
+          </label>
+        </div>
         <div className="wp-rail-head">
           <span>Channels</span>
-          <button className="btn btn-ghost btn-sm" onClick={() => setBrowse(true)} aria-label="Browse or create channels" title="Browse or create channels">+</button>
+          <button className="wp-rail-add" onClick={() => setBrowse(true)} aria-label="Browse or create channels" title="Browse or create channels">
+            <Icon name="plus" size={14} />
+          </button>
         </div>
-        {data.channels.map((c) => <RailItem key={c.id} c={c} active={c.id === activeId} onPick={() => open(c.id)} />)}
+        {chans.map((c) => <RailItem key={c.id} c={c} active={c.id === activeId} onPick={() => open(c.id)} />)}
         <div className="wp-rail-head" style={{ marginTop: 10 }}>
           <span>Direct messages</span>
+          <button className="wp-rail-add" onClick={() => setNewDm(true)} aria-label="New message" title="New message">
+            <Icon name="plus" size={14} />
+          </button>
         </div>
-        {data.dms.map((c) => <RailItem key={c.id} c={c} active={c.id === activeId} onPick={() => open(c.id)} />)}
-        <button className="wp-rail-item wp-rail-new" onClick={() => setNewDm(true)}>+ New message</button>
+        {dms.map((c) => <RailItem key={c.id} c={c} active={c.id === activeId} onPick={() => open(c.id)} />)}
+        {railQ.trim() && !chans.length && !dms.length && <div className="wp-rail-none">No channel or person matches “{railQ.trim()}”.</div>}
+        <button className="wp-rail-item wp-rail-new" onClick={() => setNewDm(true)}>
+          <span className="wp-rail-label">
+            <span className="wp-rail-ic new" aria-hidden="true">
+              <Icon name="pen" size={13} />
+            </span>
+            New message
+          </span>
+        </button>
         {data.archived.length > 0 && (
           <>
             <button className="wp-rail-head wp-rail-toggle" aria-expanded={showArchived || data.archived.some((c) => c.id === activeId)} onClick={() => setShowArchived((v) => !v)}>
@@ -142,15 +172,26 @@ export default function ChatPage() {
       </aside>
       {active ? (
         <ChannelPane key={active.id} channel={active} myUserId={myUserId} callsEnabled={data.callsEnabled} onStartCall={startCall} onLeft={() => setParams({})} onOpenChannel={open} channels={data.channels} />
+      ) : params.get('c') ? (
+        // A shared ?c= link to a channel that was deleted, or that you are not a member of.
+        <div className="wp-chat-empty">
+          <Empty>
+            This channel was not found, or you’re not a member of it. Public channels can be joined from{' '}
+            <button className="wp-link" onClick={() => setBrowse(true)}>Browse channels</button>; for a private one, ask its owner to add you.
+          </Empty>
+        </div>
       ) : (
         <div className="wp-chat-empty"><Empty>Pick a channel or start a conversation.</Empty></div>
       )}
       {ring && !call && (
         <div className="wp-ring" role="alert">
-          <div><strong>{ring.from}</strong> started a {ring.kind === 'AUDIO' ? 'audio call' : ring.kind === 'SCREEN' ? 'screen share' : 'video call'} in {ring.channelLabel}</div>
+          <div className="wp-ring-top">
+            <span className="wp-ring-ic" aria-hidden="true"><Icon name={ring.kind === 'AUDIO' ? 'phone' : ring.kind === 'SCREEN' ? 'monitor' : 'video'} size={20} /></span>
+            <div><strong>{ring.from}</strong> started a {ring.kind === 'AUDIO' ? 'audio call' : ring.kind === 'SCREEN' ? 'screen share' : 'video call'} in {ring.channelLabel}</div>
+          </div>
           <div className="row" style={{ gap: 8 }}>
-            <button className="btn btn-primary btn-sm" onClick={() => void joinRing()}>Join</button>
-            <button className="btn btn-secondary btn-sm" onClick={() => setRing(null)}>Dismiss</button>
+            <button className="wp-ring-btn join" onClick={() => void joinRing()}><Icon name="phone" size={14} />Join</button>
+            <button className="wp-ring-btn" onClick={() => setRing(null)}>Dismiss</button>
           </div>
         </div>
       )}
@@ -159,6 +200,12 @@ export default function ChatPage() {
       {newDm && <NewMessageModal myUserId={myUserId} onClose={() => setNewDm(false)} onOpen={(id) => { setNewDm(false); open(id); }} />}
     </div>
   );
+}
+
+/** "#m42" in the URL (a copied message link) → 42. */
+function linkedSeq(): number | null {
+  const m = /^#m(\d+)$/.exec(window.location.hash);
+  return m ? Number(m[1]) : null;
 }
 
 function beep() {
@@ -176,17 +223,76 @@ function beep() {
   }
 }
 
+const CALL_ICON: Record<'AUDIO' | 'VIDEO' | 'SCREEN', IconName> = { AUDIO: 'phone', VIDEO: 'video', SCREEN: 'monitor' };
+
+function MenuItem({ icon, label, onClick }: { icon: IconName; label: string; onClick: () => void }) {
+  return (
+    <button role="menuitem" onClick={onClick}>
+      <span className="pmenu-ic" aria-hidden="true">
+        <Icon name={icon} size={15} />
+      </span>
+      {label}
+    </button>
+  );
+}
+
+/** Messages from the same person within 5 minutes stack under one name and avatar. */
+const GROUP_MS = 5 * 60_000;
+
+/** A small set of everyday emoji for the composer. */
+const EMOJI = ['😀', '😂', '😊', '😍', '🤔', '😅', '😎', '🙏', '👍', '👏', '🙌', '🎉', '🔥', '✅', '❤️', '💡', '🚀', '👀', '💯', '☕', '🎂', '🥳', '😢', '👌'];
+
+/** A steady avatar colour per person (never green, so the online dot stays readable). */
+const toneOf = (name: string) => {
+  let h = 0;
+  for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return `tone-${h % 6}`;
+};
+
+/** "# general" → "general"; DM labels unchanged. */
+const bareName = (label: string) => label.replace(/^#\s*/, '');
+const initialsOf = (name: string) =>
+  name
+    .split(/[\s,]+/)
+    .filter(Boolean)
+    .map((p) => p[0])
+    .slice(0, 2)
+    .join('')
+    .toUpperCase();
+
+/** Channel glyph: # for public, a lock for private; DMs get the person's initials with a presence dot. */
+function ChannelGlyph({ c, size = 'sm' }: { c: ChatChannelRow; size?: 'sm' | 'lg' }) {
+  const dm = c.kind === 'DM' || c.kind === 'GROUP_DM';
+  if (dm)
+    return (
+      <span className={`wp-rail-ic dm ${size} ${toneOf(c.label)}`} aria-hidden="true">
+        {c.kind === 'GROUP_DM' ? <Icon name="users" size={size === 'lg' ? 18 : 13} /> : initialsOf(c.label)}
+        {c.kind === 'DM' && <i className={`wp-presence${c.online ? ' is-on' : ''}`} />}
+      </span>
+    );
+  return (
+    <span className={`wp-rail-ic ${c.kind === 'PRIVATE' ? 'private' : ''} ${size}`} aria-hidden="true">
+      <Icon name={c.kind === 'PRIVATE' ? 'lock' : 'hash'} size={size === 'lg' ? 18 : 13} />
+    </span>
+  );
+}
+
 function RailItem({ c, active, onPick }: { c: ChatChannelRow; active: boolean; onPick: () => void }) {
   const dm = c.kind === 'DM' || c.kind === 'GROUP_DM';
   const badge = c.unread > 99 ? '99+' : c.unread ? String(c.unread) : '';
   return (
-    <button className={`wp-rail-item${active ? ' is-active' : ''}${c.muted ? ' is-muted' : ''}`} onClick={onPick} aria-current={active ? 'page' : undefined}>
+    <button className={`wp-rail-item${active ? ' is-active' : ''}${c.muted ? ' is-muted' : ''}${badge ? ' has-unread' : ''}`} onClick={onPick} aria-current={active ? 'page' : undefined}>
       <span className="wp-rail-label">
-        {dm && <span className={`wp-presence${c.online ? ' is-on' : ''}`} aria-label={c.online ? 'Online' : 'Offline'} />}
-        {c.label}
+        <ChannelGlyph c={c} />
+        <span className="wp-rail-name">{dm ? c.label : bareName(c.label)}</span>
+        {dm && <span className="sr-only">{c.online ? 'Online' : 'Offline'}</span>}
         {c.liveCall && <span className="wp-live-dot" title="Call in progress" />}
       </span>
-      <span className="wp-unread" aria-label={badge ? `${badge} unread` : undefined}>{badge}</span>
+      {badge && (
+        <span className="wp-unread" aria-label={`${badge} unread`}>
+          {badge}
+        </span>
+      )}
     </button>
   );
 }
@@ -235,6 +341,8 @@ function ChannelPane({ channel, myUserId, callsEnabled, onStartCall, onLeft, onO
   const [panel, setPanel] = useState<'members' | 'search' | null>(null);
   const [confirm, setConfirm] = useState<{ kind: 'leave' | 'archive' | 'unarchive' | 'delete'; id?: string } | null>(null);
   const [mentionQ, setMentionQ] = useState<string | null>(null);
+  const [away, setAway] = useState(false);
+  const [emojiOpen, setEmojiOpen] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
@@ -242,6 +350,9 @@ function ChannelPane({ channel, myUserId, callsEnabled, onStartCall, onLeft, onO
   const lastTyping = useRef(0);
   const typingOff = useRef<ReturnType<typeof setTimeout>>();
   const restore = useRef<number | null>(null);
+  // "Copy link" → /chat?c=<channel>#m<seq>: jump to (and highlight) that message once it is loaded.
+  const jumpTo = useRef<number | null>(linkedSeq());
+  const [flash, setFlash] = useState<number | null>(null);
   const members = useQuery({ queryKey: hubKeys.members(channel.id), queryFn: () => hubApi.members(channel.id), staleTime: 60_000 });
   const dm = channel.kind === 'DM' || channel.kind === 'GROUP_DM';
 
@@ -260,9 +371,18 @@ function ChannelPane({ channel, myUserId, callsEnabled, onStartCall, onLeft, onO
     emitRealtime('chat:join', { channelId: channel.id });
     hubApi
       .messages(channel.id, { limit: 50 })
-      .then((p) => {
+      .then(async (p) => {
+        let { items, hasMore } = p;
+        const target = jumpTo.current;
+        // A linked message older than the first page: page back (up to ~1,000 messages) until it is loaded.
+        for (let i = 0; target && hasMore && items.length && items[0]!.seq > target && i < 10; i++) {
+          const older = await hubApi.messages(channel.id, { beforeSeq: items[0]!.seq, limit: 100 });
+          items = [...older.items, ...items];
+          hasMore = older.hasMore;
+        }
         if (!alive) return;
-        setPage({ items: p.items, hasMore: p.hasMore });
+        if (target) stick.current = false;
+        setPage({ items, hasMore });
         markRead(p.lastSeq);
       })
       .catch((e) => alive && setError(e));
@@ -332,11 +452,45 @@ function ChannelPane({ channel, myUserId, callsEnabled, onStartCall, onLeft, onO
     };
   }, [channel.id, myUserId, markRead]);
 
+  // Messages that arrived while the tab was hidden were not marked read (above). When the user
+  // comes back to the tab (or the window regains focus), mark the open channel read up to the
+  // newest message so its unread badge doesn't stay stuck.
+  const channelRef = useRef(channel);
+  channelRef.current = channel;
+  useEffect(() => {
+    const onBack = () => {
+      if (document.visibilityState !== 'visible') return;
+      const c = channelRef.current;
+      const items = pageRef.current?.items ?? [];
+      const newest = Math.max(c.lastSeq, items.length ? items[items.length - 1]!.seq : 0);
+      if (newest > c.lastReadSeq || c.unread > 0) markRead(newest);
+    };
+    document.addEventListener('visibilitychange', onBack);
+    window.addEventListener('focus', onBack);
+    return () => {
+      document.removeEventListener('visibilitychange', onBack);
+      window.removeEventListener('focus', onBack);
+    };
+  }, [markRead]);
+
   // Scroll: stick to the bottom for new messages; keep position when older pages load.
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el || !page) return;
-    if (restore.current !== null) {
+    if (jumpTo.current !== null) {
+      const seq = jumpTo.current;
+      jumpTo.current = null;
+      history.replaceState(history.state, '', location.pathname + location.search); // don't jump again on remount
+      const target = el.querySelector<HTMLElement>(`[data-seq="${seq}"]`);
+      if (target) {
+        target.scrollIntoView({ block: 'center' });
+        setFlash(seq);
+      } else {
+        el.scrollTop = el.scrollHeight;
+        stick.current = true;
+        toast('That message is no longer available — showing the latest messages');
+      }
+    } else if (restore.current !== null) {
       el.scrollTop = el.scrollHeight - restore.current;
       restore.current = null;
     } else if (stick.current) el.scrollTop = el.scrollHeight;
@@ -361,7 +515,41 @@ function ChannelPane({ channel, myUserId, callsEnabled, onStartCall, onLeft, onO
     const el = scroller.current;
     if (!el) return;
     stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+    setAway(el.scrollHeight - el.scrollTop - el.clientHeight > 320);
     if (el.scrollTop < 40) void loadOlder();
+  }
+
+  function toLatest() {
+    const el = scroller.current;
+    if (!el) return;
+    stick.current = true;
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+  }
+
+  /** Wrap the selection in the composer with a markdown token (**bold**, _italic_, `code`). */
+  function wrap(token: string) {
+    const ta = composer.current;
+    if (!ta) return;
+    const { selectionStart: s, selectionEnd: e } = ta;
+    const sel = draft.slice(s, e) || (token === '`' ? 'code' : 'text');
+    const next = `${draft.slice(0, s)}${token}${sel}${token}${draft.slice(e)}`;
+    setDraftValue(next);
+    requestAnimationFrame(() => {
+      ta.focus();
+      ta.setSelectionRange(s + token.length, s + token.length + sel.length);
+    });
+  }
+
+  function insertEmoji(em: string) {
+    const ta = composer.current;
+    const s = ta?.selectionStart ?? draft.length;
+    const e = ta?.selectionEnd ?? draft.length;
+    setDraftValue(`${draft.slice(0, s)}${em}${draft.slice(e)}`);
+    setEmojiOpen(false);
+    requestAnimationFrame(() => {
+      ta?.focus();
+      ta?.setSelectionRange(s + em.length, s + em.length);
+    });
   }
 
   function setDraftValue(v: string) {
@@ -468,39 +656,71 @@ function ChannelPane({ channel, myUserId, callsEnabled, onStartCall, onLeft, onO
       canDelete: !m.deleted && m.kind === 'USER' && (mine || channel.canManage),
     };
   };
+  // Same sender, same day, within 5 minutes, no "New messages" line between → stacked under one header.
+  const grouped = (i: number) => {
+    const items = page?.items ?? [];
+    const m = items[i];
+    const prev = items[i - 1];
+    if (!m || !prev || prev.kind !== 'USER' || m.kind !== 'USER' || prev.senderUserId !== m.senderUserId || m.replyTo) return false;
+    if (istKey(prev.createdAt) !== istKey(m.createdAt)) return false;
+    if (divider > 0 && m.seq > divider && prev.seq <= divider && m.senderUserId !== myUserId) return false;
+    return new Date(m.createdAt).getTime() - new Date(prev.createdAt).getTime() < GROUP_MS;
+  };
   const typers = Object.values(typing).map((t) => t.name);
   const suggestions = mentionQ !== null ? (members.data ?? []).filter((p) => p.userId !== myUserId && p.name.toLowerCase().includes(mentionQ.toLowerCase())).slice(0, 6) : [];
-  const channelByName = (name: string) => channels.find((c) => c.name === name);
+  const channelByName = (name: string) => channels.find((c) => c.name.toLowerCase() === name.toLowerCase());
   const meta = dm ? channel.topic : [channel.topic, `${channel.memberCount} member${channel.memberCount === 1 ? '' : 's'}`].filter(Boolean).join(' · ');
 
   return (
     <section className="wp-chat-main" aria-label={channel.label}>
       <header className="wp-chat-head">
+        <ChannelGlyph c={channel} size="lg" />
         <div style={{ flex: 1, minWidth: 0 }}>
           <div className="wp-chat-title">{channel.label}</div>
           {meta && <div className="wp-chat-meta">{meta}</div>}
         </div>
-        {(['AUDIO', 'VIDEO', 'SCREEN'] as const).map((k) => (
-          <button
-            key={k}
-            className="btn btn-secondary"
-            disabled={!channel.canPost || !callsEnabled}
-            title={!callsEnabled ? CALLS_NOT_SET_UP : channel.canPost ? undefined : (channel.postingNote ?? undefined)}
-            onClick={() => onStartCall(k)}
-          >
-            {k === 'AUDIO' ? 'Audio' : k === 'VIDEO' ? 'Video' : 'Share screen'}
+        {!dm && !!members.data?.length && (
+          <button className="wp-head-people" onClick={() => setPanel('members')} title="Members">
+            <span className="wp-stack" aria-hidden="true">
+              {members.data.slice(0, 4).map((p) => (
+                <span key={p.userId} className="wp-stack-av">
+                  {p.initials}
+                </span>
+              ))}
+              {members.data.length > 4 && <span className="wp-stack-av more">+{members.data.length - 4}</span>}
+            </span>
+            <span className="wp-online">
+              <i />
+              {members.data.filter((p) => p.online).length} online
+            </span>
           </button>
-        ))}
+        )}
+        <div className="wp-call-btns">
+          {(['AUDIO', 'VIDEO', 'SCREEN'] as const).map((k) => (
+            <button
+              key={k}
+              className={`wp-call-btn k-${k.toLowerCase()}`}
+              disabled={!channel.canPost || !callsEnabled || channel.canStartCall === false}
+              title={!callsEnabled ? CALLS_NOT_SET_UP : !channel.canPost ? (channel.postingNote ?? undefined) : channel.canStartCall === false ? 'Only HR/Admin can start a call in a company-wide channel' : undefined}
+              onClick={() => onStartCall(k)}
+            >
+              <Icon name={CALL_ICON[k]} size={15} />
+              <span>{k === 'AUDIO' ? 'Audio' : k === 'VIDEO' ? 'Video' : 'Share screen'}</span>
+            </button>
+          ))}
+        </div>
         <div className="wp-menu-anchor">
-          <button className="btn btn-ghost" aria-haspopup="menu" aria-expanded={menu} aria-label="More" onClick={() => setMenu((v) => !v)}>⋯</button>
+          <button className="db-icon-btn" aria-haspopup="menu" aria-expanded={menu} aria-label="More" onClick={() => setMenu((v) => !v)}>
+            <Icon name="more" size={18} />
+          </button>
           {menu && (
-            <div className="menu" role="menu" onMouseLeave={() => setMenu(false)}>
-              {!dm && <button role="menuitem" onClick={() => { setPanel('members'); setMenu(false); }}>Members</button>}
-              <button role="menuitem" onClick={() => { setPanel('search'); setMenu(false); }}>Search</button>
-              <button role="menuitem" onClick={() => { mute.mutate(undefined); setMenu(false); }}>{channel.muted ? 'Unmute' : 'Mute'}</button>
-              {!dm && !channel.managed && <button role="menuitem" onClick={() => { setConfirm({ kind: 'leave' }); setMenu(false); }}>Leave</button>}
-              {channel.canArchive && !channel.archived && <button role="menuitem" onClick={() => { setConfirm({ kind: 'archive' }); setMenu(false); }}>Archive</button>}
-              {channel.canArchive && channel.archived && <button role="menuitem" onClick={() => { setConfirm({ kind: 'unarchive' }); setMenu(false); }}>Unarchive</button>}
+            <div className="menu pmenu" role="menu" onMouseLeave={() => setMenu(false)}>
+              {!dm && <MenuItem icon="users" label="Members" onClick={() => { setPanel('members'); setMenu(false); }} />}
+              <MenuItem icon="search" label="Search" onClick={() => { setPanel('search'); setMenu(false); }} />
+              <MenuItem icon="bell" label={channel.muted ? 'Unmute' : 'Mute'} onClick={() => { mute.mutate(undefined); setMenu(false); }} />
+              {!dm && !channel.managed && <MenuItem icon="logout" label="Leave" onClick={() => { setConfirm({ kind: 'leave' }); setMenu(false); }} />}
+              {channel.canArchive && !channel.archived && <MenuItem icon="archive" label="Archive" onClick={() => { setConfirm({ kind: 'archive' }); setMenu(false); }} />}
+              {channel.canArchive && channel.archived && <MenuItem icon="archive" label="Unarchive" onClick={() => { setConfirm({ kind: 'unarchive' }); setMenu(false); }} />}
             </div>
           )}
         </div>
@@ -532,13 +752,19 @@ function ChannelPane({ channel, myUserId, callsEnabled, onStartCall, onLeft, onO
                   {newDay && <div className="wp-day-sep"><span>{dayHeading(m.createdAt)}</span></div>}
                   {showDivider && <div className="wp-new-sep"><span>New messages</span></div>}
                   {m.kind !== 'USER' ? (
-                    <div className="wp-sys-msg">{m.kind === 'CALL_SUMMARY' ? '☎ ' : ''}{m.body} · {m.t}</div>
+                    <div className="wp-sys-msg" data-seq={m.seq}>
+                      <span>
+                        {m.kind === 'CALL_SUMMARY' && <Icon name="phone" size={12} />}
+                        {m.body} · {m.t}
+                      </span>
+                    </div>
                   ) : (
-                    <div className={`wp-msg${m.mentions.includes(myUserId) ? ' is-mention' : ''}`}>
-                      <span className="wp-msg-avatar" aria-hidden>{m.init}</span>
+                    <div className={`wp-msg${f.mine ? ' is-mine' : ''}${grouped(i) ? ' is-grouped' : ''}${m.mentions.includes(myUserId) ? ' is-mention' : ''}${flash === m.seq ? ' is-linked' : ''}`} data-seq={m.seq}>
+                      {grouped(i) ? <span className="wp-msg-avatar ghost" aria-hidden /> : <span className={`wp-msg-avatar ${toneOf(m.who)}`} aria-hidden>{m.init}</span>}
                       <div className="wp-msg-body">
-                        <div className="wp-msg-head"><strong>{m.who}</strong> <span className="muted">{m.t}</span>{m.editedAt && !m.deleted && <span className="muted"> · edited</span>}</div>
-                        {m.replyTo && <div className="wp-reply-quote">↪ {m.replyTo.who}: {m.replyTo.body ?? 'Message deleted'}</div>}
+                        {!grouped(i) && <div className="wp-msg-head"><strong>{m.who}</strong> <span className="muted">{m.t}</span>{m.editedAt && !m.deleted && <span className="muted"> · edited</span>}</div>}
+                        {grouped(i) && m.editedAt && !m.deleted && <div className="wp-msg-head"><span className="muted">edited</span></div>}
+                        {m.replyTo && <div className="wp-reply-quote"><Icon name="reply" size={12} /> <strong>{m.replyTo.who}</strong> {m.replyTo.body ?? 'Message deleted'}</div>}
                         {editing?.id === m.id ? (
                           <div className="wp-edit">
                             <textarea className="input" value={editing.body} onChange={(e) => setEditing({ id: m.id, body: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void saveEdit(); } if (e.key === 'Escape') setEditing(null); }} rows={2} autoFocus />
@@ -555,7 +781,11 @@ function ChannelPane({ channel, myUserId, callsEnabled, onStartCall, onLeft, onO
                               a.mime.startsWith('image/') ? (
                                 <a key={a.fileId} href={fileUrl(a.fileId)} target="_blank" rel="noreferrer"><img src={fileUrl(a.fileId)} alt={a.name} className="wp-thumb" /></a>
                               ) : (
-                                <a key={a.fileId} className="wp-chip" href={fileUrl(a.fileId)} target="_blank" rel="noreferrer">📎 {a.name} · {Math.max(1, Math.round(a.size / 1024))} KB</a>
+                                <a key={a.fileId} className="wp-chip" href={fileUrl(a.fileId)} target="_blank" rel="noreferrer">
+                                  <span className="wp-chip-ic" aria-hidden="true"><Icon name="fileText" size={14} /></span>
+                                  <span className="wp-chip-name">{a.name}</span>
+                                  <span className="muted">{Math.max(1, Math.round(a.size / 1024))} KB</span>
+                                </a>
                               ),
                             )}
                           </div>
@@ -563,10 +793,10 @@ function ChannelPane({ channel, myUserId, callsEnabled, onStartCall, onLeft, onO
                       </div>
                       {!m.deleted && editing?.id !== m.id && (
                         <div className="wp-msg-actions">
-                          {channel.canPost && <button className="btn btn-ghost btn-sm" onClick={() => { setReplyTo(m); composer.current?.focus(); }}>Reply</button>}
-                          {f.canEdit && <button className="btn btn-ghost btn-sm" onClick={() => setEditing({ id: m.id, body: m.body ?? '' })}>Edit</button>}
-                          {f.canDelete && <button className="btn btn-ghost btn-sm" onClick={() => setConfirm({ kind: 'delete', id: m.id })}>Delete</button>}
-                          <button className="btn btn-ghost btn-sm" onClick={() => { void navigator.clipboard?.writeText(`${location.origin}/chat?c=${channel.id}#m${m.seq}`); toast('Link copied'); }}>Copy link</button>
+                          {channel.canPost && <button className="wp-act" title="Reply" aria-label="Reply" onClick={() => { setReplyTo(m); composer.current?.focus(); }}><Icon name="reply" size={14} /><span>Reply</span></button>}
+                          {f.canEdit && <button className="wp-act" title="Edit" aria-label="Edit" onClick={() => setEditing({ id: m.id, body: m.body ?? '' })}><Icon name="pen" size={14} /><span>Edit</span></button>}
+                          {f.canDelete && <button className="wp-act danger" title="Delete" aria-label="Delete" onClick={() => setConfirm({ kind: 'delete', id: m.id })}><Icon name="xCircle" size={14} /><span>Delete</span></button>}
+                          <button className="wp-act" title="Copy link" aria-label="Copy link" onClick={() => { void navigator.clipboard?.writeText(`${location.origin}/chat?c=${channel.id}#m${m.seq}`); toast('Link copied'); }}><Icon name="link" size={14} /><span>Copy link</span></button>
                         </div>
                       )}
                     </div>
@@ -577,13 +807,38 @@ function ChannelPane({ channel, myUserId, callsEnabled, onStartCall, onLeft, onO
           </>
         )}
       </div>
-      <div className="wp-typing" aria-live="polite">{typers.length ? `${typers.slice(0, 2).join(' and ')}${typers.length > 2 ? ' and others' : ''} ${typers.length === 1 ? 'is' : 'are'} typing…` : ''}</div>
+      {away && (
+        <button className="wp-jump" onClick={toLatest}>
+          <Icon name="arrowDown" size={14} />
+          Jump to latest
+        </button>
+      )}
+      <div className="wp-typing" aria-live="polite">
+        {typers.length > 0 && (
+          <>
+            <span className="wp-typing-dots" aria-hidden="true"><i /><i /><i /></span>
+            {`${typers.slice(0, 2).join(' and ')}${typers.length > 2 ? ' and others' : ''} ${typers.length === 1 ? 'is' : 'are'} typing…`}
+          </>
+        )}
+      </div>
       {channel.canPost ? (
         <div className="wp-composer-box">
-          {replyTo && <div className="wp-reply-bar">Replying to <strong>{replyTo.who}</strong>: {(replyTo.body ?? '').slice(0, 80)} <button className="btn btn-ghost btn-sm" onClick={() => setReplyTo(null)} aria-label="Cancel reply">×</button></div>}
+          {replyTo && (
+            <div className="wp-reply-bar">
+              <Icon name="reply" size={14} />
+              <span>Replying to <strong>{replyTo.who}</strong>: {(replyTo.body ?? '').slice(0, 80)}</span>
+              <button className="db-icon-btn" onClick={() => setReplyTo(null)} aria-label="Cancel reply"><Icon name="xCircle" size={14} /></button>
+            </div>
+          )}
           {files.length > 0 && (
             <div className="wp-attachments">
-              {files.map((f, i) => <span key={`${f.name}-${i}`} className="wp-chip">📎 {f.name} <button className="wp-link-plain" onClick={() => setFiles((x) => x.filter((_, j) => j !== i))} aria-label={`Remove ${f.name}`}>×</button></span>)}
+              {files.map((f, i) => (
+                <span key={`${f.name}-${i}`} className="wp-chip">
+                  <span className="wp-chip-ic" aria-hidden="true"><Icon name="paperclip" size={13} /></span>
+                  <span className="wp-chip-name">{f.name}</span>
+                  <button className="wp-link-plain" onClick={() => setFiles((x) => x.filter((_, j) => j !== i))} aria-label={`Remove ${f.name}`}>×</button>
+                </span>
+              ))}
             </div>
           )}
           {suggestions.length > 0 && (
@@ -591,8 +846,25 @@ function ChannelPane({ channel, myUserId, callsEnabled, onStartCall, onLeft, onO
               {suggestions.map((p) => <button key={p.userId} role="option" aria-selected={false} onClick={() => pickMention(p.name)}><span className="wp-msg-avatar">{p.initials}</span>{p.name}<span className="muted">{p.title ?? ''}</span></button>)}
             </div>
           )}
+          {emojiOpen && (
+            <div className="wp-emoji-pop" role="dialog" aria-label="Insert emoji" onMouseLeave={() => setEmojiOpen(false)}>
+              {EMOJI.map((em) => (
+                <button key={em} type="button" onClick={() => insertEmoji(em)} aria-label={`Insert ${em}`}>{em}</button>
+              ))}
+            </div>
+          )}
           <div className="wp-composer-row">
-            <button className="btn btn-ghost" onClick={() => fileInput.current?.click()} aria-label="Attach files" title="Attach files (up to 10, 25 MB each)">📎</button>
+            <div className="wp-composer-field">
+              <div className="wp-fmt" role="toolbar" aria-label="Formatting">
+                <button type="button" onClick={() => wrap('**')} title="Bold" aria-label="Bold"><strong>B</strong></button>
+                <button type="button" onClick={() => wrap('_')} title="Italic" aria-label="Italic"><em>I</em></button>
+                <button type="button" onClick={() => wrap('`')} title="Code" aria-label="Code"><Icon name="code" size={14} /></button>
+                <span className="wp-fmt-sep" aria-hidden="true" />
+                <button type="button" onClick={() => fileInput.current?.click()} aria-label="Attach files" title="Attach files (up to 10, 25 MB each)"><Icon name="paperclip" size={15} /></button>
+                <button type="button" className={emojiOpen ? 'on' : undefined} onClick={() => setEmojiOpen((v) => !v)} aria-label="Emoji" aria-expanded={emojiOpen} title="Emoji"><Icon name="smile" size={15} /></button>
+                <button type="button" onClick={() => { setDraftValue(`${draft}${draft && !draft.endsWith(' ') ? ' ' : ''}@`); composer.current?.focus(); }} aria-label="Mention someone" title="Mention someone"><strong>@</strong></button>
+                <span className="wp-fmt-hint">Enter to send · Shift+Enter for a new line</span>
+              </div>
             <input ref={fileInput} type="file" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }} />
             <textarea
               ref={composer}
@@ -612,7 +884,11 @@ function ChannelPane({ channel, myUserId, callsEnabled, onStartCall, onLeft, onO
               }}
               onPaste={(e) => e.clipboardData.files.length && addFiles(e.clipboardData.files)}
             />
-            <button className="btn btn-primary" onClick={() => void send()} disabled={sending || (!draft.trim() && !files.length)}>{sending ? 'Sending…' : 'Send'}</button>
+            </div>
+            <button className="wp-send" onClick={() => void send()} disabled={sending || (!draft.trim() && !files.length)} aria-label="Send" title="Send">
+              <Icon name="send" size={17} />
+              <span>{sending ? 'Sending…' : 'Send'}</span>
+            </button>
           </div>
         </div>
       ) : (
@@ -670,26 +946,30 @@ function MembersModal({ channel, onClose }: { channel: ChatChannelRow; me: strin
   const current = new Set((members.data ?? []).map((m) => m.userId));
   const options = (people.data ?? []).filter((p) => !current.has(p.userId)).map((p) => ({ value: p.userId, label: p.name }));
   return (
-    <Modal title={`Members · ${channel.label}`} onClose={onClose} actions={<button className="btn btn-secondary" onClick={onClose}>Close</button>}>
+    <Modal title={<><span className="wp-modal-ic" aria-hidden="true"><Icon name="users" size={17} /></span><span>{`Members · ${channel.label}`}</span></>} onClose={onClose} actions={<button className="btn btn-secondary" onClick={onClose}>Close</button>}>
       {members.isLoading ? <Loading /> : (
-        <div className="wp-member-list">
+        <div className="wp-member-list wp-pick-list">
           {(members.data ?? []).map((m) => (
-            <div key={m.userId} className="list-row">
-              <span className="row" style={{ gap: 8 }}><span className={`wp-presence${m.online ? ' is-on' : ''}`} /> {m.name} <span className="muted">{m.title ?? ''}</span></span>
-              <span className="row" style={{ gap: 8 }}>
+            <div key={m.userId} className="wp-pick person">
+              <span className={`wp-rail-ic dm ${toneOf(m.name)}`} aria-hidden="true">{initialsOf(m.name)}<i className={`wp-presence${m.online ? ' is-on' : ''}`} /></span>
+              <span className="wp-pick-main">
+                <strong>{m.name}</strong>
+                <span className="muted">{m.title ?? ''}</span>
+              </span>
+              <span className="row" style={{ gap: 6 }}>
                 {m.role === 'OWNER' && <span className="tag tag-outline">Owner</span>}
                 {m.managed && <span className="tag tag-neutral" title="Member through their department or project">Team</span>}
-                {channel.canManage && !m.managed && m.role !== 'OWNER' && <button className="btn btn-ghost btn-sm" onClick={() => removeAct.mutate(m.userId)}>Remove</button>}
+                {channel.canManage && !m.managed && m.role !== 'OWNER' && <button className="btn btn-danger btn-sm" onClick={() => removeAct.mutate(m.userId)}>Remove</button>}
               </span>
             </div>
           ))}
         </div>
       )}
       {channel.canManage && (
-        <div className="field" style={{ marginTop: 12 }}>
+        <div className="field wp-add-people">
           <label>Add people</label>
           <MultiSelect options={options} value={add} onChange={setAdd} />
-          <button className="btn btn-primary btn-sm" style={{ marginTop: 8, alignSelf: 'flex-start' }} disabled={!add.length || addAct.isPending} onClick={() => addAct.mutate(add)}>Add</button>
+          <button className="btn btn-primary btn-sm" style={{ marginTop: 8, alignSelf: 'flex-start' }} disabled={!add.length || addAct.isPending} onClick={() => addAct.mutate(add)}><Icon name="userPlus" size={14} />Add</button>
         </div>
       )}
       {void qc}
@@ -703,20 +983,23 @@ function SearchModal({ channel, onClose, onOpen }: { channel: ChatChannelRow; on
   const [term, setTerm] = useState('');
   const res = useQuery({ queryKey: ['workplace', 'chat', 'search', term, scope, channel.id], queryFn: () => hubApi.search(term, scope === 'here' ? channel.id : undefined), enabled: term.length >= 2 });
   return (
-    <Modal title="Search messages" onClose={onClose} wide actions={<button className="btn btn-secondary" onClick={onClose}>Close</button>}>
-      <form className="row" style={{ gap: 8 }} onSubmit={(e) => { e.preventDefault(); setTerm(q.trim()); }}>
-        <input className="input" autoFocus placeholder="Search text" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search text" />
-        <select className="input" style={{ maxWidth: 180 }} value={scope} onChange={(e) => setScope(e.target.value as 'here' | 'all')} aria-label="Where">
+    <Modal title={<><span className="wp-modal-ic" aria-hidden="true"><Icon name="search" size={17} /></span><span>Search messages</span></>} onClose={onClose} wide actions={<button className="btn btn-secondary" onClick={onClose}>Close</button>}>
+      <form className="wp-search-bar" onSubmit={(e) => { e.preventDefault(); setTerm(q.trim()); }}>
+        <label className="wp-modal-search">
+          <Icon name="search" size={15} />
+          <input autoFocus placeholder="Search text" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search text" />
+        </label>
+        <select className="input" style={{ maxWidth: 200 }} value={scope} onChange={(e) => setScope(e.target.value as 'here' | 'all')} aria-label="Where">
           <option value="here">In {channel.label}</option>
           <option value="all">All my channels</option>
         </select>
-        <button className="btn btn-primary" type="submit" disabled={q.trim().length < 2}>Search</button>
+        <button className="btn btn-primary" type="submit" disabled={q.trim().length < 2}><Icon name="search" size={15} />Search</button>
       </form>
-      <div style={{ marginTop: 12 }}>
-        {term.length < 2 ? <div className="muted">Type at least 2 characters.</div> : res.isLoading ? <Loading /> : res.error ? <ErrorBlock error={res.error} /> : !res.data?.length ? <Empty>No messages match “{term}”.</Empty> : (
+      <div className="wp-pick-list" style={{ marginTop: 4 }}>
+        {term.length < 2 ? <div className="wp-modal-note"><Icon name="search" size={14} />Type at least 2 characters.</div> : res.isLoading ? <Loading /> : res.error ? <ErrorBlock error={res.error} /> : !res.data?.length ? <Empty>No messages match “{term}”.</Empty> : (
           res.data.map((h) => (
             <button key={h.messageId} className="wp-search-hit" onClick={() => onOpen(h.channelId)}>
-              <span className="muted">{h.channelLabel} · {h.date} {h.t}</span>
+              <span className="wp-hit-meta"><span className="wp-hit-chan"><Icon name="hash" size={11} />{bareName(h.channelLabel)}</span>{h.date} {h.t}</span>
               <span><strong>{h.who}</strong> {h.body}</span>
             </button>
           ))
@@ -763,18 +1046,31 @@ function BrowseModal({ canCreate, onClose, onOpen }: { canCreate: boolean; onClo
   }
 
   return (
-    <Modal title="Channels" onClose={onClose} wide actions={tab === 'create' ? <><button className="btn btn-secondary" onClick={onClose}>Cancel</button><button className="btn btn-primary" disabled={busy || form.name.trim().length < 2 || (!!form.link && !form.linkedId)} onClick={() => void create()}>{busy ? 'Creating…' : 'Create channel'}</button></> : <button className="btn btn-secondary" onClick={onClose}>Close</button>}>
-      <Tabs tabs={[{ value: 'browse' as const, label: 'Browse' }, ...(canCreate ? [{ value: 'create' as const, label: 'Create' }] : [])]} value={tab} onChange={setTab} />
+    <Modal
+      title={<><span className="wp-modal-ic" aria-hidden="true"><Icon name="hash" size={18} /></span><span>Channels</span></>}
+      onClose={onClose}
+      wide
+      actions={tab === 'create' ? <><button className="btn btn-secondary" onClick={onClose}>Cancel</button><button className="btn btn-primary" disabled={busy || form.name.trim().length < 2 || (!!form.link && !form.linkedId)} onClick={() => void create()}><Icon name="plus" size={15} />{busy ? 'Creating…' : 'Create channel'}</button></> : <button className="btn btn-secondary" onClick={onClose}>Close</button>}
+    >
+      <div className="ptabs" role="tablist">
+        <button type="button" role="tab" aria-selected={tab === 'browse'} className={`ptab${tab === 'browse' ? ' on' : ''}`} onClick={() => setTab('browse')}><Icon name="search" size={14} /><span>Browse</span></button>
+        {canCreate && <button type="button" role="tab" aria-selected={tab === 'create'} className={`ptab${tab === 'create' ? ' on' : ''}`} onClick={() => setTab('create')}><Icon name="plus" size={14} /><span>Create</span></button>}
+      </div>
       {tab === 'browse' ? (
         rows.isLoading ? <Loading /> : (
-          <div style={{ marginTop: 10 }}>
+          <div className="wp-pick-list">
             {(rows.data ?? []).map((c) => (
-              <div key={c.id} className="list-row">
-                <span><strong>{c.label}</strong> <span className="muted">{c.topic ?? ''} · {c.memberCount} members</span></span>
-                {c.joined ? <button className="btn btn-ghost btn-sm" onClick={() => onOpen(c.id)}>Open</button> : <button className="btn btn-secondary btn-sm" onClick={() => void join(c.id)}>Join</button>}
+              <div key={c.id} className={`wp-pick${c.joined ? ' joined' : ''}`}>
+                <span className="wp-rail-ic" aria-hidden="true"><Icon name="hash" size={15} /></span>
+                <span className="wp-pick-main">
+                  <strong>{c.label}</strong>
+                  <span className="muted">{c.topic ?? ''}</span>
+                </span>
+                <span className="wp-pick-count"><Icon name="users" size={12} />{c.memberCount} members</span>
+                {c.joined ? <button className="btn btn-secondary btn-sm" onClick={() => onOpen(c.id)}>Open<Icon name="arrowRight" size={13} /></button> : <button className="btn btn-primary btn-sm" onClick={() => void join(c.id)}><Icon name="plus" size={13} />Join</button>}
               </div>
             ))}
-            {!canCreate && <div className="muted" style={{ marginTop: 10, fontSize: 12.5 }}>Leads, managers, HR and Admin can create channels.</div>}
+            {!canCreate && <div className="wp-modal-note"><Icon name="shield" size={14} />Leads, managers, HR and Admin can create channels.</div>}
           </div>
         )
       ) : (
@@ -815,16 +1111,42 @@ function NewMessageModal({ myUserId, onClose, onOpen }: { myUserId: string; onCl
     }
   }
   return (
-    <Modal title="New message" onClose={onClose} actions={<><button className="btn btn-secondary" onClick={onClose}>Cancel</button><button className="btn btn-primary" disabled={!picked.length || busy} onClick={() => void start()}>{picked.length > 1 ? 'Start group chat' : 'Start chat'}</button></>}>
-      <input className="input" placeholder="Search people" autoFocus value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search people" />
-      <div className="muted" style={{ fontSize: 12, margin: '6px 0' }}>Up to 8 people.</div>
-      <div className="wp-people-pick">
+    <Modal
+      title={<><span className="wp-modal-ic" aria-hidden="true"><Icon name="pen" size={17} /></span><span>New message</span></>}
+      onClose={onClose}
+      actions={<><button className="btn btn-secondary" onClick={onClose}>Cancel</button><button className="btn btn-primary" disabled={!picked.length || busy} onClick={() => void start()}><Icon name="chat" size={15} />{picked.length > 1 ? 'Start group chat' : 'Start chat'}</button></>}
+    >
+      <label className="wp-modal-search">
+        <Icon name="search" size={15} />
+        <input placeholder="Search people" autoFocus value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search people" />
+      </label>
+      {picked.length > 0 && (
+        <div className="wp-picked">
+          {picked.map((id) => {
+            const p = people.data?.find((x) => x.userId === id);
+            return (
+              <span key={id} className="wp-picked-chip">
+                <span className="wp-stack-av">{initialsOf(p?.name ?? '?')}</span>
+                {p?.name}
+                <button type="button" onClick={() => setPicked((x) => x.filter((y) => y !== id))} aria-label={`Remove ${p?.name ?? ''}`}>×</button>
+              </span>
+            );
+          })}
+        </div>
+      )}
+      <div className="wp-modal-note"><Icon name="users" size={14} />Up to 8 people.</div>
+      <div className="wp-people-pick wp-pick-list">
         {people.isLoading ? <Loading /> : rows.map((p) => {
           const on = picked.includes(p.userId);
           return (
-            <label key={p.userId} className="list-row" style={{ cursor: 'pointer' }}>
-              <span className="row" style={{ gap: 8 }}><input type="checkbox" checked={on} disabled={!on && picked.length >= 8} onChange={() => setPicked((x) => (on ? x.filter((y) => y !== p.userId) : [...x, p.userId]))} /> <span className={`wp-presence${p.online ? ' is-on' : ''}`} /> {p.name}</span>
-              <span className="muted">{p.title ?? ''}</span>
+            <label key={p.userId} className={`wp-pick person${on ? ' on' : ''}`}>
+              <input type="checkbox" className="sr-only" checked={on} disabled={!on && picked.length >= 8} onChange={() => setPicked((x) => (on ? x.filter((y) => y !== p.userId) : [...x, p.userId]))} />
+              <span className={`wp-rail-ic dm ${toneOf(p.name)}`} aria-hidden="true">{initialsOf(p.name)}<i className={`wp-presence${p.online ? ' is-on' : ''}`} /></span>
+              <span className="wp-pick-main">
+                <strong>{p.name}</strong>
+                <span className="muted">{p.title ?? ''}</span>
+              </span>
+              <span className="wp-pick-check" aria-hidden="true">{on && <Icon name="checkCircle" size={18} />}</span>
             </label>
           );
         })}

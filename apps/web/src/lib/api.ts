@@ -26,10 +26,38 @@ export class HttpError extends Error {
   }
 }
 
+/**
+ * fetch() that waits out an API that is still starting (e.g. right after the machine boots):
+ * a 502/503 from the proxy or a refused connection means the request never reached the API,
+ * so it is safe to send again. Gives up after ~90s and returns/throws the last result.
+ */
+const WARMUP_LIMIT_MS = 90_000;
+async function fetchWithWarmup(input: string, init: RequestInit): Promise<Response> {
+  const started = Date.now();
+  let delay = 1000;
+  for (;;) {
+    let res: Response | null = null;
+    let err: unknown = null;
+    try {
+      res = await fetch(input, init);
+    } catch (e) {
+      err = e;
+    }
+    const unavailable = err !== null || res!.status === 502 || res!.status === 503;
+    const isAbort = err instanceof DOMException && err.name === 'AbortError';
+    if (!unavailable || isAbort || init.body instanceof ReadableStream || Date.now() - started + delay > WARMUP_LIMIT_MS) {
+      if (err !== null) throw err;
+      return res!;
+    }
+    await new Promise((r) => setTimeout(r, delay));
+    delay = Math.min(delay * 2, 5000);
+  }
+}
+
 /** Refresh the access token using the httpOnly refresh cookie. Single-flight. */
 export function refreshSession(): Promise<boolean> {
   if (!refreshing) {
-    refreshing = fetch(`${BASE}/auth/refresh`, { method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' }, body: '{}' })
+    refreshing = fetchWithWarmup(`${BASE}/auth/refresh`, { method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' }, body: '{}' })
       .then(async (r) => {
         if (!r.ok) return false;
         const data = (await r.json()) as LoginResponse;
@@ -71,7 +99,7 @@ export async function api<T = unknown>(path: string, opts: Opts = {}, retry = tr
     headers.set('content-type', 'application/json');
     body = JSON.stringify(opts.body);
   }
-  const res = await fetch(buildUrl(path, opts.query), { ...opts, headers, body, credentials: 'include' });
+  const res = await fetchWithWarmup(buildUrl(path, opts.query), { ...opts, headers, body, credentials: 'include' });
   if (res.status === 401 && retry && !path.startsWith('/auth/login')) {
     if (await refreshSession()) return api<T>(path, opts, false);
     onSessionExpired?.();
@@ -80,7 +108,10 @@ export async function api<T = unknown>(path: string, opts: Opts = {}, retry = tr
   const ct = res.headers.get('content-type') ?? '';
   const data = ct.includes('application/json') ? await res.json() : await res.text();
   if (!res.ok) {
-    const e = (typeof data === 'object' ? data : { message: String(data) }) as Partial<ApiError>;
+    // never show a proxy's HTML error page to the user
+    const text = String(data);
+    const fallback = /^\s*</.test(text) ? (res.status >= 500 ? 'The server is not reachable right now. Please try again in a moment.' : 'Request failed') : text;
+    const e = (typeof data === 'object' ? data : { message: fallback }) as Partial<ApiError>;
     throw new HttpError(res.status, e.code ?? 'ERROR', e.message ?? 'Request failed', e.details);
   }
   return data as T;
@@ -90,7 +121,7 @@ export async function api<T = unknown>(path: string, opts: Opts = {}, retry = tr
 export async function postBlob(path: string, body: unknown, retry = true): Promise<Blob> {
   const headers = new Headers({ 'content-type': 'application/json' });
   if (accessToken) headers.set('authorization', `Bearer ${accessToken}`);
-  const res = await fetch(buildUrl(path), { method: 'POST', headers, body: JSON.stringify(body), credentials: 'include' });
+  const res = await fetchWithWarmup(buildUrl(path), { method: 'POST', headers, body: JSON.stringify(body), credentials: 'include' });
   if (res.status === 401 && retry) {
     if (await refreshSession()) return postBlob(path, body, false);
     onSessionExpired?.();

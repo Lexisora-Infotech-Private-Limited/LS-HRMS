@@ -1,14 +1,49 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { WORK_DOC_KINDS, formatDate, istDateKey, type ProjectDocumentRow } from '@lexisora/shared';
+import { WORK_DOC_KINDS, formatDate, istDateKey, type ProjectDocumentRow, type TaskStatusKey } from '@lexisora/shared';
 import { download, uploadFile } from '@/lib/api';
 import { useAction } from '@/lib/query';
 import { useToast } from '@/lib/toast';
 import { FieldInput, FileDrop, FormModal, type FieldDef } from '@/components/form';
+import { Icon } from '@/components/icons';
 import { useLookups, opts } from '@/components/lookups';
+import { DialogTitle, type Health } from '@/components/premium';
 import { Empty, Modal, Tag, humanize } from '@/components/ui';
 import { workApi, workKeys, type DocInput } from './api';
+
+// The generic premium kit lives in components/premium; re-exported so work pages keep one import.
+export { AvatarStack, DialogTitle, Facts, HealthPill, Monogram, Person, PillTabs, Progress, SearchBox, SectionHead, StatTiles, TechChips, WorkHero, hueOf } from '@/components/premium';
+export type { Health, StatItem, StatTone } from '@/components/premium';
+
+/** Colour per task status (overview dots and bars, board column accents). */
+export const STATUS_COLOR: Record<TaskStatusKey, string> = {
+  OPEN: '#64748b',
+  ALLOTTED: '#7c3aed',
+  WIP: '#2563eb',
+  DEV_COMPLETED: '#0891b2',
+  QA: '#d97706',
+  DONE: '#16a34a',
+  CANCELLED: '#b42318',
+};
+
+/** Project status + health → pill colour. */
+export function projectHealth(status: string, health?: string | null): Health {
+  if (status === 'ACTIVE') return health === 'OFF_TRACK' ? 'bad' : health === 'AT_RISK' ? 'warn' : 'good';
+  if (status === 'COMPLETED' || status === 'ARCHIVED') return 'done';
+  if (status === 'CANCELLED') return 'bad';
+  return 'idle';
+}
+
+
+/** Round icon close button for drawers. */
+export function CloseButton({ onClose }: { onClose: () => void }) {
+  return (
+    <button type="button" className="wk-close" onClick={onClose} aria-label="Close">
+      <Icon name="x" size={16} />
+    </button>
+  );
+}
 
 /** Right-side drawer (task detail, archive item, client detail). Closes from its ✕ or Escape, not an outside click (see Modal). */
 export function Drawer({ onClose, children, label }: { onClose: () => void; children: ReactNode; label?: string }) {
@@ -26,12 +61,15 @@ export function Drawer({ onClose, children, label }: { onClose: () => void; chil
   );
 }
 
-export function Progress({ pct }: { pct: number }) {
+/** File-type tile for a document row. */
+export function FileTile({ name }: { name: string }) {
+  const ext = (name.split('.').pop() ?? '').toLowerCase();
+  const kind = /^(pdf)$/.test(ext) ? 'pdf' : /^(png|jpe?g|gif|webp|svg)$/.test(ext) ? 'img' : /^(xlsx?|csv)$/.test(ext) ? 'xls' : /^(docx?|txt|md|rtf)$/.test(ext) ? 'doc' : /^(zip|rar|7z)$/.test(ext) ? 'zip' : 'file';
   return (
-    <div className="wk-progress">
-      <span className="tnum" style={{ minWidth: 34 }}>{pct}%</span>
-      <div className="wk-progress-bar"><span style={{ width: `${Math.max(0, Math.min(100, pct))}%` }} /></div>
-    </div>
+    <span className={`wk-file f-${kind}`} aria-hidden="true">
+      <Icon name="fileText" size={17} />
+      {ext && ext.length <= 4 && <b>{ext}</b>}
+    </span>
   );
 }
 
@@ -75,31 +113,43 @@ export function DocumentsList({
       {docs.length === 0 ? (
         emptyText ? <Empty>{emptyText}</Empty> : null
       ) : (
-        <div>
+        <div className="wk-docs">
           {docs.map((d) => (
-            <div key={d.id} className="list-row" style={{ alignItems: 'center' }}>
-              <div style={{ minWidth: 0 }}>
-                <div style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{d.title}</div>
-                <div className="faint" style={{ fontSize: 12 }}>
-                  {humanize(d.kind)} · {sizeLabel(d.sizeBytes)} · {d.uploadedBy ?? 'System'} · {formatDate(d.createdAt)}
-                  {d.scope === 'CLIENT' && <> · <Tag tone="outline">Client vault</Tag></>}
+            <div key={d.id} className="wk-doc">
+              <FileTile name={d.title} />
+              <div className="wk-doc-text">
+                <div className="wk-doc-title" title={d.title}>{d.title}</div>
+                <div className="wk-doc-meta">
+                  <span className="wk-doc-kind">{humanize(d.kind)}</span>
+                  <span>{sizeLabel(d.sizeBytes)}</span>
+                  <span>{d.uploadedBy ?? 'System'}</span>
+                  <span>{formatDate(d.createdAt)}</span>
+                  {d.scope === 'CLIENT' && <Tag tone="outline">Client vault</Tag>}
                 </div>
               </div>
-              <div className="row" style={{ gap: 6, flexShrink: 0 }}>
-                <button className="btn btn-ghost btn-sm" onClick={() => void download(`/files/${d.fileId}`, d.title).catch(() => undefined)}>Download</button>
-                {onRemove && (d.scope !== 'CLIENT' || removeClientDocs) && <button className="btn btn-ghost btn-sm" onClick={() => onRemove(d)}>Remove</button>}
+              <div className="wk-doc-actions">
+                <button className="btn btn-soft btn-sm" onClick={() => void download(`/files/${d.fileId}`, d.title).catch(() => undefined)}>
+                  <Icon name="download" size={14} />Download
+                </button>
+                {onRemove && (d.scope !== 'CLIENT' || removeClientDocs) && (
+                  <button className="btn btn-ghost btn-sm wk-danger-ghost" onClick={() => onRemove(d)}>
+                    <Icon name="trash" size={14} />Remove
+                  </button>
+                )}
               </div>
             </div>
           ))}
         </div>
       )}
       {onUpload && (
-        <div className="wk-inline-form">
-          <div style={{ flex: 1, minWidth: 220 }}><FileDrop file={file} onFile={setFile} /></div>
-          <select className="input" value={kind} onChange={(e) => setKind(e.target.value)} style={{ width: 160 }}>
+        <div className="wk-upload">
+          <div className="wk-upload-drop"><FileDrop file={file} onFile={setFile} /></div>
+          <select className="input" value={kind} onChange={(e) => setKind(e.target.value)} aria-label="Document type">
             {WORK_DOC_KINDS.map((k) => <option key={k} value={k}>{humanize(k)}</option>)}
           </select>
-          <button className="btn btn-secondary" disabled={!file || busy} onClick={upload}>{busy ? 'Uploading…' : 'Upload'}</button>
+          <button className="btn btn-primary" disabled={!file || busy} onClick={upload}>
+            <Icon name="upload" size={15} />{busy ? 'Uploading…' : 'Upload'}
+          </button>
         </div>
       )}
     </div>
@@ -138,7 +188,7 @@ export function CreateProjectModal({ onClose }: { onClose: () => void }) {
   const split = (s: unknown) => String(s ?? '').split(',').map((x) => x.trim()).filter(Boolean);
   return (
     <FormModal
-      title="Create project"
+      title={<DialogTitle icon="folder">Create project</DialogTitle>}
       submitLabel="Create"
       wide
       fields={fields}
@@ -199,7 +249,11 @@ export function AddTaskModal({
     onSuccess: () => onClose(),
   });
   const set = (k: string) => (x: string) => setV((s) => ({ ...s, [k]: x }));
+  // Enter submits the form directly (the button's disabled state doesn't cover it): one save at a time,
+  // so a double Enter can't create the task twice. A ref, as two key presses can land before a re-render.
+  const saving = useRef(false);
   function submit() {
+    if (saving.current || add.isPending) return;
     if (v.title.trim().length < 2) return setErr('Title is required');
     const raw = (v.estimatedHours ?? '').trim().replace(/h$/i, '');
     const est = Number(raw);
@@ -207,15 +261,19 @@ export function AddTaskModal({
     if (est > 16) return setErr('Estimate cannot be more than 16 hours — split the task');
     if (v.dueDate && v.dueDate < istDateKey(new Date())) return setErr('Due date cannot be in the past');
     setErr(null);
-    add.mutate({
-      title: v.title.trim(),
-      projectId,
-      departmentId,
-      moduleName: v.moduleName || null,
-      assigneeEmployeeId: v.assigneeEmployeeId || null,
-      estimatedHours: est,
-      dueDate: v.dueDate || null,
-    });
+    saving.current = true;
+    add.mutate(
+      {
+        title: v.title.trim(),
+        projectId,
+        departmentId,
+        moduleName: v.moduleName || null,
+        assigneeEmployeeId: v.assigneeEmployeeId || null,
+        estimatedHours: est,
+        dueDate: v.dueDate || null,
+      },
+      { onSettled: () => { saving.current = false; } },
+    );
   }
   const f = (name: string, label: string, type: FieldDef['type'], extra: Partial<FieldDef> = {}) => (
     <div className={`field${extra.span === 2 ? ' span-2' : ''}`}>
@@ -225,12 +283,12 @@ export function AddTaskModal({
   );
   return (
     <Modal
-      title="Add task"
+      title={<DialogTitle icon="kanban">Add task</DialogTitle>}
       onClose={onClose}
       actions={
         <>
           <button className="btn btn-secondary" onClick={onClose}>Cancel</button>
-          <button className="btn btn-primary" disabled={add.isPending} onClick={submit}>{add.isPending ? 'Saving…' : 'Add task'}</button>
+          <button className="btn btn-primary" disabled={add.isPending} onClick={submit}><Icon name="plus" size={15} />{add.isPending ? 'Saving…' : 'Add task'}</button>
         </>
       }
     >

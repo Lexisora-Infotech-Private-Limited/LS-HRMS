@@ -13,12 +13,17 @@ import { DesktopShell } from './windows/shell';
  *   → TrackerController (engine, encrypted outbox, sync, realtime, powerMonitor, screenshots)
  *
  * `--hidden` (used by the Windows start-up entry) keeps the window in the tray when a device
- * is already paired. Server URL: LEXISORA_SERVER_URL (default http://localhost:4000); it can
- * also be changed on the sign-in screen.
+ * is already paired. Server URL: LEXISORA_SERVER_URL at run time, else (packaged) the live server
+ * from tracker.config.json baked in at build time, else http://localhost:4000; it can also be
+ * changed on the sign-in screen.
  */
 
+declare const __BUILD_SERVER_URL__: string;
+
 const isDev = !app.isPackaged;
-const DEFAULT_SERVER = process.env.LEXISORA_SERVER_URL?.trim() || 'http://localhost:4000';
+/** Run-time override → (packaged builds) the live server baked in from tracker.config.json → localhost. */
+const DEFAULT_SERVER =
+  process.env.LEXISORA_SERVER_URL?.trim() || (!isDev && typeof __BUILD_SERVER_URL__ === 'string' && __BUILD_SERVER_URL__) || 'http://localhost:4000';
 const startHidden = process.argv.includes('--hidden');
 
 app.setName('Lexisora Tracker');

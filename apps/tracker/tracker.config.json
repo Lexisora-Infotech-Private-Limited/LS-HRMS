@@ -1,0 +1,4 @@
+{
+  "$comment": "Server the installer connects to out of the box (the live HRMS). Override at build time with LEXISORA_SERVER_URL. Users can still change it on the sign-in screen.",
+  "serverUrl": "http://168.144.28.137"
+}

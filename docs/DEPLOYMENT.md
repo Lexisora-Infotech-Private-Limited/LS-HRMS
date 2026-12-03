@@ -76,17 +76,37 @@ The browser is intentionally not exposed directly to the public internet.
 
 ## 5. Desktop tracker for remote staff
 
-Build the Windows installer on this machine:
+The installer is built on a Windows PC and uploaded to the live server, which serves it to employees:
 
 ```powershell
-pnpm --filter @lexisora/tracker dist:win      # → apps\tracker\dist\Lexisora-Tracker-Setup-<version>-x64.exe
+deploy.bat tracker                                   # same as menu [8]
+# or: powershell -ExecutionPolicy Bypass -File deploy\publish-tracker.ps1 [-ServerUrl https://hrms.example.com] [-Notes "..."]
+#     ... -InstallerPath <exe built in CI>   upload a CI build      ... -Local   this PC's Docker stack instead
 ```
 
-Install it on each remote employee's laptop. The default server is `http://localhost:4000`, which works
-on this machine; on other laptops enter `http://<this-PC's-IP>:4000` at sign-in (Windows Firewall must
-allow inbound port 4000). The employee then enters the 6-digit pairing code under **My profile → Devices**.
-Unsigned installers show a SmartScreen warning ("More info → Run anyway") until you sign them with a
-code-signing certificate.
+- The server the app connects to out of the box is `serverUrl` in `apps/tracker/tracker.config.json`
+  (the live HRMS). Change it there (or pass `-ServerUrl` / set `LEXISORA_SERVER_URL`) if the live
+  address changes; unpaired trackers move to the new build's server when they are updated.
+- The script asks for a **platform-admin** login on that server and uploads the installer
+  (`POST /api/v1/tracker/releases`). Employees download it from **My profile → Devices → Download for
+  Windows**; installed trackers see it under **Settings → Check for updates**. Bump `version` in
+  `apps/tracker/package.json` before publishing an update.
+- Employees sign in to the tracker with the same email and password as the web portal; the workspace
+  is optional (the server finds it from the email). Accounts without an employee record are told to
+  ask HR — the tracker needs an employee to record time against.
+- The installer is not code-signed, so Windows shows "Windows protected your PC" on first run:
+  **More info → Run anyway**. Only an Authenticode certificate (`CSC_LINK` / `CSC_KEY_PASSWORD` at build
+  time, or Azure Trusted Signing) removes that warning.
+- **Smart App Control** (Windows 11, Windows Security → App & browser control) blocks unsigned apps
+  outright: no "Run anyway", the tracker simply won't start. Check a PC with
+  `(Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy).VerifiedAndReputablePolicyState`
+  (1 = on, 2 = evaluation, 0 = off). Until the app is code-signed, Smart App Control must be off on
+  PCs that run the tracker. It also stops the NSIS build on the build PC ("spawn UNKNOWN"): build
+  where it is off, or in GitHub CI (job `tracker-windows`, repo variable `LEXISORA_SERVER_URL`,
+  optional secrets `CSC_LINK` / `CSC_KEY_PASSWORD`), then publish that file with
+  `deploy\publish-tracker.ps1 -InstallerPath <file>`.
+- Share the single `Lexisora-Tracker-Setup-<version>-x64.exe` (or the portal link), not a zip of
+  `dist\win-unpacked`.
 
 ## 6. Access from other computers on your network
 

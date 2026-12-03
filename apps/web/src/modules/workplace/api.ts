@@ -1,4 +1,4 @@
-import { activeTimezone, zoneOffsetMinutes } from '@lexisora/shared';
+import { activeTimezone, zonedInstant, zoneOffsetMinutes } from '@lexisora/shared';
 import type {
   BadgeRow,
   BadgeUpsertInput,
@@ -10,7 +10,9 @@ import type {
   FeedComment,
   FeedDraftRow,
   FeedListResponse,
+  FeedPoll,
   FeedPostView,
+  FeedReaction,
   FeedSidebar,
   HelpdeskMeta,
   HelpdeskSettings,
@@ -107,7 +109,7 @@ export const wpApi = {
   noticeAudiences: () => get<NoticeAudienceOptions>('/notices/audiences'),
   createNotice: (b: NoticeSave) => post<NoticeDetail>('/notices', b),
   updateNotice: (id: string, b: NoticeSave) => patch<NoticeDetail>(`/notices/${id}`, b),
-  publishNotice: (id: string, force = false) => post<NoticeDetail>(`/notices/${id}/publish`, { force }),
+  publishNotice: (id: string, force = false, now = false) => post<NoticeDetail>(`/notices/${id}/publish`, { force, now }),
   unscheduleNotice: (id: string) => post<NoticeDetail>(`/notices/${id}/unschedule`),
   archiveNotice: (id: string) => post<{ ok: true }>(`/notices/${id}/archive`),
   deleteNotice: (id: string) => del<{ ok: true }>(`/notices/${id}`),
@@ -140,6 +142,11 @@ export const wpApi = {
   pinPost: (id: string, pinned: boolean) => post<{ ok: true; pinned: boolean }>(`/feed/posts/${id}/pin`, { pinned }),
   deleteDraft: (id: string) => del<{ ok: true }>(`/feed/posts/${id}`),
   like: (id: string, on: boolean) => (on ? put<{ liked: boolean; likeCount: number }>(`/feed/posts/${id}/like`) : del<{ liked: boolean; likeCount: number }>(`/feed/posts/${id}/like`)),
+  react: (id: string, reaction: FeedReaction, on: boolean) =>
+    on
+      ? put<{ reactions: Record<FeedReaction, number>; myReactions: FeedReaction[] }>(`/feed/posts/${id}/reactions/${reaction}`)
+      : del<{ reactions: Record<FeedReaction, number>; myReactions: FeedReaction[] }>(`/feed/posts/${id}/reactions/${reaction}`),
+  vote: (id: string, optionId: string) => post<FeedPoll>(`/feed/posts/${id}/vote`, { optionId }),
   comments: (id: string) => get<FeedComment[]>(`/feed/posts/${id}/comments`),
   addComment: (id: string, body: string, parentId?: string | null) => post<FeedComment[]>(`/feed/posts/${id}/comments`, { body, parentId: parentId ?? null }),
   deleteComment: (id: string) => del<{ ok: true; commentCount: number }>(`/feed/comments/${id}`),
@@ -236,17 +243,22 @@ export function dayMonthTime(iso: string | null | undefined): string {
   return `${dm}, ${t}`;
 }
 
-/** ISO instant → value for <input type="datetime-local"> in IST. */
+/** ISO instant → value for <input type="datetime-local"> on the tenant's wall clock (IST / UK time). */
 export function toLocalInput(iso: string | null | undefined): string {
   if (!iso) return '';
   const d = new Date(new Date(iso).getTime() + zoneOffsetMinutes(new Date(iso)) * 60_000);
   return d.toISOString().slice(0, 16);
 }
 
-/** <input type="datetime-local"> value (IST wall clock) → ISO instant. */
+/**
+ * <input type="datetime-local"> value (tenant wall clock) → ISO instant. Same zone as
+ * toLocalInput: India stays +05:30; UK tenants get GMT/BST for that date.
+ */
 export function fromLocalInput(v: string | null | undefined): string | null {
   if (!v) return null;
-  return new Date(`${v}:00+05:30`).toISOString();
+  const [date, time = '00:00'] = v.split('T');
+  const [h, m] = time.split(':').map(Number);
+  return zonedInstant(date!, (h ?? 0) * 60 + (m ?? 0)).toISOString();
 }
 
 export function fileSize(bytes: number): string {

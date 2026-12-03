@@ -139,6 +139,15 @@ export function expandLeaveDays(input: ExpandInput): ExpandResult {
   return { days: list, totalDays, sandwichDays, excluded };
 }
 
+/**
+ * What a date is already booked for once another row lands on it: the same half stays that half,
+ * a first half plus a second half (two requests, or one day split into a paid and an unpaid half)
+ * is the whole day — so a third half day on that date conflicts.
+ */
+export function mergeSessions(a: Session | undefined | null, b: Session): Session {
+  return !a || a === b ? b : 'FULL';
+}
+
 /** Two sessions on the same date conflict unless they are complementary halves. */
 export function sessionsConflict(a: Session, b: Session): boolean {
   if (a === 'FULL' || b === 'FULL') return true;
@@ -167,18 +176,26 @@ export function splitPaid(
   return { paid: 0, lop: 0, blocked: true };
 }
 
-/** Mark the last `lop` units of the breakdown unpaid (latest dates first). */
+/**
+ * Mark the last `lop` units of the breakdown unpaid (latest dates first). When only half of a full
+ * day is unpaid (e.g. 2.5 days available for a 4-day request → 1.5 LOP), that day is split into a
+ * paid first half and an unpaid second half, so the paid rows add up to exactly the paid units (the
+ * balance never goes below zero) and payroll sees the same LOP as the request.
+ */
 export function markLop(days: ExpandedDay[], lop: number): ExpandedDay[] {
   let left = lop;
   const out = days.map((d) => ({ ...d }));
-  for (let i = out.length - 1; i >= 0 && left > 0; i--) {
+  for (let i = out.length - 1; i >= 0 && left > 1e-9; i--) {
     const d = out[i]!;
     if (d.units <= 0) continue;
     if (d.units <= left + 1e-9) {
       d.isPaid = false;
-      left -= d.units;
+      left = round2(left - d.units);
+    } else if (d.session === 'FULL' && d.units === 1 && left >= 0.5 - 1e-9) {
+      out.splice(i, 1, { ...d, session: 'FIRST_HALF', units: 0.5, isPaid: true }, { ...d, session: 'SECOND_HALF', units: 0.5, isPaid: false });
+      left = round2(left - 0.5);
     } else {
-      // A half of a full day is unpaid: keep the row paid but LOP accounted at request level.
+      // Less than half a day left over (never with half-day balances): keep the row paid.
       left = 0;
     }
   }
@@ -226,6 +243,14 @@ export function monthlyCreditMonths(joinDate: DateKey | null, year: number): num
   const out: number[] = [];
   for (let m = first; m <= 12; m++) out.push(m);
   return out;
+}
+
+/** Credit-rule amount per period for an annual quota (YEARLY = quota, QUARTERLY = ¼, MONTHLY = 1/12); null for other frequencies. */
+export function creditPerPeriod(frequency: string, annualQuota: number): number | null {
+  if (frequency === 'YEARLY') return annualQuota;
+  if (frequency === 'QUARTERLY') return round2(annualQuota / 4);
+  if (frequency === 'MONTHLY') return round2(annualQuota / 12);
+  return null;
 }
 
 /** Full-year scheduled accrual (used for the card "total"). */

@@ -8,7 +8,8 @@ import { RealtimeGateway } from '../../../core/realtime/realtime.gateway';
 import { requireContext } from '../../../core/context/request-context';
 import { AppError, badRequest, forbidden, notFound } from '../../../core/http/errors';
 import { CrossReader } from '../cross';
-import { complianceDelta, idDayFigures, pctOf } from '../lib/compliance';
+import { attachmentError, IDCHECK_PHOTO } from '../lib/attachments';
+import { complianceDelta, idDayFigures, parseBadgeToken, pctOf } from '../lib/compliance';
 import { addDays, dateOf, istHm, istKeyOf, keyOf, monthOf, monthRange, prevMonth } from '../lib/time-utils';
 
 const ACTIVE = ['ACTIVE', 'NOTICE_PERIOD'] as const;
@@ -116,6 +117,12 @@ export class IdCheckService {
     const date = istKeyOf(new Date());
     const day = await this.prisma.attendanceDay.findFirst({ where: { employeeId, date: dateOf(date) }, select: { firstInAt: true, effectiveMode: true } });
     const warning = !day?.firstInAt ? `${emp.fullName} hasn't punched in today` : null;
+    if (input.photoFileId) {
+      // The photo must be one this checker uploaded (an image): never another user's private file.
+      const f = await this.prisma.fileObject.findFirst({ where: { id: input.photoFileId }, select: { ownerUserId: true, mime: true, size: true } });
+      const err = attachmentError(f, ctx.userId, IDCHECK_PHOTO);
+      if (err) throw new AppError(422, 'ATTACHMENT_INVALID', err);
+    }
     const existing = await this.prisma.idCardCheck.findFirst({ where: { employeeId, date: dateOf(date) } });
     const loggedByName = ctx.userName ?? 'Security desk';
     const data = { wearing: input.wearing, photoFileId: input.photoFileId ?? existing?.photoFileId ?? null, method, loggedByUserId: ctx.userId ?? null, loggedByName, note: input.note ?? null, checkedAt: new Date(), locationId: emp.workLocationId };
@@ -188,7 +195,8 @@ export class IdCheckService {
 
   private async cardRevoked(token: string): Promise<boolean> {
     try {
-      const card = await (this.prisma as any).idCard?.findFirst({ where: { verifyToken: token.trim() }, select: { revokedAt: true } });
+      // Same normalisation as the badge lookup: a QR scan yields the whole verify URL, the card stores the token.
+      const card = await (this.prisma as any).idCard?.findFirst({ where: { verifyToken: parseBadgeToken(token.trim()) }, select: { revokedAt: true } });
       return !!card?.revokedAt;
     } catch {
       return false;

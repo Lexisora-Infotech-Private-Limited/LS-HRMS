@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { activeTimezone } from '../region';
 
 /**
  * Workplace domain contracts: dashboard, notices, feed, kudos/EOTM, certificates, chat,
@@ -80,9 +81,9 @@ export type DashboardResponse = {
   failed?: ('todos' | 'approvals' | 'announcements' | 'events' | 'quote')[];
 };
 
-/** "Good morning" before 12:00, afternoon until 16:59, evening after (IST). */
-export function dayPartFor(d: Date = new Date()): 'morning' | 'afternoon' | 'evening' {
-  const h = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', hour12: false }).format(d));
+/** "Good morning" before 12:00, afternoon until 16:59, evening after (tenant zone: IST / UK time). */
+export function dayPartFor(d: Date = new Date(), tz: string = activeTimezone()): 'morning' | 'afternoon' | 'evening' {
+  const h = Number(new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', hourCycle: 'h23' }).format(d));
   return h < 12 ? 'morning' : h < 17 ? 'afternoon' : 'evening';
 }
 
@@ -193,13 +194,32 @@ export function noticeReadLabel(r: Pick<NoticeRow, 'canManage' | 'readCount' | '
 
 // ── Feed ───────────────────────────────────────────────────────────────────
 export const FEED_EDITOR_TOOLS = ['B', 'I', 'H2', 'Link', 'Image', 'List'] as const;
+export const POLL_MAX_OPTIONS = 6;
 export const postUpsertSchema = z.object({
   title: z.string().trim().min(1, 'Title is required').max(150),
-  kind: z.enum(['BLOG', 'MILESTONE', 'UPDATE']).default('BLOG'),
+  kind: z.enum(['BLOG', 'MILESTONE', 'UPDATE', 'POLL']).default('BLOG'),
   bodyHtml: z.string().max(100_000).default(''),
   coverFileId: z.string().optional().nullable(),
   action: z.enum(['draft', 'publish', 'submit']).default('draft'),
+  /** POLL only: the choices (2–6 when publishing). Ignored once people have voted. */
+  pollOptions: z.array(z.string().trim().max(100)).max(POLL_MAX_OPTIONS).optional(),
+  /** POLL only: ISO date-time when voting closes (null = open). */
+  pollClosesAt: z.string().datetime({ offset: true }).optional().nullable(),
 });
+/** Emoji reactions besides Like (❤️ is the existing like). */
+export const FEED_REACTIONS = ['CLAP', 'CELEBRATE', 'INSIGHT'] as const;
+export type FeedReaction = (typeof FEED_REACTIONS)[number];
+export const FEED_REACTION_EMOJI: Record<FeedReaction, string> = { CLAP: '👏', CELEBRATE: '🎉', INSIGHT: '💡' };
+export const FEED_REACTION_LABEL: Record<FeedReaction, string> = { CLAP: 'Applaud', CELEBRATE: 'Celebrate', INSIGHT: 'Insightful' };
+export const pollVoteSchema = z.object({ optionId: z.string().min(1) });
+export type FeedPoll = {
+  options: { id: string; label: string; votes: number }[];
+  totalVotes: number;
+  /** The option I voted for (null = not voted). */
+  myVote: string | null;
+  closesAt: string | null;
+  closed: boolean;
+};
 export type PostUpsertInput = z.infer<typeof postUpsertSchema>;
 export const postCommentSchema = z.object({
   body: z.string().trim().min(1, 'Write a comment').max(2000),
@@ -218,6 +238,13 @@ export type FeedPost = {
   pinned: boolean;
   likeCount: number;
   liked: boolean;
+  /** Counts of 👏 🎉 💡 (zero when none). */
+  reactions: Record<FeedReaction, number>;
+  myReactions: FeedReaction[];
+  /** POLL posts only. */
+  poll: FeedPoll | null;
+  /** WELCOME posts: the new joiner. */
+  welcome: { employeeId: string; name: string; designation: string | null; department: string | null } | null;
   commentCount: number;
   certificateId: string | null;
   canModerate: boolean;
@@ -232,8 +259,8 @@ export type FeedSidebar = {
   /** Kudos given since Monday 00:00 IST (calendar week). */
   kudosThisWeek: { id: string; text: string }[];
 };
-export const FEED_KINDS = ['BLOG', 'MILESTONE', 'UPDATE', 'EOTM', 'KUDOS'] as const;
-export const FEED_KIND_LABEL: Record<(typeof FEED_KINDS)[number], string> = { BLOG: 'Blog', MILESTONE: 'Milestone', UPDATE: 'Update', EOTM: 'EOTM', KUDOS: 'Kudos' };
+export const FEED_KINDS = ['BLOG', 'MILESTONE', 'UPDATE', 'EOTM', 'KUDOS', 'POLL', 'WELCOME'] as const;
+export const FEED_KIND_LABEL: Record<(typeof FEED_KINDS)[number], string> = { BLOG: 'Blog', MILESTONE: 'Milestone', UPDATE: 'Update', EOTM: 'EOTM', KUDOS: 'Kudos', POLL: 'Poll', WELCOME: 'Welcome' };
 export const feedListQuery = z.object({
   kind: z.enum(FEED_KINDS).optional(),
   page: z.coerce.number().int().min(1).default(1),
@@ -387,6 +414,8 @@ export type ChatChannelRow = {
   archived: boolean;
   /** May archive / unarchive: channel managers, except on #general and #announcements (never archived). */
   canArchive: boolean;
+  /** May start a new call (rings every member): in #general / #announcements only HR/Admin. Joining a live call is always allowed. */
+  canStartCall?: boolean;
 };
 export type ChatAttachment = { fileId: string; name: string; mime: string; size: number };
 export type ChatMessageRow = {

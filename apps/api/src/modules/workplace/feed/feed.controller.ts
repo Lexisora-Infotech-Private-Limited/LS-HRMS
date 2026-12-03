@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, Param, Post, Put, Query } from '@nestjs/common';
 import { z } from 'zod';
-import { feedListQuery, feedPinSchema, postCommentSchema, postUpsertSchema, type PostUpsertInput } from '@lexisora/shared';
+import { feedListQuery, feedPinSchema, pollVoteSchema, postCommentSchema, postUpsertSchema, type PostUpsertInput } from '@lexisora/shared';
 import { RequirePerm } from '../../../core/auth/decorators';
 import { ZodPipe } from '../../../core/http/zod.pipe';
 import { FeedService } from './feed.service';
@@ -80,6 +80,24 @@ export class FeedController {
   @RequirePerm('feed.view')
   unlike(@Param('id') id: string) {
     return this.svc.like(id, false);
+  }
+
+  @Put('posts/:id/reactions/:reaction')
+  @RequirePerm('feed.view')
+  react(@Param('id') id: string, @Param('reaction') reaction: string) {
+    return this.svc.react(id, reaction, true);
+  }
+
+  @Delete('posts/:id/reactions/:reaction')
+  @RequirePerm('feed.view')
+  unreact(@Param('id') id: string, @Param('reaction') reaction: string) {
+    return this.svc.react(id, reaction, false);
+  }
+
+  @Post('posts/:id/vote')
+  @RequirePerm('feed.view')
+  vote(@Param('id') id: string, @Body(new ZodPipe(pollVoteSchema)) b: z.infer<typeof pollVoteSchema>) {
+    return this.svc.vote(id, b.optionId);
   }
 
   @Get('posts/:id/comments')

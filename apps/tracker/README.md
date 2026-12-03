@@ -13,8 +13,11 @@ always-on-top tray widget, and a daily summary that feeds the weekly timesheet.
 - Windows 10 or 11, x64. Development also runs on macOS and Linux, but the tray, notification and
   start-up behaviour is written for Windows.
 - Node 22 and pnpm, with the workspace installed (`pnpm install` at the repo root).
-- A running Lexisora API. The default is `http://localhost:4000`. Change it with
-  `LEXISORA_SERVER_URL`, or with **Server … · Change** on the sign-in screen (the setting is saved).
+- A running Lexisora API. Dev runs use `http://localhost:4000`. Packaged builds default to `serverUrl` in
+  `tracker.config.json` (the live HRMS), or `LEXISORA_SERVER_URL` set at build time. `LEXISORA_SERVER_URL`
+  at run time overrides both, and users can change it with **Server … · Change** on the sign-in screen.
+  An unpaired tracker follows each new build's server unless the user typed one.
+- Sign-in uses the web portal's email + password; the workspace is optional (found from the email).
 
 ## Develop
 
@@ -75,11 +78,15 @@ pnpm --filter @lexisora/tracker dist:win
   ASAR integrity validation and only-load-from-ASAR are on.
 - **Signing:** set `CSC_LINK` / `CSC_KEY_PASSWORD` (Authenticode) in CI. Local builds are unsigned,
   so SmartScreen warns on first run.
+- **Publishing:** `deploy.bat tracker` (→ `deploy\publish-tracker.ps1`) builds for the live server and
+  uploads it with a platform-admin login (`POST /api/v1/tracker/releases`) into the API's
+  `<STORAGE_DIR>/tracker-releases`. The API serves it at `GET /api/v1/tracker/releases/download`, and the
+  web portal shows a download card under **My profile → Devices**.
 - **Updates:** electron-updater is not a dependency. The app checks `GET /api/v1/tracker/releases/latest`
   (`{ version, downloadUrl?, notes?, mandatory? }`) at start-up, every 4 h, and from **Check for
   updates** (Settings / tray). A newer version shows a badge on the Settings tab and an
   **Update v&lt;version&gt; available · Download** row that opens the download. A `mandatory` update
-  blocks **Punch in** until it is installed. If the server has no such endpoint (404/405/501), the check is skipped quietly.
+  blocks **Punch in** until it is installed. Before anything is published the endpoint answers 404 and the check is skipped quietly.
   `LEXISORA_UPDATE_URL` fills in a generic-provider feed placeholder (`app-update.yml`) for a
   future electron-updater integration.
 - On first run the packaged app registers a Windows start-up entry (`app.setLoginItemSettings`,

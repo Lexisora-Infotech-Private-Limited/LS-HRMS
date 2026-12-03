@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   allowedMoves,
+  billableTotals,
   boardAccess,
   canCancelTask,
   branchName,
@@ -117,6 +118,12 @@ describe('move rules — timer', () => {
     // A tracker still timing a card outside In progress is stopped by any move.
     expect(timerAction('QA', 'DONE', true)).toBe('stop');
     expect(timerAction('WIP', 'WIP', true)).toBe('none');
+  });
+
+  it('cancelling a card (alone or with its project) stops the timer like leaving In progress (M1)', () => {
+    expect(timerAction('WIP', 'CANCELLED', false)).toBe('stop');
+    expect(timerAction('QA', 'CANCELLED', true)).toBe('stop'); // tracker still timing it
+    expect(timerAction('ALLOTTED', 'CANCELLED', false)).toBe('none');
   });
 
   it('rework clears devCompletedAt and keeps the first startedAt', () => {
@@ -377,5 +384,33 @@ describe('computeProgress for finished projects (M14)', () => {
   it('reopening (back to Active) and Cancelled keep the real figure', () => {
     expect(computeProgress(nimbus, H(160), 'ACTIVE')).toBe(40);
     expect(computeProgress(nimbus, H(160), 'CANCELLED')).toBe(40);
+  });
+});
+
+describe('billable hours KPI (M5: the month’s hours, whatever the project status is now)', () => {
+  const p = (id: string, over: Partial<Parameters<typeof billableTotals>[0][number]> = {}) => ({
+    id,
+    name: id,
+    billable: true,
+    isInternal: false,
+    ratePerHourPaise: null,
+    clientRatePerHourPaise: 150_000, // ₹1,500/h client default
+    ...over,
+  });
+  it('sums hours and ₹ over every billable project that logged time this month', () => {
+    // Atlas (active, own ₹2,000/h) 10h; Nimbus (cancelled on the 20th, client rate) 6h.
+    const r = billableTotals([p('Atlas', { ratePerHourPaise: 200_000 }), p('Nimbus')], new Map([['Atlas', H(10)], ['Nimbus', H(6)]]));
+    expect(r.minutes).toBe(H(16));
+    expect(r.paise).toBe(10 * 200_000 + 6 * 150_000);
+    expect(r.rateMissing).toEqual([]);
+  });
+  it('skips non-billable and internal projects; flags billed hours with no rate', () => {
+    const r = billableTotals(
+      [p('Ops', { isInternal: true }), p('Free', { billable: false }), p('Quill', { clientRatePerHourPaise: null }), p('Idle', { clientRatePerHourPaise: null })],
+      new Map([['Ops', H(5)], ['Free', H(3)], ['Quill', H(2)]]),
+    );
+    expect(r.minutes).toBe(H(2));
+    expect(r.paise).toBe(0);
+    expect(r.rateMissing).toEqual(['Quill']);
   });
 });

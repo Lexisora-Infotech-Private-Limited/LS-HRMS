@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { callSummaryText, canEditMessage, canPostIn, channelLabel, channelSlug, dmKeyFor, normalizeBody, resolveMentions, unreadBadge } from './chat.rules';
+import { callSummaryText, canDeleteMessage, canEditMessage, canPostIn, channelLabel, channelSlug, dmKeyFor, isDmKind, normalizeBody, resolveMentions, unreadBadge } from './chat.rules';
 
 const members = [
   { userId: 'u-neha', name: 'Neha Kapoor' },
@@ -59,5 +59,19 @@ describe('comms hub rules', () => {
   });
   it('normalizes composer text', () => {
     expect(normalizeBody('  hi\r\n\n\n\nthere  ')).toBe('hi\n\nthere');
+  });
+  it('in DMs only the sender may delete; in channels owners/admins moderate too', () => {
+    expect(isDmKind('DM')).toBe(true);
+    expect(isDmKind('GROUP_DM')).toBe(true);
+    expect(isDmKind('PUBLIC')).toBe(false);
+    expect(isDmKind(undefined)).toBe(false);
+    // Ravi started the DM (stored as OWNER) — he still can't delete Priya's message.
+    expect(canDeleteMessage({ mine: false, channelKind: 'DM', manager: true })).toBe(false);
+    expect(canDeleteMessage({ mine: false, channelKind: 'GROUP_DM', manager: true })).toBe(false);
+    expect(canDeleteMessage({ mine: true, channelKind: 'DM', manager: false })).toBe(true);
+    // Channels: unchanged.
+    expect(canDeleteMessage({ mine: false, channelKind: 'PUBLIC', manager: true })).toBe(true);
+    expect(canDeleteMessage({ mine: false, channelKind: 'PRIVATE', manager: false })).toBe(false);
+    expect(canDeleteMessage({ mine: true, channelKind: 'PUBLIC', manager: false })).toBe(true);
   });
 });

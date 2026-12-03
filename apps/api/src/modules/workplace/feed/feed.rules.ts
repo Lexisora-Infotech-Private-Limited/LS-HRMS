@@ -1,5 +1,6 @@
 import { designationShort, mentionTokens } from '@lexisora/shared';
 import { dayMonth } from '../common/dates';
+import { imageFileIds } from '../common/html';
 
 /** Company feed rules (spec §3.5). Pure — unit tested. */
 
@@ -40,7 +41,8 @@ export type PostState = { status: string; authorEmployeeId: string; kind: string
 
 /** Authors edit their drafts; publishers edit published posts (sets editedAt). System posts are not editable. */
 export function canEditPost(p: PostState, me: string | null, publisher: boolean): boolean {
-  if (p.kind === 'EOTM' || p.kind === 'KUDOS') return false;
+  // System posts (EOTM, Kudos, new-joiner Welcome) are generated, not edited; HR can still archive them.
+  if (p.kind === 'EOTM' || p.kind === 'KUDOS' || p.kind === 'WELCOME') return false;
   if (p.status === 'DRAFT') return !!me && p.authorEmployeeId === me && publisher;
   if (p.status === 'PUBLISHED') return publisher;
   return false;
@@ -52,7 +54,26 @@ export function threadParent(parent: { id: string; parentId: string | null } | n
   return parent.parentId ?? parent.id;
 }
 
-/** Feed order: pinned first, then newest. */
-export function feedOrder<T extends { pinned: boolean; publishedAt: Date | null }>(rows: T[]): T[] {
-  return [...rows].sort((a, b) => Number(b.pinned) - Number(a.pinned) || (b.publishedAt?.getTime() ?? 0) - (a.publishedAt?.getTime() ?? 0));
+/**
+ * Feed order: pinned first, then newest, then id (descending) so posts published in the same
+ * millisecond keep a stable order and page 2 never repeats or skips one of page 1.
+ * Must match FEED_ORDER_BY (the database order the list endpoint pages over).
+ */
+export function feedOrder<T extends { id: string; pinned: boolean; publishedAt: Date | null }>(rows: T[]): T[] {
+  return [...rows].sort(
+    (a, b) => Number(b.pinned) - Number(a.pinned) || (b.publishedAt?.getTime() ?? 0) - (a.publishedAt?.getTime() ?? 0) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0),
+  );
+}
+
+export const FEED_ORDER_BY = [{ pinned: 'desc' }, { publishedAt: 'desc' }, { id: 'desc' }] as const;
+
+/** What checkImages accepts for an inline image or cover: PNG/JPG/WebP/GIF up to 5 MB. */
+export const FEED_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+export function isFeedImageType(mime: string): boolean {
+  return /^image\/(png|jpe?g|webp|gif)$/.test(mime);
+}
+
+/** True when the post uses `fileId` as its cover or as an inline image (exact id, not a prefix or text mention). */
+export function postUsesFile(p: { coverFileId: string | null; bodyHtml: string }, fileId: string): boolean {
+  return p.coverFileId === fileId || imageFileIds(p.bodyHtml).includes(fileId);
 }

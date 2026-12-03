@@ -241,7 +241,14 @@ export class SyncService {
   }
 }
 
-/** 4xx validation-style errors can never succeed — drop instead of blocking the queue. */
+/** 403 codes that are about the entry itself (the rest — not eligible, suspended, disabled — are about the account). */
+const ENTRY_FORBIDDEN_CODES = new Set(['PUNCH_NOT_ALLOWED']);
+
+/**
+ * 4xx validation-style errors can never succeed — drop instead of blocking the queue.
+ * Errors about the account or workspace (403 TRACKER_NOT_ELIGIBLE / WORKSPACE_SUSPENDED…, 423 TENANT_READ_ONLY)
+ * are not: bisecting on them would drop the whole offline queue one entry at a time, so they pause the sync instead.
+ */
 export function isPermanent(e: unknown): e is ApiError {
   return (
     e instanceof ApiError &&
@@ -249,6 +256,7 @@ export function isPermanent(e: unknown): e is ApiError {
     !e.authLost &&
     e.status >= 400 &&
     e.status < 500 &&
-    ![401, 404, 405, 408, 429].includes(e.status)
+    ![401, 404, 405, 408, 423, 429].includes(e.status) &&
+    (e.status !== 403 || ENTRY_FORBIDDEN_CODES.has(e.code))
   );
 }

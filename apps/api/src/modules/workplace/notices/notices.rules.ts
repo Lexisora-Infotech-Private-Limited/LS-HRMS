@@ -16,8 +16,12 @@ export function canTransition(from: NoticeState, to: NoticeState): boolean {
   return TRANSITIONS[from].includes(to);
 }
 
-/** A publish request goes live now unless `publishAt` is meaningfully in the future. */
-export function publishTarget(publishAt: Date | null, now: Date): 'PUBLISHED' | 'SCHEDULED' {
+/**
+ * A publish request goes live now unless `publishAt` is meaningfully in the future.
+ * `immediate` (an explicit "Publish now") always goes live, whatever the publish time says.
+ */
+export function publishTarget(publishAt: Date | null, now: Date, immediate = false): 'PUBLISHED' | 'SCHEDULED' {
+  if (immediate) return 'PUBLISHED';
   return publishAt && publishAt.getTime() > now.getTime() + 60_000 ? 'SCHEDULED' : 'PUBLISHED';
 }
 
@@ -86,4 +90,25 @@ export function announcementBody(visibility: 'GLOBAL' | 'TEAM', audienceLabel: s
 export const REMIND_THROTTLE_MS = 24 * 3_600_000;
 export function canRemind(lastRemindedAt: Date | null, now: Date): boolean {
   return !lastRemindedAt || now.getTime() - lastRemindedAt.getTime() >= REMIND_THROTTLE_MS;
+}
+
+/** Attachment types the notice form offers: PDF, PNG/JPG, Word (.docx) and Excel (.xlsx). */
+export const NOTICE_ATTACHMENT_MIME = /^(application\/pdf|image\/(png|jpe?g)|application\/vnd\.openxmlformats-officedocument\.(wordprocessingml\.document|spreadsheetml\.sheet))$/;
+export const NOTICE_ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024;
+
+/**
+ * Why a file may not be attached to a notice (null = fine). A file already on this notice keeps
+ * its place (an HR editor saving someone else's notice); a new one must be the editor's own
+ * upload of an allowed type — never another person's payslip or ID picked by its file id.
+ */
+export function attachmentProblem(
+  f: { id: string; filename: string; mime: string; size: number; ownerUserId: string | null },
+  userId: string | null,
+  alreadyAttached: ReadonlySet<string>,
+): string | null {
+  if (f.size > NOTICE_ATTACHMENT_MAX_BYTES) return `${f.filename} is larger than 10 MB`;
+  if (alreadyAttached.has(f.id)) return null;
+  if (!userId || f.ownerUserId !== userId) return 'Attach files you uploaded';
+  if (!NOTICE_ATTACHMENT_MIME.test(f.mime)) return `${f.filename}: attach a PDF, PNG, JPG, Word (.docx) or Excel (.xlsx) file`;
+  return null;
 }

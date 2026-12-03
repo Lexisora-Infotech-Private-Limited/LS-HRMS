@@ -1,6 +1,23 @@
 import { describe, expect, it } from 'vitest';
-import { computeDay, countsAsLateMark, idleDeductible, isOverLateLimit, isWeeklyOff, lateMark, latePenaltyDays, punchLateness, sourceLabel, summarizeMonth, SOURCE_BITS, type DayInput, type ShiftLike } from './day-calc';
+import { canExcuseLate, computeDay, countsAsLateMark, overrideKeepsLateHalfDay, idleDeductible, inPrevNightShift, isOverLateLimit, isWeeklyOff, lateMark, latePenaltyDays, punchLateness, sourceLabel, summarizeMonth, SOURCE_BITS, type DayInput, type ShiftLike } from './day-calc';
 import { istInstant } from './time-utils';
+
+describe('excusing late marks (T4)', () => {
+  it('an early leave counted as late (late by 0) can be excused like a late arrival', () => {
+    expect(canExcuseLate({ isLate: true, lateExcused: false })).toBe(true);
+    expect(canExcuseLate({ isLate: true, lateExcused: true })).toBe(false);
+    expect(canExcuseLate({ isLate: false, lateExcused: false })).toBe(false);
+  });
+});
+
+describe('HR override vs the late half day (T3)', () => {
+  it('only an override that still leaves a worked half keeps the late half day', () => {
+    expect(overrideKeepsLateHalfDay('HALF_DAY', 0.5)).toBe(true);
+    expect(overrideKeepsLateHalfDay('PRESENT', 1)).toBe(false);
+    expect(overrideKeepsLateHalfDay('ABSENT', 0)).toBe(false);
+    expect(overrideKeepsLateHalfDay('HALF_DAY', 0)).toBe(false);
+  });
+});
 
 const GENERAL: ShiftLike = {
   name: 'General',
@@ -97,6 +114,27 @@ describe('monthly late limit (shift: 3 lates allowed a month)', () => {
   });
 });
 
+describe('night shift: which day a punch-in belongs to', () => {
+  const NIGHT: ShiftLike = { ...GENERAL, name: 'Night', startMinute: 22 * 60, endMinute: 6 * 60, weeklyOffDays: [0] };
+  it('a late punch-in after midnight is the previous day\'s shift', () => {
+    // Tue 22 Sep night shift 22:00 → Wed 06:00; punch-in Wed 00:40.
+    expect(inPrevNightShift(at('2026-09-23', '00:40'), '2026-09-22', NIGHT)).toBe(true);
+    expect(inPrevNightShift(at('2026-09-23', '05:59'), '2026-09-22', NIGHT)).toBe(true);
+  });
+  it('after the shift ended (or before it started) it is the calendar day', () => {
+    expect(inPrevNightShift(at('2026-09-23', '06:00'), '2026-09-22', NIGHT)).toBe(false);
+    expect(inPrevNightShift(at('2026-09-23', '22:05'), '2026-09-22', NIGHT)).toBe(false);
+  });
+  it('day shifts and a weekly-off night never move a punch', () => {
+    expect(inPrevNightShift(at('2026-09-23', '00:40'), '2026-09-22', GENERAL)).toBe(false);
+    expect(inPrevNightShift(at('2026-09-28', '00:40'), '2026-09-27', NIGHT)).toBe(false); // Sun 27 is off
+  });
+  it('the punch is then late against that night\'s start', () => {
+    const r = computeDay({ date: '2026-09-22', today: '2026-09-29', now: at('2026-09-29', '11:00'), shift: NIGHT, holidayName: null, leave: null, tracker: null, policy: POLICY, sessions: [{ startedAt: at('2026-09-23', '00:40'), endedAt: at('2026-09-23', '06:05'), source: 'WEB' }] });
+    expect(r).toMatchObject({ isLate: true, lateByMinutes: 160, lateHalfDay: true, status: 'HALF_DAY' });
+  });
+});
+
 describe('lateMark', () => {
   it('is on time within the grace window', () => {
     expect(lateMark(at('2026-09-24', '09:45'), at('2026-09-24', '09:30'), 15)).toEqual({ isLate: false, lateByMinutes: 0 });
@@ -174,6 +212,23 @@ describe('computeDay', () => {
     expect(r.status).toBe('HALF_DAY_LEAVE');
     expect(r.presentFraction).toBe(0.5);
     expect(r.leaveFraction).toBe(0.5);
+  });
+
+  it('a very late arrival on a day that ends absent is not a late half day (no half-day leave on an absence)', () => {
+    // In 11:45 (2h15m late), out 12:30: 45 min of presence → Absent, nothing to book.
+    const r = day('2026-09-24', [['11:45', '12:30']]);
+    expect(r.status).toBe('ABSENT');
+    expect(r.isLate).toBe(true);
+    expect(r.lateHalfDay).toBe(false);
+    // Once the late half-day leave was booked, the same day must not keep it either.
+    const auto = { fraction: 0.5, typeCode: 'CL', paid: true, plannedFirstHalf: false };
+    const booked = day('2026-09-24', [['11:45', '12:30']], { leave: auto });
+    expect(booked).toMatchObject({ status: 'HALF_DAY_LEAVE', presentFraction: 0, lateHalfDay: false });
+  });
+
+  it('a very late punch-in today keeps the late half day while the day is in progress', () => {
+    const r = computeDay({ date: '2026-09-29', today: '2026-09-29', now: at('2026-09-29', '11:50'), shift: GENERAL, holidayName: null, leave: null, tracker: null, policy: POLICY, sessions: [{ startedAt: at('2026-09-29', '11:45'), endedAt: null, source: 'WEB' }] });
+    expect(r).toMatchObject({ status: 'PENDING', lateHalfDay: true });
   });
 
   it('a planned second-half leave moves the early-out check to mid-shift', () => {

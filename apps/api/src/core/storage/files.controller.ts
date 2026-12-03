@@ -16,6 +16,7 @@ import { Public } from '../auth/decorators';
 import { badRequest, forbidden } from '../http/errors';
 import { PrismaService } from '../prisma/prisma.service';
 import { ALLOWED_UPLOAD_MIME, MAX_UPLOAD_BYTES, StorageService } from './storage.service';
+import { fileResponseHeaders } from './file-headers';
 
 /**
  * Generic upload/download. Domain modules keep the FileObject id on their own rows and
@@ -50,8 +51,7 @@ export class FilesController {
     if (row.isPrivate && row.ownerUserId !== ctx.userId && !privileged && !(await this.referencedForViewer(row.id))) {
       throw forbidden();
     }
-    res.setHeader('Content-Type', row.mime);
-    res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(row.filename)}"`);
+    for (const [k, v] of Object.entries(fileResponseHeaders(row.mime, row.filename))) res.setHeader(k, v);
     res.setHeader('Cache-Control', 'private, max-age=300');
     res.send(data);
   }
@@ -63,7 +63,7 @@ export class FilesController {
     const row = await this.prisma.raw.fileObject.findUnique({ where: { id } });
     if (!row || row.isPrivate) throw forbidden();
     const { data } = await this.storage.read(id, row.tenantId);
-    res.setHeader('Content-Type', row.mime);
+    for (const [k, v] of Object.entries(fileResponseHeaders(row.mime, row.filename))) res.setHeader(k, v);
     res.setHeader('Cache-Control', 'public, max-age=3600');
     res.send(data);
   }

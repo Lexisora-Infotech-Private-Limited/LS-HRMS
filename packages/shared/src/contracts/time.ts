@@ -210,7 +210,10 @@ export type AttendanceMonth = {
   employee: { id: string; name: string; empCode: string; workMode: string };
   summary: AttendanceMonthSummary;
   days: AttendanceDayRow[];
+  /** The whole month is locked. */
   locked: boolean;
+  /** Last locked day ("YYYY-MM-DD") when any of the month is locked (also a partial lock, e.g. up to the 15th), else null. */
+  lockedUpTo?: string | null;
 };
 /** missing = a session that was never punched out (auto-closed at shift end). */
 export type TimelineSegment = { kind: 'active' | 'break' | 'idle' | 'missing'; start: string; end: string; label: string };

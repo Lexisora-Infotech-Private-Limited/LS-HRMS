@@ -5,10 +5,11 @@ import { ARCHIVE_ACCESS, ARCHIVE_ACCESS_LABELS, TASK_STATUS_LABELS, formatDate, 
 import { download } from '@/lib/api';
 import { useAction } from '@/lib/query';
 import { useToast } from '@/lib/toast';
+import { Icon } from '@/components/icons';
 import { DataTable, Pager, type Column } from '@/components/table';
-import { ConfirmDialog, Empty, ErrorBlock, Loading, Modal, PageHeader, Tabs, Tag, humanize } from '@/components/ui';
+import { ConfirmDialog, Empty, ErrorBlock, Loading, Modal, humanize } from '@/components/ui';
 import { hours, workApi, workKeys } from '../api';
-import { DocumentsList, Drawer } from '../components';
+import { CloseButton, DialogTitle, DocumentsList, Drawer, FileTile, Monogram, Person, PillTabs, SearchBox, TechChips, WorkHero } from '../components';
 import '../work.css';
 
 type Tab = 'all' | 'web' | 'mobile' | 'internal';
@@ -24,39 +25,73 @@ export default function ArchivePage() {
   const list = useQuery({ queryKey: [...workKeys.archive, tab, q, page], queryFn: () => workApi.archive({ tab, q: q || undefined, page, pageSize: 25 }) });
   const c = list.data?.counts;
   const columns: Column<ArchiveRow>[] = [
-    { key: 'p', header: 'Project', render: (r) => <div><div>{r.name}</div><div className="faint" style={{ fontSize: 11.5 }}>{r.key}</div></div> },
-    { key: 'c', header: 'Client', render: (r) => r.clientName },
-    { key: 'cl', header: 'Closed', render: (r) => r.closedLabel },
-    { key: 'd', header: 'Documents', render: (r) => `${r.documents} file${r.documents === 1 ? '' : 's'}` },
-    { key: 't', header: 'Tech', render: (r) => r.techStack.join(', ') || '—' },
-    { key: 'a', header: 'Access', render: (r) => <Tag tone={r.archiveAccess === 'ALL_DEVELOPERS' ? 'outline' : 'neutral'}>{ARCHIVE_ACCESS_LABELS[r.archiveAccess as keyof typeof ARCHIVE_ACCESS_LABELS] ?? humanize(r.archiveAccess)}</Tag> },
+    {
+      key: 'p',
+      header: 'Project',
+      render: (r) => (
+        <div className="wk-proj">
+          <Monogram text={r.key} seed={r.key} />
+          <div className="wk-proj-text">
+            <div className="wk-proj-name">{r.name}</div>
+            <div className="wk-proj-meta"><span className="wk-key">{r.key}</span></div>
+          </div>
+        </div>
+      ),
+    },
+    { key: 'c', header: 'Client', render: (r) => <span className="wk-client"><Icon name="briefcase" size={14} />{r.clientName}</span> },
+    { key: 'cl', header: 'Closed', render: (r) => <span className="wk-client"><Icon name="calendarCheck" size={14} />{r.closedLabel}</span> },
+    { key: 'd', header: 'Documents', render: (r) => <span className="wk-docs-count"><Icon name="fileText" size={14} />{`${r.documents} file${r.documents === 1 ? '' : 's'}`}</span> },
+    { key: 't', header: 'Tech', render: (r) => (r.techStack.length ? <TechChips items={r.techStack} /> : '—') },
+    {
+      key: 'a',
+      header: 'Access',
+      render: (r) => (
+        <span className={`wk-access${r.archiveAccess === 'ALL_DEVELOPERS' ? ' is-open' : ''}`}>
+          <Icon name={r.archiveAccess === 'ALL_DEVELOPERS' ? 'users' : 'lock'} size={13} />
+          {ARCHIVE_ACCESS_LABELS[r.archiveAccess as keyof typeof ARCHIVE_ACCESS_LABELS] ?? humanize(r.archiveAccess)}
+        </span>
+      ),
+    },
+    { key: 'go', header: '', width: '40px', render: () => <span className="wk-row-go" aria-hidden="true"><Icon name="chevronRight" size={16} /></span> },
   ];
   return (
-    <div data-screen-label="Project archive & client vault" className="stack" style={{ gap: 18 }}>
-      <PageHeader
+    <div data-screen-label="Project archive & client vault" className="stack wk-page" style={{ gap: 20 }}>
+      <WorkHero
+        icon="archive"
         title="Project archive & client vault"
         sub="Completed projects with original requirements, assets and scope documents, searchable for future reference."
-        actions={list.data?.canManage ? <button className="btn btn-primary" onClick={() => setArchiving(true)}>Archive project</button> : undefined}
+        actions={
+          list.data?.canManage ? (
+            <button className="btn btn-primary" onClick={() => setArchiving(true)}>
+              <Icon name="archive" size={15} />Archive project
+            </button>
+          ) : undefined
+        }
       />
-      <div className="row-between" style={{ flexWrap: 'wrap', gap: 10 }}>
-        <Tabs<Tab>
-          value={tab}
-          onChange={(t) => { setTab(t); setPage(1); }}
-          tabs={[
-            { value: 'all', label: `All${c ? ` · ${c.all}` : ''}` },
-            { value: 'web', label: `Web${c ? ` · ${c.web}` : ''}` },
-            { value: 'mobile', label: `Mobile${c ? ` · ${c.mobile}` : ''}` },
-            { value: 'internal', label: `Internal${c ? ` · ${c.internal}` : ''}` },
-          ]}
-        />
-        <input className="input wk-search" placeholder="Search project, client, tech or document" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} />
+      <div className="pcard wk-list-card">
+        <div className="wk-filterbar">
+          <PillTabs<Tab>
+            label="Archive category"
+            value={tab}
+            onChange={(t) => { setTab(t); setPage(1); }}
+            tabs={[
+              { value: 'all', label: 'All', icon: 'grid', count: c?.all },
+              { value: 'web', label: 'Web', icon: 'globe', count: c?.web },
+              { value: 'mobile', label: 'Mobile', icon: 'phone', count: c?.mobile },
+              { value: 'internal', label: 'Internal', icon: 'building', count: c?.internal },
+            ]}
+          />
+          <SearchBox placeholder="Search project, client, tech or document" value={q} onChange={(v) => { setQ(v); setPage(1); }} />
+        </div>
+        {list.error ? (
+          <ErrorBlock error={list.error} retry={() => void list.refetch()} />
+        ) : (
+          <div className={`ptable wk-ptable${list.isFetching && !list.isLoading ? ' busy' : ''}`}>
+            <DataTable columns={columns} rows={list.data?.items} loading={list.isLoading} rowKey={(r) => r.id} onRowClick={(r) => setOpenId(r.id)} empty="No archived projects match." />
+          </div>
+        )}
+        {list.data && <div className="wk-list-foot"><Pager page={page} pageSize={list.data.pageSize} total={list.data.total} onPage={setPage} /></div>}
       </div>
-      {list.error ? (
-        <ErrorBlock error={list.error} retry={() => void list.refetch()} />
-      ) : (
-        <DataTable columns={columns} rows={list.data?.items} loading={list.isLoading} rowKey={(r) => r.id} onRowClick={(r) => setOpenId(r.id)} empty="No archived projects match." />
-      )}
-      {list.data && <Pager page={page} pageSize={list.data.pageSize} total={list.data.total} onPage={setPage} />}
       {openId && <ArchiveDrawer id={openId} onClose={() => setOpenId(null)} />}
       {archiving && list.data && <ArchiveDialog options={list.data.archivable} onClose={() => setArchiving(false)} />}
     </div>
@@ -68,24 +103,24 @@ function ArchiveDialog({ options, onClose }: { options: { value: string; label: 
   const archive = useAction(() => workApi.archiveProject(id), { success: (r) => (r as { message?: string }).message ?? 'Project archived', invalidate: [workKeys.archive, workKeys.projects], onSuccess: onClose });
   return (
     <Modal
-      title="Archive project"
+      title={<DialogTitle icon="archive">Archive project</DialogTitle>}
       onClose={onClose}
       actions={
         <>
           <button className="btn btn-secondary" onClick={onClose}>Cancel</button>
-          <button className="btn btn-primary" disabled={!id || archive.isPending} onClick={() => archive.mutate(undefined)}>Archive</button>
+          <button className="btn btn-primary" disabled={!id || archive.isPending} onClick={() => archive.mutate(undefined)}><Icon name="archive" size={15} />Archive</button>
         </>
       }
     >
       {options.length ? (
-        <div className="stack" style={{ gap: 8 }}>
+        <div className="stack" style={{ gap: 12 }}>
           <div className="field">
             <label htmlFor="arch-p">Completed project</label>
             <select id="arch-p" className="input" value={id} onChange={(e) => setId(e.target.value)}>
               {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
             </select>
           </div>
-          <p className="faint" style={{ margin: 0, fontSize: 12.5 }}>The project becomes read-only. Its documents keep the project’s current vault access (Leads only unless someone changed it); you can change it on the archive page any time.</p>
+          <div className="wk-hint"><Icon name="lock" size={14} /><span>The project becomes read-only. Its documents keep the project’s current vault access (Leads only unless someone changed it); you can change it on the archive page any time.</span></div>
         </div>
       ) : (
         <Empty>No completed projects to archive. Mark a project completed from its detail page first.</Empty>
@@ -113,23 +148,29 @@ function ArchiveDrawer({ id, onClose }: { id: string; onClose: () => void }) {
       ) : (
         <>
           <div className="wk-drawer-head">
-            <div>
-              <div className="kicker">{d.key} · {d.clientName} · closed {d.closedLabel}</div>
-              <h3 className="serif" style={{ margin: '4px 0 0', fontSize: 22 }}>{d.name}</h3>
+            <Monogram text={d.key} seed={d.key} size={46} />
+            <div className="wk-drawer-head-main">
+              <div className="wk-drawer-kicker">
+                <span className="wk-key">{d.key}</span>
+                <span>{d.clientName}</span>
+                <span className="wk-dotsep" />
+                <span>closed {d.closedLabel}</span>
+              </div>
+              <h3 className="wk-drawer-title">{d.name}</h3>
             </div>
-            <button className="btn btn-ghost btn-sm" onClick={onClose} aria-label="Close">✕</button>
+            <CloseButton onClose={onClose} />
           </div>
-          {d.description && <p style={{ margin: 0, fontSize: 13.5, whiteSpace: 'pre-wrap' }}>{d.description}</p>}
-          <div className="wk-kv">
-            <span>Project lead</span><span>{d.leadName ?? '—'}</span>
-            <span>Category</span><span>{humanize(d.category)}</span>
-            <span>Tech</span><span>{d.techStack.join(', ') || '—'}</span>
-            <span>Estimated vs logged</span><span>{hours(d.estimatedMinutes, '0h')} / {hours(d.loggedMinutes, '0h')}</span>
-            <span>Closed</span><span>{d.closedAt ? formatDate(d.closedAt) : d.closedLabel}</span>
-            <span>Modules</span><span>{d.modules.join(', ') || '—'}</span>
-            <span>Team</span><span>{d.members.map((m) => `${m.name} (${m.role === 'MEMBER' ? 'Development' : humanize(m.role)})`).join(', ') || '—'}</span>
-            <span>Tasks</span><span>{Object.entries(d.tasksByStatus).map(([s, n]) => `${TASK_STATUS_LABELS[s as TaskStatusKey] ?? s} ${n}`).join(' · ') || '—'}</span>
-            <span>Access</span>
+          {d.description && <p className="wk-desc">{d.description}</p>}
+          <div className="wk-kv wk-kv-premium">
+            <span><Icon name="user" size={14} />Project lead</span><span><Person name={d.leadName} size={24} /></span>
+            <span><Icon name="tag" size={14} />Category</span><span>{humanize(d.category)}</span>
+            <span><Icon name="code" size={14} />Tech</span><span>{d.techStack.length ? <TechChips items={d.techStack} /> : '—'}</span>
+            <span><Icon name="clock" size={14} />Estimated vs logged</span><span className="tnum">{hours(d.estimatedMinutes, '0h')} / {hours(d.loggedMinutes, '0h')}</span>
+            <span><Icon name="calendarCheck" size={14} />Closed</span><span>{d.closedAt ? formatDate(d.closedAt) : d.closedLabel}</span>
+            <span><Icon name="layers" size={14} />Modules</span><span>{d.modules.length ? <TechChips items={d.modules} /> : '—'}</span>
+            <span><Icon name="users" size={14} />Team</span><span>{d.members.map((m) => `${m.name} (${m.role === 'MEMBER' ? 'Development' : humanize(m.role)})`).join(', ') || '—'}</span>
+            <span><Icon name="listChecks" size={14} />Tasks</span><span>{Object.entries(d.tasksByStatus).map(([s, n]) => `${TASK_STATUS_LABELS[s as TaskStatusKey] ?? s} ${n}`).join(' · ') || '—'}</span>
+            <span><Icon name="lock" size={14} />Access</span>
             {d.canManage ? (
               <select className="input" value={d.archiveAccess} onChange={(e) => access.mutate(e.target.value)}>
                 {ARCHIVE_ACCESS.map((a) => <option key={a} value={a}>{ARCHIVE_ACCESS_LABELS[a]}</option>)}
@@ -138,25 +179,28 @@ function ArchiveDrawer({ id, onClose }: { id: string; onClose: () => void }) {
               <span>{ARCHIVE_ACCESS_LABELS[d.archiveAccess as keyof typeof ARCHIVE_ACCESS_LABELS]}</span>
             )}
           </div>
-          <div>
-            <div className="wk-section-title">Project documents · {d.projectDocuments.length}</div>
+          <div className="wk-dsec">
+            <div className="wk-section-title"><Icon name="fileText" size={14} />Project documents · {d.projectDocuments.length}</div>
             <DocList docs={d.projectDocuments} onDownload={dl} />
             {d.canManage && (
-              <div style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid var(--color-divider)' }}>
+              <div className="wk-dsec-upload">
                 <DocumentsList docs={[]} emptyText="" onUpload={(x) => addDoc.mutateAsync(x)} />
               </div>
             )}
           </div>
-          <div>
-            <div className="wk-section-title">Client vault · {d.clientDocuments.length}</div>
-            <DocList docs={d.clientDocuments} onDownload={dl} />
-          </div>
-          {d.canManage && (
-            <div className="row">
-              <button className="btn btn-secondary" onClick={() => setRestore(true)}>Restore to Completed</button>
+          {/* Client vault files only come back for people who may open them (CLIENT_VAULT_PERMS); hide the empty section. */}
+          {d.clientDocuments.length > 0 && (
+            <div className="wk-dsec">
+              <div className="wk-section-title"><Icon name="lock" size={14} />Client vault · {d.clientDocuments.length}</div>
+              <DocList docs={d.clientDocuments} onDownload={dl} />
             </div>
           )}
-          {restore && <ConfirmDialog title={`Restore ${d.name}?`} body="The project leaves the archive and becomes editable again." onClose={() => setRestore(false)} onConfirm={() => unarchive.mutate(undefined)} />}
+          {d.canManage && (
+            <div className="wk-drawer-foot">
+              <button className="btn btn-secondary" onClick={() => setRestore(true)}><Icon name="rotate" size={15} />Restore to Completed</button>
+            </div>
+          )}
+          {restore && <ConfirmDialog title={<DialogTitle icon="rotate">{`Restore ${d.name}?`}</DialogTitle>} body="The project leaves the archive and becomes editable again." onClose={() => setRestore(false)} onConfirm={() => unarchive.mutate(undefined)} />}
         </>
       )}
     </Drawer>
@@ -164,16 +208,19 @@ function ArchiveDrawer({ id, onClose }: { id: string; onClose: () => void }) {
 }
 
 function DocList({ docs, onDownload }: { docs: ProjectDocumentRow[]; onDownload: (d: ProjectDocumentRow) => void }) {
-  if (!docs.length) return <div className="faint" style={{ fontSize: 13 }}>No documents.</div>;
+  if (!docs.length) return <div className="wk-docs-empty"><Icon name="fileText" size={16} />No documents.</div>;
   return (
-    <div>
+    <div className="wk-docs">
       {docs.map((doc) => (
-        <div key={doc.id} className="list-row" style={{ alignItems: 'center' }}>
-          <div>
-            <div>{doc.title}</div>
-            <div className="faint" style={{ fontSize: 12 }}>{humanize(doc.kind)} · {formatDate(doc.createdAt)}</div>
+        <div key={doc.id} className="wk-doc">
+          <FileTile name={doc.title} />
+          <div className="wk-doc-text">
+            <div className="wk-doc-title" title={doc.title}>{doc.title}</div>
+            <div className="wk-doc-meta"><span className="wk-doc-kind">{humanize(doc.kind)}</span><span>{formatDate(doc.createdAt)}</span></div>
           </div>
-          <button className="btn btn-ghost btn-sm" onClick={() => onDownload(doc)}>Download</button>
+          <div className="wk-doc-actions">
+            <button className="btn btn-soft btn-sm" onClick={() => onDownload(doc)}><Icon name="download" size={14} />Download</button>
+          </div>
         </div>
       ))}
     </div>

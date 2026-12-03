@@ -7,6 +7,7 @@ import { get } from '@/lib/api';
 import { onRealtime } from '@/lib/socket';
 import { useToast } from '@/lib/toast';
 import { Avatar } from '@/components/ui';
+import { Icon, NAV_ICONS } from '@/components/icons';
 import { IdleWatcher } from '@/modules/time/idle';
 import { LatePunchDialog, PunchButton } from '@/modules/time/punch';
 import { GlobalSearch } from '@/modules/platform/GlobalSearch';
@@ -55,6 +56,10 @@ export function AppShell() {
   }, []);
 
   const groups = navFor(granted, me.region);
+  // The top bar (search, punch, alerts, profile) shows only on the dashboard; every other page is bare.
+  const onPage = (p: string) => loc.pathname === p || loc.pathname.startsWith(`${p}/`);
+  const fullHeight = onPage('/chat');
+  const fullScreen = fullHeight || !onPage('/dashboard');
 
   return (
     <div className="shell">
@@ -62,16 +67,22 @@ export function AppShell() {
       <aside className={`sidebar${open ? ' open' : ''}`}>
         <div className="sidebar-head">
           <NavLink to="/dashboard" className="brand" onClick={() => setOpen(false)}>
-            {me.branding?.logoUrl && <img className="brand-logo" src={me.branding.logoUrl} alt="" />}
-            <span className="brand-name">{me.tenantName}</span>
-            <span className="brand-sub">
-              People &amp; Operations
-              <span
-                className={`region-badge${me.region === 'GB' ? ' region-badge-uk' : ''}`}
-                title={me.region === 'GB' ? 'Running as United Kingdom: pounds (£), UK time, PAYE payroll and UK rules' : 'Running as India: rupees (₹), IST, Indian payroll and rules'}
-                aria-label={me.region === 'GB' ? 'Region: United Kingdom' : 'Region: India'}
-              >
-                {me.region === 'GB' ? 'UK' : 'IND'}
+            {me.branding?.logoUrl ? (
+              <img className="brand-logo" src={me.branding.logoUrl} alt="" />
+            ) : (
+              <span className="brand-mono" aria-hidden="true">{(me.tenantName || 'L').trim().charAt(0).toUpperCase()}</span>
+            )}
+            <span className="brand-text">
+              <span className="brand-name">{me.tenantName}</span>
+              <span className="brand-sub">
+                People &amp; Operations
+                <span
+                  className={`region-badge${me.region === 'GB' ? ' region-badge-uk' : ''}`}
+                  title={me.region === 'GB' ? 'Running as United Kingdom: pounds (£), UK time, PAYE payroll and UK rules' : 'Running as India: rupees (₹), IST, Indian payroll and rules'}
+                  aria-label={me.region === 'GB' ? 'Region: United Kingdom' : 'Region: India'}
+                >
+                  {me.region === 'GB' ? 'UK' : 'IND'}
+                </span>
               </span>
             </span>
           </NavLink>
@@ -85,8 +96,11 @@ export function AppShell() {
             <div className="nav-group-title">{g.group}</div>
             {g.items.map((it) => (
               <NavLink key={it.id} to={it.path} onClick={() => setOpen(false)} className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}>
-                <span>{it.label}</span>
-                {!!badges[it.id] && <span className="tnum" style={{ color: 'var(--color-accent-300)' }}>{badges[it.id]}</span>}
+                <span className="nav-label">
+                  <Icon name={NAV_ICONS[it.id] ?? 'dot'} size={16} />
+                  <span>{it.label}</span>
+                </span>
+                {!!badges[it.id] && <span className="nav-badge tnum">{badges[it.id]}</span>}
               </NavLink>
             ))}
           </nav>
@@ -94,6 +108,14 @@ export function AppShell() {
       </aside>
 
       <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+        {fullScreen ? (
+          // Every page except the dashboard: no top bar; keep the late-punch dialog, idle watcher and the phone menu button.
+          <>
+            <button className="btn btn-secondary btn-icon mobile-nav-toggle mobile-nav-float" aria-label="Menu" onClick={() => setOpen((o) => !o)}>☰</button>
+            <LatePunchDialog />
+            <IdleWatcher />
+          </>
+        ) : (
         <header className="topbar">
           <button className="btn btn-secondary btn-icon mobile-nav-toggle" aria-label="Menu" onClick={() => setOpen((o) => !o)}>☰</button>
           <GlobalSearch />
@@ -101,17 +123,20 @@ export function AppShell() {
           <PunchButton />
           <LatePunchDialog />
           <IdleWatcher />
-          <button className="btn btn-secondary topbar-alerts" onClick={() => nav('/alerts')}>
+          <button className="btn topbar-alerts tb-al" onClick={() => nav('/alerts')}>
+            <Icon name="bell" size={16} />
             <span>Alerts</span>
-            {!!count.data?.unread && <span className="count-badge">{count.data.unread}</span>}
+            {!!count.data?.unread && <span className="count-badge tb-badge">{count.data.unread}</span>}
           </button>
+          <span className="tb-div" aria-hidden="true" />
           <div className="topbar-user" style={{ position: 'relative' }} ref={menuRef}>
             <button className="user-btn" onClick={() => setMenu((m) => !m)} aria-haspopup="menu" aria-expanded={menu}>
-              <Avatar initials={me.initials} name={me.name} />
+              <Avatar initials={me.initials} name={me.name} size={38} />
               <span className="topbar-user-text" style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.2 }}>
-                <span className="topbar-user-name" style={{ fontSize: 13 }}>{me.name}</span>
-                <span className="topbar-user-role faint" style={{ fontSize: 11 }}>{me.roleName}</span>
+                <span className="topbar-user-name">{me.name}</span>
+                <span className="topbar-user-role">{me.roleName}</span>
               </span>
+              <Icon name="chevronDown" size={15} className="tb-chev" />
             </button>
             {menu && (
               <div className="menu" role="menu">
@@ -130,7 +155,8 @@ export function AppShell() {
             )}
           </div>
         </header>
-        <main className="main">
+        )}
+        <main className={`main${fullHeight ? ' main-full' : fullScreen ? ' main-bare' : ''}`}>
           <Outlet />
         </main>
       </div>

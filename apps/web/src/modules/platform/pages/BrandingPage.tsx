@@ -104,11 +104,16 @@ export default function BrandingPage() {
   const domainChanged = normalizeLoginDomain(d.domain) !== b.domain;
 
   /** Run a palette change and refresh the page data with the result. */
-  async function palAction(fn: () => Promise<BrandingDto>, msg: string) {
+  async function palAction(fn: () => Promise<BrandingDto>, msg: string, live = false) {
     setPalBusy(true);
     try {
       const next = await fn();
       qc.setQueryData(saasKeys.branding, next);
+      // "Set default" also publishes the palette: repaint the app with it now.
+      if (live) {
+        setLogoFile(null);
+        await reload();
+      }
       toast(msg);
       setPalEdit(null);
       setPalDelete(null);
@@ -196,7 +201,7 @@ export default function BrandingPage() {
                     <div className="pf-pal-actions">
                       <button type="button" className="btn btn-ghost btn-sm" onClick={() => setPalEdit({ id: p.id, name: p.name, primary: p.primary, secondary: p.secondary })}>Edit</button>
                       {!p.isDefault && (
-                        <button type="button" className="btn btn-ghost btn-sm" disabled={palBusy} onClick={() => void palAction(() => brandingApi.setDefaultPalette(p.id), `${p.name} is now the default palette`)}>Set default</button>
+                        <button type="button" className="btn btn-ghost btn-sm" disabled={palBusy} onClick={() => void palAction(() => brandingApi.setDefaultPalette(p.id), `${p.name} is now the default palette and the live theme`, true)}>Set default</button>
                       )}
                       {!p.isDefault && (
                         <button type="button" className="btn btn-ghost btn-sm" aria-label={`Delete ${p.name}`} onClick={() => setPalDelete(p)}>Delete</button>
