@@ -76,7 +76,12 @@ The browser is intentionally not exposed directly to the public internet.
 
 ## 5. Desktop tracker for remote staff
 
-The installer is built on a Windows PC and uploaded to the live server, which serves it to employees:
+**Automatic:** every merge to `main` builds the installer in CI (job `tracker-windows`, which also writes
+`latest.json`). The deploy job copies both to the server (`.tracker-release/`) and `deploy.sh` publishes
+them, unless the same or a newer version is already published. To ship a new tracker version, bump
+`version` in `apps/tracker/package.json` and merge. Nothing has to be uploaded by hand.
+
+**By hand**, e.g. to publish right away, or with release notes: build on a Windows PC and upload:
 
 ```powershell
 deploy.bat tracker                                   # same as menu [8]

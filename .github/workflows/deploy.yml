@@ -9,6 +9,9 @@ jobs:
   deploy:
     if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main'
     runs-on: ubuntu-latest
+    permissions:
+      actions: read # download the tracker installer from the CI run
+      contents: read
     steps:
       - name: Verify deployment secrets
         env:
@@ -20,6 +23,29 @@ jobs:
             echo "::error::Configure SERVER_HOST, SERVER_USER, and SERVER_SSH_KEY in Settings > Secrets and variables > Actions."
             exit 1
           fi
+      # The desktop tracker installer CI built (job tracker-windows). deploy.sh publishes it for
+      # My profile -> Devices -> Download for Windows. Never blocks the deploy of the web app / API.
+      - name: Get the tracker installer from CI
+        id: tracker
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: lexisora-tracker-installer
+          path: tracker-release
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Copy the tracker installer to the server
+        if: steps.tracker.outcome == 'success'
+        continue-on-error: true
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          source: tracker-release/*
+          target: /opt/lexisora-hrms/.tracker-release
+          strip_components: 1
+          rm: true
       - name: Run deploy.sh on server
         uses: appleboy/ssh-action@v1.2.0
         with:

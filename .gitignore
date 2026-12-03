@@ -18,5 +18,7 @@ apps/api/prisma/*.db
 e2e/.storage/
 .env.prod
 backups/
+# tracker installer the deploy job copies to the server (deploy.sh publishes it)
+.tracker-release/
 apps/api/.*dist/
 **/*.tmp.ts
