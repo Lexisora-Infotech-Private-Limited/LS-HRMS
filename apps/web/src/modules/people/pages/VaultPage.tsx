@@ -57,7 +57,7 @@ const ESSENTIALS_UK = [
   { key: 'ADDRESS', label: 'Proof of address' },
 ];
 /** Versioned types: a new upload replaces the current one (mirrors the API). */
-const SINGLE_INSTANCE = new Set(['PAN', 'AADHAAR', 'PASSPORT', 'MARKSHEET_10', 'MARKSHEET_12', 'CANCELLED_CHEQUE', 'RESUME']);
+const SINGLE_INSTANCE = new Set(['PAN', 'AADHAAR', 'PAN_BACK', 'AADHAAR_BACK', 'PASSPORT', 'MARKSHEET_10', 'MARKSHEET_12', 'CANCELLED_CHEQUE', 'RESUME']);
 
 const fmtSize = (b: number) => (b < 1024 * 1024 ? `${Math.max(1, Math.round(b / 1024))} KB` : `${(b / 1024 / 1024).toFixed(1)} MB`);
 const MAX_BYTES = 10 * 1024 * 1024;

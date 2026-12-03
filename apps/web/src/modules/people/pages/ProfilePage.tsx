@@ -116,8 +116,7 @@ export default function ProfilePage({ self }: { self?: boolean }) {
       {dialog === 'exit' && <StartExitModal p={p} onClose={() => setDialog(null)} />}
       {dialog === 'delete' && <DeleteEmployeeModal p={p} onClose={() => setDialog(null)} onDone={() => nav('/employees')} />}
       {dialog === 'convert' && <ConvertModal p={p} onClose={() => setDialog(null)} />}
-      {dialog === 'invite' && <ResendInvite p={p} onClose={() => setDialog(null)} />}
-    </div>
+      {dialog === 'invite' && <ResendInvite p={p} onClose={() => setDialog(null)} />}    </div>
   );
 }
 

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/lib/auth';
 import { HttpError, post } from '@/lib/api';
+import { PasswordInput } from '@/components/form';
 
 const DEMO = [
   ['priya.sharma@lexisora.com', 'Employee'],
@@ -82,7 +83,7 @@ export function LoginPage() {
           </div>
           <div className="field">
             <label htmlFor="pw">Password</label>
-            <input id="pw" className="input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required />
+            <PasswordInput id="pw" value={password} onChange={setPassword} autoComplete="current-password" required />
           </div>
           {SHOW_DEMO && (
             <div className="field">

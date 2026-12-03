@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { PEOPLE_BLOOD_GROUPS, PEOPLE_EMPLOYMENT_TYPE_LABELS, PEOPLE_EMPLOYMENT_TYPES, formatDate, type ProfileDocumentRow, type ProfileDto, type VaultRow, activeTimezone } from '@lexisora/shared';
-import { authUrl } from '@/lib/api';
+import { PEOPLE_BLOOD_GROUPS, PEOPLE_EMPLOYMENT_TYPE_LABELS, PEOPLE_EMPLOYMENT_TYPES, aadhaarError, formatAadhaarInput, formatDate, formatPanInput, isUk, panError, type ProfileDocumentRow, type ProfileDto, type ProfileIdentity, type VaultRow, activeTimezone } from '@lexisora/shared';
+import { HttpError, authUrl } from '@/lib/api';
 import { useAction } from '@/lib/query';
 import { FormModal, type FieldDef, type FormValues } from '@/components/form';
 import { Icon } from '@/components/icons';
@@ -33,6 +33,36 @@ export function DocStatus({ status, label }: { status: string; label: string }) 
 
 export const todayKey = () => new Intl.DateTimeFormat('en-CA', { timeZone: activeTimezone() }).format(new Date());
 
+/**
+ * PAN / Aadhaar numbers (India) on Add / Edit employee. Optional; a number left blank keeps the one on file.
+ * Card images are not taken here: they go through the Documents vault.
+ */
+function identityFields(onFile: ProfileIdentity | null): FieldDef[] {
+  return [
+    {
+      name: 'aadhaarNumber',
+      label: 'Aadhaar number',
+      type: 'text',
+      placeholder: '1234 5678 9012',
+      inputMode: 'numeric',
+      maxLength: 14,
+      format: formatAadhaarInput,
+      validate: (v) => (v ? aadhaarError(v) : null),
+      hint: onFile?.aadhaarMasked ? `On file: ${onFile.aadhaarMasked} · leave blank to keep` : '12 digits, as printed on the card',
+    },
+    {
+      name: 'panNumber',
+      label: 'PAN number',
+      type: 'text',
+      placeholder: 'ABCPE1234F',
+      maxLength: 10,
+      format: formatPanInput,
+      validate: (v) => (v ? panError(v) : null),
+      hint: onFile?.panMasked ? `On file: ${onFile.panMasked} · leave blank to keep` : '5 letters, 4 digits, 1 letter (4th letter P)',
+    },
+  ];
+}
+
 /** Add employee (FORMS.employee) or HR edit of an employee. */
 export function EmployeeFormModal({ profile, onClose, onCreated }: { profile?: ProfileDto | null; onClose: () => void; onCreated?: (id: string) => void }) {
   const lk = useLookups(['departments', 'designations', 'managers', 'shifts', 'branches', 'locations']);
@@ -42,12 +72,29 @@ export function EmployeeFormModal({ profile, onClose, onCreated }: { profile?: P
     invalidate,
     onSuccess: (r) => onCreated?.(r.employee.id),
   });
-  const update = useAction((b: FormValues) => peopleApi.updateEmployee(profile!.id, b as never), { success: 'Employee updated', invalidate });
+  // The official email is also the login email: it goes through its own endpoint (HR / Admin only), before the other fields.
+  const update = useAction(
+    async ({ officialEmail, ...b }: FormValues) => {
+      const email = typeof officialEmail === 'string' ? officialEmail.trim().toLowerCase() : '';
+      const changed = !!profile?.canChangeEmail && !!email && email !== profile.officialEmail.toLowerCase();
+      // EMAIL_UNCHANGED: an earlier Save already changed it before the other fields failed; carry on.
+      const r = changed ? await peopleApi.changeOfficialEmail(profile!.id, email).catch((e) => { if (e instanceof HttpError && e.code === 'EMAIL_UNCHANGED') return null; throw e; }) : null;
+      await peopleApi.updateEmployee(profile!.id, b as never);
+      return r;
+    },
+    {
+      success: (r) => (!r ? 'Employee updated' : r.inviteSent ? `Employee updated · invite re-sent to ${r.officialEmail}` : r.loginChanged ? `Employee updated · now signs in with ${r.officialEmail}` : 'Employee updated'),
+      invalidate,
+    },
+  );
   const editing = !!profile;
+  const emailEditable = !editing || !!profile?.canChangeEmail;
   const d = (lk.data ?? {}) as Record<string, { value: string; label: string }[]>;
   const fields: FieldDef[] = [
     { name: 'fullName', label: 'Full name', type: 'text', required: true },
-    ...(editing ? [] : [{ name: 'officialEmail', label: 'Official email', type: 'email', required: true, placeholder: 'name@lexisora.com' } as FieldDef]),
+    ...(emailEditable
+      ? [{ name: 'officialEmail', label: 'Official email', type: 'email', required: true, placeholder: 'name@lexisora.com', hint: editing ? 'Also the sign-in email. Changing it moves sign-in and all HRMS emails to the new address.' : undefined } as FieldDef]
+      : []),
     { name: 'phone', label: 'Phone', type: 'phone', required: !editing, placeholder: '+91 98250 12345' },
     { name: 'personalEmail', label: 'Personal email', type: 'email', hint: editing ? undefined : 'The onboarding invite goes here if given' },
     { name: 'departmentId', label: 'Department', type: 'select', required: true, options: opts(d, 'departments') },
@@ -70,10 +117,14 @@ export function EmployeeFormModal({ profile, onClose, onCreated }: { profile?: P
           { name: 'address', label: 'Address', type: 'area' },
         ] as FieldDef[])
       : []),
-    { name: 'photoFileId', label: 'Photo', type: 'file', category: 'avatar', accept: 'image/*', span: 2 },
+    ...(isUk() ? [] : identityFields(profile?.identity ?? null)),
+    { name: 'photoFileId', label: 'Photo', type: 'file', category: 'avatar', accept: 'image/*', span: 2, crop: true, hint: 'Shown on the ID card and as the profile picture. You can move, zoom and rotate it after choosing.' },
   ];
   const initial: FormValues = editing
-    ? { ...(profile!.editable as FormValues) }
+    ? {
+        ...(profile!.editable as FormValues),
+        ...(profile!.canChangeEmail ? { officialEmail: profile!.officialEmail } : {}),
+      }
     : { employmentType: 'FULL_TIME', workMode: 'OFFICE', joiningDate: todayKey(), departmentId: opts(d, 'departments')[0]?.value, designationId: opts(d, 'designations')[0]?.value };
   if (lk.isLoading) return null;
   return (
@@ -107,7 +158,7 @@ export function SelfEditModal({ profile, onClose }: { profile: ProfileDto; onClo
     { name: 'emergencyContactName', label: 'Emergency contact name', type: 'text' },
     { name: 'emergencyContactPhone', label: 'Emergency contact phone', type: 'phone' },
     { name: 'address', label: 'Address', type: 'area' },
-    { name: 'photoFileId', label: 'Photo', type: 'file', category: 'avatar', accept: 'image/*' },
+    { name: 'photoFileId', label: 'Photo', type: 'file', category: 'avatar', accept: 'image/*', crop: true, hint: 'Shown on your ID card and as your profile picture. You can move, zoom and rotate it after choosing.' },
   ];
   return (
     <FormModal

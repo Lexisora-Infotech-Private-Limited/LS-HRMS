@@ -6,6 +6,7 @@ import {
   buildIcs,
   buildVcf,
   canAssetMove,
+  canChangeOfficialEmail,
   canMoveStage,
   computeLwd,
   currentStep,
@@ -453,5 +454,21 @@ describe('assets, kits, cards', () => {
     expect(vcf).toContain('ORG:Lexisora Infotech');
     expect(whatsappLink('98250 12345', 'Hi https://x/c/p')).toBe('https://wa.me/919825012345?text=Hi%20https%3A%2F%2Fx%2Fc%2Fp');
     expect(whatsappLink('', 'Hi')).toBe('https://wa.me/?text=Hi');
+  });
+});
+
+describe('official email change access', () => {
+  const ctx = (roleKey: string, perms: string[]) => ({ roleKey, permissions: new Set(perms) });
+  it('allows only HR and Admin / CEO', () => {
+    expect(canChangeOfficialEmail(ctx('hr', ['employees.manage']))).toBe(true);
+    expect(canChangeOfficialEmail(ctx('admin', ['employees.manage']))).toBe(true);
+    expect(canChangeOfficialEmail(ctx('manager', ['employees.view']))).toBe(false);
+    expect(canChangeOfficialEmail(ctx('employee', []))).toBe(false);
+  });
+  it('is not granted by giving employees.manage to another role', () => {
+    expect(canChangeOfficialEmail(ctx('manager', ['employees.view', 'employees.manage']))).toBe(false);
+  });
+  it('needs employees.manage even for the hr role key', () => {
+    expect(canChangeOfficialEmail(ctx('hr', ['employees.view']))).toBe(false);
   });
 });

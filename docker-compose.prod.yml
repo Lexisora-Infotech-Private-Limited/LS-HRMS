@@ -7,6 +7,7 @@
 #   DB viewer    http://localhost:8081          (Adminer; server: postgres, user/db: hrms)
 #   API          http://localhost:4000/api/v1   (the desktop tracker's default server address)
 #   Mail outbox  http://localhost:8026          (Mailpit catches invite/reset emails unless SMTP_* is set)
+#   Database     localhost:5434                 (PostgreSQL, this PC only; user/db "hrms", password in .env.prod)
 #
 # Data lives in Docker volumes (pgdata, storage) and survives restarts and rebuilds.
 # See docs/DEPLOYMENT.md.
@@ -20,6 +21,9 @@ services:
       POSTGRES_USER: hrms
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.prod}
       POSTGRES_DB: hrms
+    # Published on this PC only (127.0.0.1) for pgAdmin / DBeaver; not reachable from the LAN.
+    ports:
+      - "127.0.0.1:${DB_PORT:-5434}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:

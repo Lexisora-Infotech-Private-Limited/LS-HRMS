@@ -139,8 +139,8 @@ exit /b 1
   if errorlevel 1 (
     echo.
     echo  ERROR: docker compose failed. Check the output above.
-    echo         "port is already allocated" means another app uses port !WEB_PORT!, !API_PORT! or !MAIL_PORT!.
-    echo         Stop that app, or change WEB_PORT / API_PORT / MAIL_UI_PORT in .env.prod and run again.
+    echo         "port is already allocated" means another app uses port !WEB_PORT!, !API_PORT!, !MAIL_PORT! or 5434.
+    echo         Stop that app, or change WEB_PORT / API_PORT / MAIL_UI_PORT / DB_PORT in .env.prod and run again.
     goto :done_fail
   )
   echo.

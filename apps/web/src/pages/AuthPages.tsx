@@ -5,6 +5,7 @@ import { post } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useToast } from '@/lib/toast';
 import { PageHeader } from '@/components/ui';
+import { PasswordInput } from '@/components/form';
 
 function Centered({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -74,8 +75,8 @@ function SetPasswordForm({ submitLabel, onSubmit }: { submitLabel: string; onSub
         }
       }}
     >
-      <div className="field"><label htmlFor="pw-new">New password</label><input id="pw-new" className="input" type="password" value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="new-password" /></div>
-      <div className="field"><label htmlFor="pw-confirm">Confirm password</label><input id="pw-confirm" className="input" type="password" value={pw2} onChange={(e) => setPw2(e.target.value)} autoComplete="new-password" /></div>
+      <div className="field"><label htmlFor="pw-new">New password</label><PasswordInput id="pw-new" value={pw} onChange={setPw} autoComplete="new-password" /></div>
+      <div className="field"><label htmlFor="pw-confirm">Confirm password</label><PasswordInput id="pw-confirm" value={pw2} onChange={setPw2} autoComplete="new-password" /></div>
       {error && <div className="field-error">{error}</div>}
       <button className="btn btn-primary btn-block" disabled={busy}>{submitLabel}</button>
     </form>
@@ -126,7 +127,7 @@ export function ChangePasswordPage() {
   return (
     <div className="stack" style={{ maxWidth: 420, gap: 16 }}>
       <PageHeader title="Change password" />
-      <div className="field"><label htmlFor="pw-current">Current password</label><input id="pw-current" className="input" type="password" value={current} onChange={(e) => setCurrent(e.target.value)} /></div>
+      <div className="field"><label htmlFor="pw-current">Current password</label><PasswordInput id="pw-current" value={current} onChange={setCurrent} autoComplete="current-password" /></div>
       <SetPasswordForm
         submitLabel="Update password"
         onSubmit={async (newPassword) => {

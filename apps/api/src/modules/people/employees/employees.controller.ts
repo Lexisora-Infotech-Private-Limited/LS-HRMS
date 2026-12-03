@@ -5,6 +5,8 @@ import { memoryStorage } from 'multer';
 import { z } from 'zod';
 import {
   branchSchema,
+  changeOfficialEmailSchema,
+  type ChangeOfficialEmailInput,
   completeExitSchema,
   convertInternSchema,
   createEmployeeSchema,
@@ -141,6 +143,14 @@ export class EmployeesController {
   @HttpCode(200)
   resendInvite(@Param('id') id: string) {
     return this.employees.resendInvite(id);
+  }
+
+  /** HR and Admin / CEO only (the service also checks the role, not just the permission). */
+  @Post(':id/official-email')
+  @RequirePerm('employees.manage')
+  @HttpCode(200)
+  changeOfficialEmail(@Param('id') id: string, @Body(new ZodPipe(changeOfficialEmailSchema)) dto: ChangeOfficialEmailInput) {
+    return this.employees.changeOfficialEmail(id, dto.email);
   }
 
   @Post(':id/exit')

@@ -2,6 +2,8 @@ import { Injectable, Logger } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import {
   EMPLOYEE_CSV_HEADERS,
+  EMPLOYEE_IDENTITY_KEYS,
+  type EmployeeIdentityInput,
   type CreateEmployeeInput,
   type EmployeeCounts,
   type EmployeeListQuery,
@@ -15,7 +17,7 @@ import {
 import { env } from '../../../config/env';
 import { AuditService } from '../../../core/audit/audit.service';
 import { requireContext } from '../../../core/context/request-context';
-import { AppError, badRequest, conflict, notFound } from '../../../core/http/errors';
+import { AppError, badRequest, conflict, forbidden, notFound } from '../../../core/http/errors';
 import { pageArgs, paginated } from '../../../core/http/paginate';
 import { MailService } from '../../../core/mail/mail.service';
 import { NotificationsService } from '../../../core/notifications/notifications.service';
@@ -24,6 +26,7 @@ import { EventsService } from '../../../core/registry/events.service';
 import { SequenceService } from '../../../core/registry/sequence.service';
 import { isHr, PeopleAccess } from '../people.access';
 import {
+  canChangeOfficialEmail,
   computeLwd,
   csvEscape,
   defaultNoticeDays,
@@ -32,6 +35,10 @@ import {
   EXIT_CHECKLIST,
   exitBlockers,
   formatEmpCode,
+  aadhaarError,
+  panError,
+  maskAadhaar,
+  maskPan,
   maxCodeNumber,
   orderByManager,
   validateCsvRows,
@@ -44,6 +51,9 @@ import { OnboardingService } from '../onboarding/onboarding.service';
 import { IdCardsService } from '../idcards/idcards.service';
 import { KitsService } from '../kits/kits.service';
 import { VcardService } from '../vcard/vcard.service';
+import { VaultService } from '../documents/vault.service';
+import { CryptoService } from '../../../core/crypto/crypto.service';
+import { currentRegion } from '../../../core/region/region-cache';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import { buildEmployeeTemplate, readEmployeesXlsx } from './employee-xlsx';
@@ -51,6 +61,14 @@ import { buildEmployeeTemplate, readEmployeesXlsx } from './employee-xlsx';
 const { parse: parseCsv } = require('csv-parse/sync') as { parse: (input: Buffer | string, opts: Record<string, unknown>) => Record<string, string>[] };
 
 const ACTIVE_STATUSES = ['ONBOARDING', 'ACTIVE', 'NOTICE_PERIOD'] as const;
+
+/** PAN / Aadhaar card images on Add / Edit employee: form field → vault document type (one current file each). */
+const ID_CARD_SIDES = [
+  ['panFrontFileId', 'PAN', 'PAN card (front)'],
+  ['panBackFileId', 'PAN_BACK', 'PAN card (back)'],
+  ['aadhaarFrontFileId', 'AADHAAR', 'Aadhaar card (front)'],
+  ['aadhaarBackFileId', 'AADHAAR_BACK', 'Aadhaar card (back)'],
+] as const;
 
 type CreateOpts = { sourceApplicationId?: string; resumeFileId?: string | null; silent?: boolean };
 
@@ -70,6 +88,8 @@ export class EmployeesService {
     private readonly idcards: IdCardsService,
     private readonly kits: KitsService,
     private readonly vcard: VcardService,
+    private readonly vault: VaultService,
+    private readonly crypto: CryptoService,
   ) {}
 
   // ── Directory ────────────────────────────────────────────────────────────
@@ -218,6 +238,7 @@ export class EmployeesService {
       throw conflict(`${email} already belongs to an employee`, 'EMAIL_TAKEN');
     }
     if (await this.prisma.user.findFirst({ where: { email }, select: { id: true } })) throw conflict(`${email} already has a login`, 'EMAIL_TAKEN');
+    this.checkIdentity(input, { pan: false, aadhaar: false });
     const [dept, desig] = await Promise.all([
       this.prisma.department.findUnique({ where: { id: input.departmentId } }),
       this.prisma.designation.findUnique({ where: { id: input.designationId } }),
@@ -281,6 +302,7 @@ export class EmployeesService {
     await this.kits.ensureIssue(employee.id);
     const card = await this.idcards.ensureCard(employee.id);
     await this.vcard.ensureProfile(employee.id, employee.fullName);
+    await this.applyIdentity(employee.id, input);
     if (opts.resumeFileId) {
       await this.prisma.employeeDocument.create({
         data: { employeeId: employee.id, category: 'CAREER', docType: 'RESUME', title: 'Resume', fileId: opts.resumeFileId, source: 'RECRUITMENT', verificationStatus: 'NOT_REQUIRED' } as Prisma.EmployeeDocumentUncheckedCreateInput,
@@ -333,11 +355,86 @@ export class EmployeesService {
     return { inviteSent: ok };
   }
 
+  /**
+   * HR / Admin change of the official email. It is also the login email, so Employee.officialEmail and
+   * User.email change together; sign-in and every email after this use the new address.
+   */
+  async changeOfficialEmail(id: string, newEmailRaw: string) {
+    if (!canChangeOfficialEmail(requireContext())) throw forbidden('Only HR and Admin / CEO can change an official email');
+    const email = newEmailRaw.trim().toLowerCase();
+    const e = await this.prisma.employee.findUnique({ where: { id }, include: { user: true } });
+    if (!e) throw notFound('Employee');
+    if (e.deletedAt) throw badRequest('Restore this employee before changing their email', 'EMPLOYEE_DELETED');
+    const oldEmail = e.officialEmail.toLowerCase();
+    if (email === oldEmail) throw badRequest('This is already the official email', 'EMAIL_UNCHANGED');
+
+    // `deletedAt: undefined` includes soft-deleted rows: their emails are still taken.
+    const other = await this.prisma.employee.findFirst({
+      where: { id: { not: e.id }, deletedAt: undefined, OR: [{ officialEmail: { equals: email, mode: 'insensitive' } }, { personalEmail: { equals: email, mode: 'insensitive' } }] },
+      select: { fullName: true, empCode: true },
+    });
+    if (other) throw conflict(`${email} already belongs to ${other.fullName} (${other.empCode})`, 'EMAIL_TAKEN');
+    const login = await this.prisma.user.findFirst({ where: { email: { equals: email, mode: 'insensitive' }, ...(e.userId ? { id: { not: e.userId } } : {}) }, select: { id: true } });
+    if (login) throw conflict(`${email} is already used to sign in by another account`, 'EMAIL_TAKEN');
+
+    // A pending invite went to the old address: replace it, so only the new address can accept.
+    const reinvite = e.user?.status === 'INVITED';
+    const inviteToken = reinvite ? token(32) : null;
+    await this.prisma.$transaction(async (tx) => {
+      await tx.employee.update({ where: { id: e.id }, data: { officialEmail: email } });
+      if (e.userId) {
+        await tx.user.update({
+          where: { id: e.userId },
+          data: { email, ...(inviteToken ? { inviteToken, inviteExpiresAt: new Date(Date.now() + 7 * 86400_000) } : {}) },
+        });
+      }
+    });
+
+    await this.audit.record({ action: 'employee.email_changed', entity: 'Employee', entityId: e.id, meta: { from: oldEmail, to: email } });
+    this.events.emit('employee.updated', { employeeId: e.id, changed: { officialEmail: [oldEmail, email] } });
+    await this.idcards.refresh(e.id);
+
+    let inviteSent = false;
+    if (inviteToken) inviteSent = await this.sendInvite(e.id, inviteToken, e.personalEmail ?? email, e.fullName, e.status !== 'ONBOARDING');
+    else if (e.userId) await this.mailEmailChanged(e.fullName, oldEmail, email);
+    return { ok: true, officialEmail: email, loginChanged: !!e.userId, inviteSent };
+  }
+
+  /** Tell both addresses: the new one so the person knows to sign in with it, the old one in case the change was not expected. */
+  private async mailEmailChanged(name: string, oldEmail: string, newEmail: string) {
+    const t = await this.prisma.raw.tenant.findUnique({ where: { id: requireContext().tenantId } });
+    const company = t?.brandName ?? t?.name ?? 'Lexisora';
+    const by = requireContext().userName ?? 'HR';
+    const subject = `Your ${company} HRMS sign-in email was changed`;
+    const body = (forOld: boolean) =>
+      `Hi ${name},\n\n${by} changed your official email from ${oldEmail} to ${newEmail}.\n` +
+      `From now on, sign in with ${newEmail} (your password is unchanged) and all HRMS emails go there.\n` +
+      (forOld ? `\nIf you did not expect this change, contact HR.\n` : '') +
+      `\n— ${company} HR`;
+    await Promise.all([
+      this.mail.send({ to: newEmail, subject, text: body(false) }).catch(() => false),
+      this.mail.send({ to: oldEmail, subject, text: body(true) }).catch(() => false),
+    ]);
+  }
+
   // ── Update ───────────────────────────────────────────────────────────────
 
-  async update(id: string, dto: UpdateEmployeeInput) {
+  async update(id: string, input: UpdateEmployeeInput) {
     const before = await this.prisma.employee.findUnique({ where: { id } });
     if (!before) throw notFound('Employee');
+    // PAN / Aadhaar go through applyIdentity (encrypted, vault), never into the generic field diff or its audit log.
+    const identity: EmployeeIdentityInput = {};
+    const dto: Record<string, unknown> & UpdateEmployeeInput = { ...input };
+    for (const k of EMPLOYEE_IDENTITY_KEYS) {
+      identity[k] = dto[k];
+      delete dto[k];
+    }
+    // The edit form sends back the card images already on file: those are not changes.
+    if (ID_CARD_SIDES.some(([key]) => identity[key])) {
+      const current = await this.prisma.employeeDocument.findMany({ where: { employeeId: id, docType: { in: ID_CARD_SIDES.map(([, t]) => t) }, isCurrent: true, deletedAt: null }, select: { docType: true, fileId: true } });
+      for (const [key, docType] of ID_CARD_SIDES) if (identity[key] && current.some((d) => d.docType === docType && d.fileId === identity[key])) identity[key] = null;
+    }
+    this.checkIdentity(identity, { pan: !!before.panEnc, aadhaar: !!before.aadhaarEnc });
     if (dto.managerId !== undefined) await this.assertManager(dto.managerId, id);
     const data: Prisma.EmployeeUncheckedUpdateInput = {};
     const changed: Record<string, [unknown, unknown]> = {};
@@ -360,13 +457,58 @@ export class EmployeesService {
       data.firstName = n.firstName;
       data.lastName = n.lastName;
     }
-    if (!Object.keys(changed).length) return { ok: true, changed: {} };
+    const identityChanged = await this.applyIdentity(id, identity);
+    if (!Object.keys(changed).length) return { ok: true, changed: {}, identityChanged };
     await this.prisma.employee.update({ where: { id }, data });
     if (dto.fullName) await this.prisma.user.updateMany({ where: { id: before.userId ?? '' }, data: { name: dto.fullName } });
     await this.audit.record({ action: 'employee.updated', entity: 'Employee', entityId: id, meta: { changed: changed as Prisma.InputJsonValue } });
     this.events.emit('employee.updated', { employeeId: id, changed });
     await this.idcards.refresh(id);
-    return { ok: true, changed };
+    return { ok: true, changed, identityChanged };
+  }
+
+  // ── PAN / Aadhaar (HR, India) ─────────────────────────────────────────────
+
+  /** Validate before anything is saved. Card images need a number, unless one is already on file. */
+  private checkIdentity(i: EmployeeIdentityInput, onFile: { pan: boolean; aadhaar: boolean }) {
+    if (!EMPLOYEE_IDENTITY_KEYS.some((k) => i[k])) return;
+    if (currentRegion() === 'GB') throw badRequest('PAN and Aadhaar apply to India workspaces only', 'REGION_MISMATCH');
+    const fieldError = (code: string, field: string, message: string) => new AppError(422, code, message, { fieldErrors: { [field]: [message] } });
+    const panProblem = i.panNumber ? panError(i.panNumber) : null;
+    if (panProblem) throw fieldError('PAN_INVALID', 'panNumber', panProblem);
+    const aadhaarProblem = i.aadhaarNumber ? aadhaarError(i.aadhaarNumber) : null;
+    if (aadhaarProblem) throw fieldError('AADHAAR_INVALID', 'aadhaarNumber', aadhaarProblem);
+    if ((i.panFrontFileId || i.panBackFileId) && !i.panNumber && !onFile.pan) throw fieldError('PAN_REQUIRED', 'panNumber', 'Enter the PAN number for these card images');
+    if ((i.aadhaarFrontFileId || i.aadhaarBackFileId) && !i.aadhaarNumber && !onFile.aadhaar) throw fieldError('AADHAAR_REQUIRED', 'aadhaarNumber', 'Enter the Aadhaar number for these card images');
+  }
+
+  /**
+   * Save HR-entered PAN / Aadhaar: numbers encrypted on the employee, card images as HR uploads in the vault
+   * (verified, versioned per side). An image that is already the current one is skipped. Returns what changed.
+   */
+  private async applyIdentity(employeeId: string, i: EmployeeIdentityInput): Promise<string[]> {
+    const done: string[] = [];
+    const data: Prisma.EmployeeUncheckedUpdateInput = {};
+    if (i.panNumber) data.panEnc = this.crypto.encrypt(i.panNumber);
+    if (i.aadhaarNumber) {
+      data.aadhaarEnc = this.crypto.encrypt(i.aadhaarNumber);
+      data.aadhaarLast4 = i.aadhaarNumber.slice(-4);
+    }
+    if (Object.keys(data).length) {
+      await this.prisma.employee.update({ where: { id: employeeId }, data });
+      await this.audit.record({ action: 'statutory.updated', entity: 'Employee', entityId: employeeId, meta: { ...(i.panNumber ? { pan: maskPan(i.panNumber) } : {}), ...(i.aadhaarNumber ? { aadhaar: maskAadhaar(i.aadhaarNumber.slice(-4)) } : {}) } });
+      if (i.panNumber) done.push('panNumber');
+      if (i.aadhaarNumber) done.push('aadhaarNumber');
+    }
+    for (const [key, docType, title] of ID_CARD_SIDES) {
+      const fileId = i[key];
+      if (!fileId) continue;
+      const current = await this.prisma.employeeDocument.findFirst({ where: { employeeId, docType, isCurrent: true, deletedAt: null }, select: { fileId: true } });
+      if (current?.fileId === fileId) continue;
+      await this.vault.add(employeeId, { docType, fileId, title, source: 'HR_UPLOAD' });
+      done.push(key);
+    }
+    return done;
   }
 
   async updateSelf(dto: UpdateSelfInput) {

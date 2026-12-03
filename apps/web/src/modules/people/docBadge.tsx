@@ -32,6 +32,8 @@ const V = (code: string, c1: string, c2: string, glyph: Glyph): Visual => ({ cod
 const VISUALS: Record<string, Visual> = {
   AADHAAR: V('AADHAAR', '#f97316', '#15803d', G.fingerprint),
   PAN: V('PAN', '#1d4ed8', '#0ea5e9', G.card),
+  AADHAAR_BACK: V('AADHAAR', '#f97316', '#15803d', G.fingerprint),
+  PAN_BACK: V('PAN', '#1d4ed8', '#0ea5e9', G.card),
   PASSPORT: V('PASSPORT', '#1e3a8a', '#312e81', G.passport),
   MARKSHEET_10: V('10TH', '#0891b2', '#0e7490', G.sheet),
   MARKSHEET_12: V('12TH', '#0e7490', '#155e75', G.sheet),

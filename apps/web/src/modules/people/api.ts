@@ -133,6 +133,7 @@ export const peopleApi = {
   updateEmployee: (id: string, b: UpdateEmployeeInput) => patch<unknown>(`/employees/${id}`, b),
   updateSelf: (b: UpdateSelfInput) => patch<unknown>('/employees/me', b),
   resendInvite: (id: string) => post<{ inviteSent: boolean }>(`/employees/${id}/invite`),
+  changeOfficialEmail: (id: string, email: string) => post<{ ok: boolean; officialEmail: string; loginChanged: boolean; inviteSent: boolean }>(`/employees/${id}/official-email`, { email }),
   startExit: (id: string, b: StartExitInput) => post<unknown>(`/employees/${id}/exit`, b),
   exitCase: (id: string) => get<ExitCaseDto | null>(`/employees/${id}/exit`),
   updateChecklist: (id: string, key: string, status: 'PENDING' | 'DONE' | 'NA', note?: string | null) => put<unknown>(`/employees/${id}/exit/checklist/${key}`, { status, note }),
