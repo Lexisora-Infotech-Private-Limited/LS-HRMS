@@ -1,8 +1,11 @@
-// Generates build/icon.ico (16–256 px) for electron-builder / NSIS from the same drawing
-// the app uses for its tray and window icons (src/main/windows/icons.ts): the Classical
-// accent-outlined square with a clock hand. Pure Node — no image tooling needed.
+// Generates build/icon.ico (16–256 px, Windows) and build/icon.png (512 px, Linux) for
+// electron-builder / NSIS from the same drawing the app uses for its tray and window icons
+// (src/main/windows/icons.ts): the Classical accent-outlined square with a clock hand.
+// Pure Node — no image tooling needed. (macOS needs a .icns, not generated here — electron-builder
+// falls back to its own default icon for `dist:mac` until one is added.)
 //
-//   node scripts/make-icon.mjs      (run automatically by `pnpm dist:win`)
+//   node scripts/make-icon.mjs      (run automatically by `pnpm dist:win` / `dist:linux`)
+import { deflateSync } from 'node:zlib';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -84,3 +87,47 @@ const out = join(dirname(fileURLToPath(import.meta.url)), '..', 'build', 'icon.i
 mkdirSync(dirname(out), { recursive: true });
 writeFileSync(out, Buffer.concat([dir, ...images]));
 console.log(`Wrote ${out} (${sizes.join(', ')} px)`);
+
+/** Minimal 8-bit RGBA PNG encoder (one IHDR + one IDAT, filter type 0 per row) — no dependencies. */
+function crc32(buf) {
+  let c = ~0;
+  for (const b of buf) {
+    c ^= b;
+    for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0xedb88320 : c >>> 1;
+  }
+  return ~c >>> 0;
+}
+function chunk(type, data) {
+  const typeBuf = Buffer.from(type, 'ascii');
+  const len = Buffer.alloc(4);
+  len.writeUInt32BE(data.length, 0);
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(Buffer.concat([typeBuf, data])), 0);
+  return Buffer.concat([len, typeBuf, data, crc]);
+}
+function png(size, bgra) {
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(size, 0);
+  ihdr.writeUInt32BE(size, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 6; // color type: RGBA
+  const raw = Buffer.alloc(size * (1 + size * 4));
+  for (let y = 0; y < size; y++) {
+    const rowStart = y * (1 + size * 4);
+    raw[rowStart] = 0; // filter: none
+    for (let x = 0; x < size; x++) {
+      const si = (y * size + x) * 4;
+      const di = rowStart + 1 + x * 4;
+      raw[di] = bgra[si + 2]; // R
+      raw[di + 1] = bgra[si + 1]; // G
+      raw[di + 2] = bgra[si]; // B
+      raw[di + 3] = bgra[si + 3]; // A
+    }
+  }
+  const signature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  return Buffer.concat([signature, chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
+
+const pngOut = join(dirname(fileURLToPath(import.meta.url)), '..', 'build', 'icon.png');
+writeFileSync(pngOut, png(512, draw(512)));
+console.log(`Wrote ${pngOut} (512 px)`);

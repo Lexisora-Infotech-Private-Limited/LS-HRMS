@@ -1,7 +1,9 @@
 /**
- * electron-builder configuration for the Windows NSIS installer.
+ * electron-builder configuration for all three desktop installers.
  *
- *   pnpm --filter @lexisora/tracker dist:win
+ *   pnpm --filter @lexisora/tracker dist:win     Windows NSIS installer (buildable on any OS)
+ *   pnpm --filter @lexisora/tracker dist:linux   Linux AppImage (buildable on any OS)
+ *   pnpm --filter @lexisora/tracker dist:mac     macOS .dmg (electron-builder requires building this on macOS)
  *
  * Environment (all optional):
  *   LEXISORA_UPDATE_URL   generic auto-update feed (e.g. https://lexisora.hrms.app/api/v1/tracker/updates/win32-x64/stable)
@@ -50,6 +52,22 @@ const config = {
     // Keep the encrypted offline queue on uninstall so unsynced time survives a reinstall.
     deleteAppDataOnUninstall: false,
     artifactName: 'Lexisora-Tracker-Setup-${version}-${arch}.${ext}',
+  },
+  linux: {
+    // ${arch} resolves to "x86_64" here (electron-builder's Linux packaging convention), not "x64" —
+    // the release endpoint and publish script both expect that exact name.
+    target: [{ target: 'AppImage', arch: ['x64'] }],
+    icon: 'build/icon.png',
+    category: 'Utility',
+    executableName: 'lexisora-tracker',
+    artifactName: 'Lexisora-Tracker-${version}-${arch}.${ext}',
+  },
+  mac: {
+    target: [{ target: 'dmg', arch: ['x64', 'arm64'] }],
+    category: 'public.app-category.productivity',
+    artifactName: 'Lexisora-Tracker-${version}-${arch}.${ext}',
+    hardenedRuntime: true,
+    gatekeeperAssess: false,
   },
   publish: process.env.LEXISORA_UPDATE_URL
     ? [{ provider: 'generic', url: process.env.LEXISORA_UPDATE_URL, channel: 'latest' }]
