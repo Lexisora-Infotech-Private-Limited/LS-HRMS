@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import type { RegularizationRow } from '@lexisora/shared';
-import { ConfirmDialog, Empty, ErrorBlock, Loading, Modal, Pills, Tag, toneFor } from '@/components/ui';
-import { IconTile } from '@/components/icons';
+import { ConfirmDialog, ErrorBlock, Loading, Modal, Tag, toneFor } from '@/components/ui';
+import { Icon, IconTile, type IconName } from '@/components/icons';
+import { RC_DLG, RcAvatar, RcDlgTitle, RcEmpty, RcSeg, type RcTone } from '@/modules/people/recruit-ui';
+import { HrIc, HrPill } from './HrKit';
 import { fileUrl, post } from '@/lib/api';
 import { useAction } from '@/lib/query';
 import { stamp, tk, useMyRegs, useRegs } from '../api';
@@ -22,15 +24,19 @@ export function CorrectionsPanel() {
   const [deciding, setDeciding] = useState<{ row: RegularizationRow; action: 'approve' | 'reject' } | null>(null);
 
   return (
-    <div className="time-panel">
-      <div className="row-between">
-        <span className="faint" style={{ fontSize: 13 }}>Missed punches, wrong times and late-mark excuses. Approving rewrites the day's punches and recomputes attendance.</span>
-        <Pills<Status>
+    <div className="time-panel hr-corr-panel">
+      <div className="hr-corr-head">
+        <span className="hr-corr-intro">
+          <HrIc icon="calendarCheck" tone="blue" size={40} solid />
+          <span>Missed punches, wrong times and late-mark excuses. Approving rewrites the day's punches and recomputes attendance.</span>
+        </span>
+        <RcSeg<Status>
+          label="Status"
           options={[
-            { value: 'PENDING', label: 'Waiting' },
-            { value: 'APPROVED', label: 'Approved' },
-            { value: 'REJECTED', label: 'Rejected' },
-            { value: 'ALL', label: 'All' },
+            { value: 'PENDING', label: 'Waiting', icon: 'hourglass' },
+            { value: 'APPROVED', label: 'Approved', icon: 'checkCircle' },
+            { value: 'REJECTED', label: 'Rejected', icon: 'xCircle' },
+            { value: 'ALL', label: 'All', icon: 'layers' },
           ]}
           value={status}
           onChange={setStatus}
@@ -38,54 +44,99 @@ export function CorrectionsPanel() {
       </div>
       {q.isLoading && <Loading />}
       {q.isError && <ErrorBlock error={q.error} retry={() => void q.refetch()} />}
-      {q.data && !q.data.length && <Empty>{status === 'PENDING' ? 'No correction requests waiting for you.' : 'No correction requests here.'}</Empty>}
-      <div>
-        {q.data?.map((r) => (
-          <div key={r.id} className="time-reg-row">
-            <div className="stack" style={{ gap: 3 }}>
-              <div className="row" style={{ gap: 10 }}>
-                <span className="nm">{r.employeeName}</span>
-                <Tag tone={toneFor(r.status)}>{STATUS_LABEL[r.status] ?? r.status}</Tag>
-                {r.devicePunchesNow && <Tag tone="outline" title="A biometric or desktop punch for this day arrived after the request was made">Device punches now exist</Tag>}
-                {r.status === 'PENDING' && r.periodLocked && <Tag tone="neutral">{monthName(r.date)} locked</Tag>}
+      {q.data && !q.data.length && (
+        <RcEmpty icon={status === 'PENDING' ? 'checkCircle' : 'calendarCheck'} title={status === 'PENDING' ? 'All clear' : 'Nothing here'}>
+          {status === 'PENDING' ? 'No correction requests waiting for you.' : 'No correction requests here.'}
+        </RcEmpty>
+      )}
+      <div className="hr-corr-list">
+        {q.data?.map((r) => {
+          const k = KIND[r.type] ?? KIND_OTHER;
+          const st = STATUS_TONE[r.status] ?? 'slate';
+          return (
+            <div key={r.id} className={`hr-corr t-${k.tone}${r.status === 'PENDING' ? ' pending' : ''}`}>
+              <div className="hr-corr-main">
+                <div className="hr-corr-top">
+                  <span className="hr-corr-who">
+                    <RcAvatar name={r.employeeName} size={42} />
+                    <span className="hr-corr-name">
+                      <b>{r.employeeName}</b>
+                      <small><Icon name="calendar" size={12} />{r.dateLabel}</small>
+                    </span>
+                  </span>
+                  <span className="hr-corr-tags">
+                    <HrPill tone={st} dot>{STATUS_LABEL[r.status] ?? r.status}</HrPill>
+                    {r.devicePunchesNow && <HrPill tone="amber" icon="monitor" title="A biometric or desktop punch for this day arrived after the request was made">Device punches now exist</HrPill>}
+                    {r.status === 'PENDING' && r.periodLocked && <HrPill tone="slate" icon="lock">{monthName(r.date)} locked</HrPill>}
+                  </span>
+                </div>
+                <div className="hr-corr-meta">
+                  <span className={`hr-kind t-${k.tone}`}><Icon name={k.icon} size={13} />{r.typeLabel}</span>
+                  {(r.requestedIn || r.requestedOut) && (
+                    <span className="hr-corr-times">
+                      <span className="lbl">corrected</span>
+                      <span className="in"><Icon name="login" size={12} />in {r.requestedIn ?? '—'}</span>
+                      <span className="out"><Icon name="logout" size={12} />out {r.requestedOut ?? '—'}</span>
+                    </span>
+                  )}
+                  {r.status === 'PENDING' && (r.recordedIn || r.recordedOut) && (
+                    <span className="hr-corr-times was">
+                      <span className="lbl">recorded</span>
+                      <span>in {r.recordedIn ?? '—'}</span>
+                      <span>out {r.recordedOut ?? '—'}</span>
+                    </span>
+                  )}
+                </div>
+                <blockquote className="hr-quote">“{r.reason}”</blockquote>
+                <div className="hr-corr-foot">
+                  {r.attachmentFileId && (
+                    <a className="hr-attach" href={fileUrl(r.attachmentFileId)} target="_blank" rel="noreferrer">
+                      <Icon name="paperclip" size={13} />
+                      View attachment
+                    </a>
+                  )}
+                  <span>
+                    Requested {stamp(r.createdAt)} · approver {r.approverName ?? 'HR'}
+                    {r.decidedByName && ` · ${STATUS_LABEL[r.status]?.toLowerCase() ?? 'decided'} by ${r.decidedByName}`}
+                    {r.decisionComment && ` · “${r.decisionComment}”`}
+                  </span>
+                </div>
               </div>
-              <div>
-                {r.dateLabel} · {r.typeLabel}
-                {(r.requestedIn || r.requestedOut) && <span className="faint"> · corrected in {r.requestedIn ?? '—'} · out {r.requestedOut ?? '—'}</span>}
-                {r.status === 'PENDING' && (r.recordedIn || r.recordedOut) && <span className="faint"> · recorded in {r.recordedIn ?? '—'} · out {r.recordedOut ?? '—'}</span>}
-              </div>
-              <div className="muted">“{r.reason}”</div>
-              {r.attachmentFileId && (
-                <a className="faint" style={{ fontSize: 12 }} href={fileUrl(r.attachmentFileId)} target="_blank" rel="noreferrer">
-                  View attachment
-                </a>
+              {r.status === 'PENDING' && (
+                <div className="hr-corr-acts">
+                  <button className="btn btn-sm hr-btn-reject" onClick={() => setDeciding({ row: r, action: 'reject' })}>
+                    <Icon name="x" size={14} />
+                    Reject
+                  </button>
+                  <button
+                    className="btn btn-sm hr-btn-approve"
+                    disabled={r.periodLocked}
+                    title={r.periodLocked ? `${monthName(r.date)} is locked · reject it, or ask HR to unlock the month in Period locks` : undefined}
+                    onClick={() => setDeciding({ row: r, action: 'approve' })}
+                  >
+                    <Icon name="check" size={14} />
+                    Approve
+                  </button>
+                </div>
               )}
-              <div className="faint" style={{ fontSize: 12 }}>
-                Requested {stamp(r.createdAt)} · approver {r.approverName ?? 'HR'}
-                {r.decidedByName && ` · ${STATUS_LABEL[r.status]?.toLowerCase() ?? 'decided'} by ${r.decidedByName}`}
-                {r.decisionComment && ` · “${r.decisionComment}”`}
-              </div>
             </div>
-            {r.status === 'PENDING' && (
-              <div className="row" style={{ gap: 6, alignSelf: 'center' }}>
-                <button className="btn btn-secondary btn-sm" onClick={() => setDeciding({ row: r, action: 'reject' })}>Reject</button>
-                <button
-                  className="btn btn-primary btn-sm"
-                  disabled={r.periodLocked}
-                  title={r.periodLocked ? `${monthName(r.date)} is locked · reject it, or ask HR to unlock the month in Period locks` : undefined}
-                  onClick={() => setDeciding({ row: r, action: 'approve' })}
-                >
-                  Approve
-                </button>
-              </div>
-            )}
-          </div>
-        ))}
+          );
+        })}
       </div>
       {deciding && <DecisionDialog row={deciding.row} action={deciding.action} onClose={() => setDeciding(null)} />}
     </div>
   );
 }
+
+const KIND: Record<string, { icon: IconName; tone: RcTone }> = {
+  MISSED_PUNCH: { icon: 'alert', tone: 'amber' },
+  WRONG_TIME: { icon: 'clock', tone: 'blue' },
+  WFH_FORGOT: { icon: 'laptop', tone: 'teal' },
+  ON_DUTY: { icon: 'briefcase', tone: 'violet' },
+  LATE_EXCUSE: { icon: 'hourglass', tone: 'red' },
+};
+const KIND_OTHER: { icon: IconName; tone: RcTone } = { icon: 'pen', tone: 'slate' };
+const STATUS_TONE: Record<string, RcTone> = { PENDING: 'amber', APPROVED: 'green', REJECTED: 'red', CANCELLED: 'slate' };
 
 function DecisionDialog({ row, action, onClose }: { row: RegularizationRow; action: 'approve' | 'reject'; onClose: () => void }) {
   const [comment, setComment] = useState('');
@@ -98,7 +149,8 @@ function DecisionDialog({ row, action, onClose }: { row: RegularizationRow; acti
   const valid = approve || comment.trim().length >= 5;
   return (
     <Modal
-      title={`${approve ? 'Approve' : 'Reject'} correction · ${row.employeeName}`}
+      className={RC_DLG}
+      title={<RcDlgTitle icon={approve ? 'checkCircle' : 'xCircle'} sub={`${row.dateLabel} · ${row.typeLabel}`}>{`${approve ? 'Approve' : 'Reject'} correction · ${row.employeeName}`}</RcDlgTitle>}
       onClose={onClose}
       actions={
         <>
@@ -110,11 +162,11 @@ function DecisionDialog({ row, action, onClose }: { row: RegularizationRow; acti
       }
     >
       <div className="stack" style={{ gap: 10 }}>
-        <div className="note">
+        <div className="note hr-dlg-note">
           {row.dateLabel} · {row.typeLabel}
           {(row.requestedIn || row.requestedOut) && ` · in ${row.requestedIn ?? '—'} · out ${row.requestedOut ?? '—'}`}
           {(row.recordedIn || row.recordedOut) && <div className="faint" style={{ marginTop: 4 }}>Recorded now: in {row.recordedIn ?? '—'} · out {row.recordedOut ?? '—'}</div>}
-          <div className="muted" style={{ marginTop: 4 }}>“{row.reason}”</div>
+          <blockquote className="hr-quote" style={{ marginTop: 8 }}>“{row.reason}”</blockquote>
         </div>
         {approve && row.type === 'LATE_EXCUSE' && <div className="faint" style={{ fontSize: 12.5 }}>The late mark is removed; a half day booked for this late arrival is given back automatically.</div>}
         {approve && row.type !== 'LATE_EXCUSE' && <div className="faint" style={{ fontSize: 12.5 }}>The day's existing punches are superseded by the corrected times (source: Regularization).</div>}

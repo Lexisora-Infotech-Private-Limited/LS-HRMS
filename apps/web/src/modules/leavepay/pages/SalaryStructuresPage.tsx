@@ -16,10 +16,12 @@ import {
 } from '@lexisora/shared';
 import { useMe } from '@/lib/auth';
 import { useAction } from '@/lib/query';
-import { DataTable, type Column } from '@/components/table';
-import { ConfirmDialog, ErrorBlock, Modal, PageHeader, Tag } from '@/components/ui';
+import { ConfirmDialog, ErrorBlock, Loading, Modal } from '@/components/ui';
+import { Icon } from '@/components/icons';
+import { RC_DLG, RcDlgTitle, RcEmpty, RcFigure, RcHero } from '@/modules/people/recruit-ui';
 import { lpApi, lpKeys } from '../api';
 import '../leavepay.css';
+import '../hr-finance.css';
 
 const EMP_TYPES = ['FULL_TIME', 'CONTRACT', 'INTERN'] as const;
 const digits = (v: string) => v.replace(/\D/g, '');
@@ -45,12 +47,15 @@ function rangeText(t: Pick<SalaryTemplateRow, 'minCtcPaise' | 'maxCtcPaise'>) {
   return `${formatINR(lo)} – ${formatINR(hi - 100)}`;
 }
 
+/** Each line as a chip: its name, how it is worked out, and whether it is an earning or a company deduction. */
 function summarise(lines: SalaryTemplateLine[]) {
   const name = (code?: string) => lines.find((l) => l.componentCode === code)?.label ?? code ?? '';
-  return lines.map((l) => {
-    const how = l.calc === 'PERCENT_OF_GROSS' ? `${l.value}%` : l.calc === 'PERCENT_OF_COMPONENT' ? `${l.value}% of ${name(l.base)}` : l.calc === 'FIXED' ? `₹${l.value}` : 'balance';
-    return `${l.kind === 'DEDUCTION' ? '− ' : ''}${l.label} ${how}`;
-  });
+  return lines.map((l) => ({
+    code: l.componentCode,
+    label: l.label,
+    deduction: l.kind === 'DEDUCTION',
+    how: l.calc === 'PERCENT_OF_GROSS' ? `${l.value}%` : l.calc === 'PERCENT_OF_COMPONENT' ? `${l.value}% of ${name(l.base)}` : l.calc === 'FIXED' ? `₹${l.value}` : 'balance',
+  }));
 }
 
 /** Salary structures (Admin/CEO and HR): how an annual CTC splits into earnings and company deductions, per CTC range. */
@@ -71,54 +76,129 @@ export default function SalaryStructuresPage() {
     const id = v.structures.find((x) => x.id === structureId)?.templateId;
     return v.templates.find((t) => t.id === id) ?? v.templates.find((t) => t.isDefault) ?? null;
   };
-  const cols: Column<SalaryTemplateRow>[] = [
-    { key: 'n', header: 'Structure', render: (t) => <div>{t.name} {t.isDefault && <Tag tone="accent">Default</Tag>} {!t.active && <Tag>Inactive</Tag>}<div className="faint" style={{ fontSize: 11.5 }}>Payslip layout: {layoutOf(t.id)?.name ?? '—'}</div></div> },
-    {
-      key: 'a',
-      header: 'Applies to',
-      render: (t) => (
-        <div>
-          <div>{rangeText(t)}</div>
-          <div className="faint" style={{ fontSize: 11.5 }}>{t.employmentTypes.length ? t.employmentTypes.map((e) => EMPLOYMENT_TYPE_LABEL[e] ?? e).join(', ') : 'All employee types'}</div>
-        </div>
-      ),
-    },
-    { key: 'c', header: 'Components', render: (t) => <span className="faint" style={{ fontSize: 12.5 }}>{[...summarise(t.lines), `PF ${t.pf.employerPct}% employer / ${t.pf.employeePct}% employee up to ${formatINR(t.pf.wageCeiling * 100)}`, t.esi.enabled ? `ESI ${t.esi.employerPct}% / ${t.esi.employeePct}% up to ${formatINR(t.esi.grossLimit * 100)}` : 'ESI off'].join(' · ')}</span> },
-    { key: 'u', header: 'Last changed', render: (t) => <span className="faint" style={{ fontSize: 12 }}>{t.updatedByName ?? '—'}<br />{t.updatedAt.slice(0, 10)}</span> },
-    {
-      key: 'x',
-      header: '',
-      width: '150px',
-      render: (t) => (
-        <span className="row" style={{ gap: 6, justifyContent: 'flex-end', flexWrap: 'nowrap', whiteSpace: 'nowrap' }}>
-          <button className="btn btn-ghost btn-sm" onClick={() => setEditing(t)}>Edit</button>
-          <button className="btn btn-ghost btn-sm" onClick={() => setRemoving(t)}>Delete</button>
-        </span>
-      ),
-    },
-  ];
+  const activeCount = rows.filter((t) => t.active).length;
+  const defaultRow = rows.find((t) => t.isDefault);
+  const dash = q.data ? undefined : '—';
+
   return (
-    <div data-screen-label="Salary structures" className="stack" style={{ gap: 18 }}>
-      <PageHeader
+    <div data-screen-label="Salary structures" className="stack rc-page em-page hrf-page" style={{ gap: 18 }}>
+      <RcHero
+        icon="layers"
         title="Salary structures"
         sub="How an annual CTC splits into earnings and company deductions, chosen by CTC range."
-        actions={<button className="btn btn-primary" onClick={() => setEditing('new')}>Add structure</button>}
+        actions={
+          <button className="btn rc-btn-glow" onClick={() => setEditing('new')}>
+            <Icon name="plus" size={16} />
+            Add structure
+          </button>
+        }
+        aside={
+          <div className="rc-figs">
+            <RcFigure value={dash ?? rows.length} label="Structures" icon="layers" tone="blue" />
+            <RcFigure value={dash ?? activeCount} label="Active" icon="checkCircle" tone="green" />
+            <RcFigure value={dash ?? rows.length - activeCount} label="Inactive" icon="archive" tone="slate" />
+            <RcFigure value={<span className="hrf-fig-text">{dash ?? defaultRow?.name ?? 'Standard'}</span>} label="Default" icon="star" tone="amber" />
+          </div>
+        }
       />
-      <div className="note" style={{ fontSize: 13 }}>
-        A structure applies to <b>new salary revisions</b> whose annual CTC falls in its range — existing salaries are not changed. PF, ESI, professional tax and income tax
-        always follow the statutory rules; use a structure for your own allowances and company deductions.
+      <div className="hrf-note">
+        <Icon name="alert" size={16} />
+        <span>
+          A structure applies to <b>new salary revisions</b> whose annual CTC falls in its range — existing salaries are not changed. PF, ESI, professional tax and income tax
+          always follow the statutory rules; use a structure for your own allowances and company deductions.
+        </span>
       </div>
       {q.error ? (
         <ErrorBlock error={q.error} retry={() => void q.refetch()} />
+      ) : q.isLoading ? (
+        <Loading />
+      ) : !rows.length ? (
+        <RcEmpty icon="layers" title="No custom structure yet.">
+          <span className="stack" style={{ gap: 12, alignItems: 'center' }}>
+            <span>So the <b>built-in Standard</b> applies to every salary: Basic 50% of gross, HRA 50% of Basic, Special allowance = the balance.</span>
+            <button className="btn btn-secondary" onClick={() => setEditing('standard')}>Start from the Standard structure</button>
+          </span>
+        </RcEmpty>
       ) : (
-        <DataTable columns={cols} rows={q.data ? rows : undefined} loading={q.isLoading} rowKey={(t) => t.id} onRowClick={(t) => setEditing(t)} empty="No custom structure yet." />
-      )}
-      {q.data && !rows.length && (
-        <div className="card" style={{ padding: 16 }}>
-          <div className="stack" style={{ gap: 8 }}>
-            <div>No custom structure yet, so the <b>built-in Standard</b> applies to every salary: Basic 50% of gross, HRA 50% of Basic, Special allowance = the balance.</div>
-            <div><button className="btn btn-secondary" onClick={() => setEditing('standard')}>Start from the Standard structure</button></div>
-          </div>
+        <div className="hrf-ss-grid">
+          {rows.map((t) => {
+            const parts = summarise(t.lines);
+            const earnings = parts.filter((p) => !p.deduction);
+            const deductions = parts.filter((p) => p.deduction);
+            return (
+              <article
+                key={t.id}
+                className={`hrf-ss-card${t.active ? '' : ' off'}${t.isDefault ? ' def' : ''}`}
+                role="button"
+                tabIndex={0}
+                onClick={() => setEditing(t)}
+                onKeyDown={(e) => {
+                  if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                    e.preventDefault();
+                    setEditing(t);
+                  }
+                }}
+              >
+                <header className="hrf-ss-head">
+                  <span className="hrf-ss-ic" aria-hidden="true"><Icon name="layers" size={18} /></span>
+                  <div className="hrf-ss-title">
+                    <b>{t.name}</b>
+                    <span className="hrf-ss-tags">
+                      {t.isDefault && <span className="em-status s-other"><i />Default</span>}
+                      {t.active ? <span className="em-status s-active"><i />Active</span> : <span className="em-status s-exited"><i />Inactive</span>}
+                    </span>
+                  </div>
+                </header>
+                <div className="hrf-ss-meta">
+                  <div>
+                    <small>Applies to</small>
+                    <b className="tnum">{rangeText(t)}</b>
+                    <span>{t.employmentTypes.length ? t.employmentTypes.map((e) => EMPLOYMENT_TYPE_LABEL[e] ?? e).join(', ') : 'All employee types'}</span>
+                  </div>
+                  <div>
+                    <small>Payslip layout</small>
+                    <b>{layoutOf(t.id)?.name ?? '—'}</b>
+                  </div>
+                </div>
+                <div className="hrf-ss-comps">
+                  <div className="hrf-ss-group earn">
+                    <small><Icon name="trendingUp" size={13} /> Earnings</small>
+                    <div className="hrf-chips">
+                      {earnings.length ? earnings.map((p) => (
+                        <span key={p.code} className="hrf-chip earn"><span>{p.label}</span><b className="tnum">{p.how}</b></span>
+                      )) : <span className="faint">—</span>}
+                    </div>
+                  </div>
+                  {deductions.length > 0 && (
+                    <div className="hrf-ss-group ded">
+                      <small><Icon name="arrowDown" size={13} /> Company deductions</small>
+                      <div className="hrf-chips">
+                        {deductions.map((p) => (
+                          <span key={p.code} className="hrf-chip ded"><span>− {p.label}</span><b className="tnum">{p.how}</b></span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  <div className="hrf-ss-stat">
+                    <span className="hrf-chip stat"><span>PF</span><b className="tnum">{t.pf.employerPct}% employer / {t.pf.employeePct}% employee up to {formatINR(t.pf.wageCeiling * 100)}</b></span>
+                    <span className={`hrf-chip stat${t.esi.enabled ? '' : ' mute'}`}>
+                      {t.esi.enabled ? <><span>ESI</span><b className="tnum">{t.esi.employerPct}% / {t.esi.employeePct}% up to {formatINR(t.esi.grossLimit * 100)}</b></> : <span>ESI off</span>}
+                    </span>
+                  </div>
+                </div>
+                <footer className="hrf-ss-foot">
+                  <span className="hrf-ss-upd">
+                    <Icon name="history" size={13} />
+                    {t.updatedByName ?? '—'} · <span className="tnum">{t.updatedAt.slice(0, 10)}</span>
+                  </span>
+                  <span className="hrf-ss-acts">
+                    <button className="btn btn-ghost btn-sm" onClick={(e) => { e.stopPropagation(); setEditing(t); }}><Icon name="pen" size={14} /> Edit</button>
+                    <button className="btn btn-ghost btn-sm hrf-danger" onClick={(e) => { e.stopPropagation(); setRemoving(t); }}><Icon name="trash" size={14} /> Delete</button>
+                  </span>
+                </footer>
+              </article>
+            );
+          })}
         </div>
       )}
       {editing && <TemplateEditor row={typeof editing === 'object' ? editing : null} fromStandard={editing === 'standard'} onClose={() => setEditing(null)} />}
@@ -246,9 +326,10 @@ function TemplateEditor({ row, fromStandard, onClose }: { row: SalaryTemplateRow
 
   return (
     <Modal
-      title={row ? `Edit “${row.name}”` : 'Add salary structure'}
+      title={<RcDlgTitle icon="layers" sub="Earnings, company deductions, PF / ESI and a live monthly preview.">{row ? `Edit “${row.name}”` : 'Add salary structure'}</RcDlgTitle>}
       onClose={onClose}
       wide
+      className={`${RC_DLG} hrf-dlg`}
       actions={
         <>
           <button className="btn btn-secondary" onClick={onClose}>Cancel</button>
@@ -308,12 +389,12 @@ function TemplateEditor({ row, fromStandard, onClose }: { row: SalaryTemplateRow
         </div>
 
         <div className="stack" style={{ gap: 8 }}>
-          <div className="kicker">Components</div>
+          <div className="kicker hrf-kicker">Components</div>
           <div className="faint" style={{ fontSize: 12.5 }}>
             Earnings add up to the monthly gross. Company deductions are taken from pay after PF, ESI and tax. Keep exactly one “Balance” earning so the parts add up.
           </div>
           {lines.map((l, i) => (
-            <div key={i} className="st-line">
+            <div key={i} className={`st-line hrf-line ${l.kind === 'DEDUCTION' ? 'ded' : 'earn'}`}>
               <input className="input" aria-label="Component name" value={l.label} maxLength={40} onChange={(e) => rename(i, e.target.value)} placeholder="Component name" />
               <select className="input" aria-label="Type" value={l.kind} onChange={(e) => {
                 const kind = e.target.value as EditorLine['kind'];
@@ -349,7 +430,7 @@ function TemplateEditor({ row, fromStandard, onClose }: { row: SalaryTemplateRow
         ) : (
         <>
         <div className="stack" style={{ gap: 8 }}>
-          <div className="kicker">Provident fund (PF)</div>
+          <div className="kicker hrf-kicker">Provident fund (PF)</div>
           <div className="faint" style={{ fontSize: 12.5 }}>
             PF is added automatically from Basic using these rates. Defaults are the statutory 12% + 12% on a ₹15,000 wage ceiling. To switch PF off for one employee, untick <b>PF applicable</b> in that employee&apos;s salary screen.
           </div>
@@ -371,7 +452,7 @@ function TemplateEditor({ row, fromStandard, onClose }: { row: SalaryTemplateRow
         </div>
 
         <div className="stack" style={{ gap: 8 }}>
-          <div className="kicker">Employees' State Insurance (ESI)</div>
+          <div className="kicker hrf-kicker">Employees' State Insurance (ESI)</div>
           <div className="faint" style={{ fontSize: 12.5 }}>
             ESI is added automatically when the monthly gross is at or below the limit below (employer share is part of the CTC; the employee share is deducted in payroll). Defaults are the statutory 3.25% + 0.75% up to ₹21,000. To override it for one employee, set <b>ESI</b> to Always on or Off in that employee&apos;s salary screen.
           </div>
@@ -403,14 +484,14 @@ function TemplateEditor({ row, fromStandard, onClose }: { row: SalaryTemplateRow
 
         <div className="stack" style={{ gap: 8 }}>
           <div className="row-between">
-            <div className="kicker">Preview</div>
+            <div className="kicker hrf-kicker">Preview</div>
             <div className="row" style={{ gap: 6, alignItems: 'center' }}>
               <label htmlFor="st-sample" className="faint" style={{ fontSize: 12.5 }}>{uk ? 'For an annual salary of' : 'For an annual CTC of'} {currencySymbol()}</label>
               <input id="st-sample" className="input" style={{ width: 130 }} inputMode="numeric" value={sample} onChange={(e) => setSample(digits(e.target.value))} />
             </div>
           </div>
           {preview.data && !problems.length ? (
-            <table className="lp-lines">
+            <table className="lp-lines hrf-preview">
               <thead>
                 <tr><td className="faint">Component</td><td className="num faint">Monthly</td><td className="num faint">Annual</td></tr>
               </thead>
@@ -418,9 +499,9 @@ function TemplateEditor({ row, fromStandard, onClose }: { row: SalaryTemplateRow
                 {preview.data.rows.filter((r) => r.kind !== 'DEDUCTION').map((r) => (
                   <tr key={r.code} className={r.code === 'CTC' ? 'total' : undefined}><td>{r.label}</td><td className="num">{formatINR(r.monthlyPaise)}</td><td className="num">{formatINR(r.annualPaise)}</td></tr>
                 ))}
-                {preview.data.rows.some((r) => r.kind === 'DEDUCTION') && <tr><td colSpan={3} className="faint" style={{ paddingTop: 10 }}>Company deductions (taken from pay)</td></tr>}
+                {preview.data.rows.some((r) => r.kind === 'DEDUCTION') && <tr className="sect"><td colSpan={3} className="faint" style={{ paddingTop: 10 }}>Company deductions (taken from pay)</td></tr>}
                 {preview.data.rows.filter((r) => r.kind === 'DEDUCTION').map((r) => (
-                  <tr key={r.code}><td>− {r.label}</td><td className="num">{formatINR(r.monthlyPaise)}</td><td className="num">{formatINR(r.annualPaise)}</td></tr>
+                  <tr key={r.code} className="ded"><td>− {r.label}</td><td className="num">{formatINR(r.monthlyPaise)}</td><td className="num">{formatINR(r.annualPaise)}</td></tr>
                 ))}
               </tbody>
             </table>

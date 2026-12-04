@@ -45,7 +45,6 @@ export default function ClientsPage() {
     { key: 'r', header: 'Rate / hour', num: true, render: (r) => (r.defaultRatePerHourPaise != null ? formatINR(r.defaultRatePerHourPaise) : '—') },
     { key: 'p', header: 'Projects', num: true, render: (r) => <span className="wk-hours tnum"><b>{r.activeProjects}</b><span className="wk-hours-sep">/</span><span>{r.totalProjects}</span></span> },
     { key: 'st', header: 'Status', render: (r) => <HealthPill kind={r.status === 'ACTIVE' ? 'good' : 'idle'}>{humanize(r.status)}</HealthPill> },
-    { key: 'go', header: '', width: '40px', render: () => <span className="wk-row-go" aria-hidden="true"><Icon name="chevronRight" size={16} /></span> },
   ];
   return (
     <div data-screen-label="Clients" className="stack wk-page" style={{ gap: 20 }}>

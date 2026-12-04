@@ -174,6 +174,41 @@
 .db-icon-btn.danger:hover { background: var(--color-danger-100); color: var(--color-danger); border-color: color-mix(in srgb, var(--color-danger) 25%, transparent); }
 
 /* Approvals (managers) */
+/* Awaiting your approval: a full-width band under the top cards, one tile per queue. */
+.db-top > .db-appr-card { grid-column: 1 / -1; }
+.db-appr-total { position: relative; z-index: 1; font-size: 12.5px; font-weight: 700; color: #fff; padding: 4px 11px; border-radius: 999px; background: rgba(255, 255, 255, 0.2); white-space: nowrap; }
+.db-appr-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+.db-appr-tile {
+  --tc: #2563eb;
+  font: inherit; text-align: left; cursor: pointer; position: relative; overflow: hidden; display: grid; grid-template-columns: auto 1fr; grid-template-areas: 'ic n' 'lb lb' 'go go';
+  align-items: center; gap: 8px 12px; padding: 14px 15px 12px; border-radius: 14px; color: var(--color-text);
+  border: 1px solid color-mix(in srgb, var(--tc) 22%, #fff);
+  background: radial-gradient(circle at 100% 0, color-mix(in srgb, var(--tc) 14%, transparent), transparent 55%), linear-gradient(180deg, #fff, color-mix(in srgb, var(--tc) 4%, #fff));
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 18px -10px color-mix(in srgb, var(--tc) 40%, transparent);
+  transition: transform .15s ease, box-shadow .15s ease, border-color .15s ease;
+}
+.db-appr-tile::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: linear-gradient(180deg, var(--tc), color-mix(in srgb, var(--tc) 25%, transparent)); }
+.db-appr-tile:hover { transform: translateY(-2px); border-color: color-mix(in srgb, var(--tc) 45%, #fff); box-shadow: 0 2px 4px rgba(15, 23, 42, 0.05), 0 16px 28px -12px color-mix(in srgb, var(--tc) 55%, transparent); }
+.db-appr-tile:focus-visible { outline: 2px solid var(--tc); outline-offset: 2px; }
+.db-appr-ic { grid-area: ic; width: 38px; height: 38px; border-radius: 12px; display: grid; place-items: center; color: #fff; background: linear-gradient(135deg, color-mix(in srgb, var(--tc) 80%, #fff), var(--tc)); box-shadow: 0 6px 14px -4px color-mix(in srgb, var(--tc) 60%, transparent); }
+.db-appr-n { grid-area: n; justify-self: end; font-family: var(--font-heading); font-weight: 700; font-size: 34px; line-height: 1; color: color-mix(in srgb, var(--tc) 75%, #0f172a); }
+.db-appr-label { grid-area: lb; font-size: 14px; font-weight: 600; line-height: 1.25; }
+.db-appr-go { grid-area: go; display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; color: color-mix(in srgb, var(--tc) 80%, #0f172a); }
+.db-appr-go .icon { transition: transform .15s ease; }
+.db-appr-tile:hover .db-appr-go .icon { transform: translateX(3px); }
+.db-appr-tile.is-clear { --tc: #94a3b8; box-shadow: none; }
+.db-appr-tile.is-clear .db-appr-ic { background: color-mix(in srgb, var(--tc) 20%, #fff); color: #64748b; box-shadow: none; }
+.db-appr-tile.is-clear .db-appr-n { color: var(--color-neutral-500); }
+.db-appr-tile.t-blue { --tc: #2563eb; }
+.db-appr-tile.t-violet { --tc: #7c3aed; }
+.db-appr-tile.t-amber { --tc: #d97706; }
+.db-appr-tile.t-teal { --tc: #0d9488; }
+.db-appr-tile.t-rose { --tc: #e11d48; }
+.db-appr-tile.t-slate { --tc: #475569; }
+.db-appr-tile.t-green { --tc: #16a34a; }
+@media (prefers-reduced-motion: reduce) { .db-appr-tile, .db-appr-go .icon { transition: none; } .db-appr-tile:hover { transform: none; } }
+@media (max-width: 600px) { .db-appr-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .db-appr-n { font-size: 28px; } }
+
 .db-appr { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--color-neutral-200); cursor: pointer; transition: background-color .15s ease, border-color .15s ease; }
 .db-appr:hover { background: var(--color-accent-100); border-color: var(--color-accent-200); }
 .db-appr b { font-family: var(--font-heading); font-size: 22px; line-height: 1; color: var(--color-accent-700); font-feature-settings: 'tnum'; }

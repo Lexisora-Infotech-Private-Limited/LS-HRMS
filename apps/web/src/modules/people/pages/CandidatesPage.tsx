@@ -22,9 +22,12 @@ import { fileUrl } from '@/lib/api';
 import { useAction } from '@/lib/query';
 import { FormModal, type FieldDef } from '@/components/form';
 import { DataTable, Pager, type Column } from '@/components/table';
-import { ConfirmDialog, ErrorBlock, Loading, Modal, PageHeader, StatusTag, Tabs, Tag, type Tone } from '@/components/ui';
+import { ConfirmDialog, ErrorBlock, Loading, Modal, StatusTag, Tag, type Tone } from '@/components/ui';
+import { Icon, type IconName } from '@/components/icons';
+import { SearchBox } from '@/components/premium';
 import { lookupsFor, peopleApi, peopleKeys, type CandidateTab } from '../api';
 import { HireModal, OfferModal, RejectModal, ScheduleInterviewModal } from '../recruitment';
+import { RC_DLG, RcAvatar, RcDlgTitle, RcEmpty, RcFigure, RcHero, ScoreRing, StageTrack, type RcTone } from '../recruit-ui';
 import '../people.css';
 
 const TAB_LABELS: Record<CandidateTab, string> = { all: 'All', screening: 'Screening', interview: 'Interview', offered: 'Offered', rejected: 'Rejected' };
@@ -56,53 +59,76 @@ export default function CandidatesPage() {
     setParams(p, { replace: true });
   };
 
-  const columns: Column<CandidateRow>[] = [
-    { key: 'n', header: 'Candidate', render: (r) => <div><div>{r.name}</div><div className="pp-sub">{r.email}</div></div> },
-    { key: 'j', header: 'Applied for', render: (r) => r.appliedFor },
-    { key: 's', header: 'Source', render: (r) => r.sourceLabel },
-    { key: 'sc', header: 'Score', render: (r) => <span className="tnum">{scoreText(r.score)}</span> },
-    { key: 'st', header: 'Stage', render: (r) => <Tag tone={stageTone(r.stage)}>{r.stageLabel}</Tag> },
-    {
-      key: 'r',
-      header: 'Resume',
-      render: (r) =>
-        r.resumeFileId ? (
-          <a className="tag tag-neutral" href={fileUrl(r.resumeFileId)} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}>PDF</a>
-        ) : (
-          <span className="faint">—</span>
-        ),
-    },
-  ];
   const jobLabel = jobId ? jobs.data?.jobs?.find((j) => j.value === jobId)?.label : null;
+  const funnel = (['screening', 'interview', 'offered', 'rejected'] as const).map((t) => ({ t, n: c?.[t] ?? 0 }));
+  const funnelTotal = funnel.reduce((s, f) => s + f.n, 0);
 
   return (
-    <div data-screen-label="Candidates & interview vault" className="stack" style={{ gap: 18 }}>
-      <PageHeader
+    <div data-screen-label="Candidates & interview vault" className="stack rc-page" style={{ gap: 18 }}>
+      <RcHero
+        icon="user"
         title="Candidates & interview vault"
         sub="Every applicant with resume, interview scores and final result, kept for future hiring."
         actions={
           canManage && (
             <>
-              <button className="btn btn-secondary" onClick={() => setScheduling(true)}>Schedule interview</button>
-              <button className="btn btn-primary" onClick={() => setAdding(true)}>Add candidate</button>
+              <button className="btn rc-btn-ghost" onClick={() => setScheduling(true)}>
+                <Icon name="calendarPlus" size={16} />
+                Schedule interview
+              </button>
+              <button className="btn rc-btn-glow" onClick={() => setAdding(true)}>
+                <Icon name="userPlus" size={16} />
+                Add candidate
+              </button>
             </>
           )
         }
+        aside={
+          <div className="rc-pipe">
+            <div className="rc-figs">
+              {CANDIDATE_TABS.map((t) => (
+                <RcFigure key={t} value={c ? c[t] : '—'} label={TAB_LABELS[t]} icon={TAB_ICONS[t]} tone={TAB_TONES[t]} on={tab === t} onClick={() => setTab(t)} />
+              ))}
+            </div>
+            {funnelTotal > 0 && (
+              <div className="rc-funnel" aria-hidden="true">
+                {funnel.filter((f) => f.n > 0).map((f) => (
+                  <span key={f.t} className={`rc-funnel-seg t-${TAB_TONES[f.t]}`} style={{ flexGrow: f.n }} title={`${TAB_LABELS[f.t]} · ${f.n}`} />
+                ))}
+              </div>
+            )}
+          </div>
+        }
       />
-      <div className="row-between" style={{ gap: 10 }}>
-        <Tabs<CandidateTab> value={tab} onChange={setTab} tabs={CANDIDATE_TABS.map((t) => ({ value: t, label: `${TAB_LABELS[t]}${c ? ` · ${c[t]}` : ''}` }))} />
-        <input className="input pp-search" placeholder="Search name, email or skill" value={q} onChange={(e) => setQ(e.target.value)} />
+      <div className="rc-toolbar">
+        <SearchBox value={q} onChange={setQ} placeholder="Search name, email or skill" />
+        {jobId && (
+          <span className="rc-jobchip">
+            <Icon name="briefcase" size={14} />
+            {jobLabel ?? 'Selected job'}
+            <button type="button" aria-label="Show all jobs" title="Show all jobs" onClick={() => { const p = new URLSearchParams(params); p.delete('job'); setParams(p); }}>
+              <Icon name="x" size={13} />
+            </button>
+          </span>
+        )}
+        {list.data && (
+          <span className="rc-count">
+            <b className="tnum">{list.data.items.length}</b> {TAB_LABELS[tab].toLowerCase()} {list.data.items.length === 1 ? 'candidate' : 'candidates'}
+          </span>
+        )}
       </div>
-      {jobId && (
-        <div className="row" style={{ gap: 8 }}>
-          <Tag tone="outline">Job: {jobLabel ?? 'selected job'}</Tag>
-          <button className="btn btn-ghost btn-sm" onClick={() => { const p = new URLSearchParams(params); p.delete('job'); setParams(p); }}>Show all jobs</button>
-        </div>
-      )}
       {list.error ? (
         <ErrorBlock error={list.error} retry={() => void list.refetch()} />
+      ) : list.isLoading && !list.data ? (
+        <Loading />
+      ) : !pageItems?.length ? (
+        <RcEmpty icon="search" title={q ? `No candidates match “${q}”` : 'No candidates here yet'}>
+          {q ? 'Try a different name, email or skill.' : 'Candidates you add appear here with their resume, scores and stage.'}
+        </RcEmpty>
       ) : (
-        <DataTable columns={columns} rows={pageItems} loading={list.isLoading} rowKey={(r) => r.applicationId} onRowClick={(r) => setOpen(r.candidateId)} empty={q ? `No candidates match “${q}”.` : 'No candidates in this tab.'} />
+        <div className={`rc-table${list.isFetching ? ' busy' : ''}`}>
+          <DataTable columns={CANDIDATE_COLUMNS} rows={pageItems} rowKey={(r) => r.applicationId} onRowClick={(r) => setOpen(r.candidateId)} mobileCards />
+        </div>
       )}
       {list.data && <Pager page={page} pageSize={pageSize} total={list.data.items.length} onPage={setPage} />}
       {adding && <AddCandidateModal onClose={() => setAdding(false)} onAdded={(id) => setOpen(id)} />}
@@ -111,6 +137,44 @@ export default function CandidatesPage() {
     </div>
   );
 }
+
+const TAB_ICONS: Record<CandidateTab, IconName> = { all: 'users', screening: 'search', interview: 'calendar', offered: 'gift', rejected: 'xCircle' };
+const TAB_TONES: Record<CandidateTab, RcTone> = { all: 'teal', screening: 'amber', interview: 'blue', offered: 'violet', rejected: 'red' };
+const SOURCE_ICONS: Record<string, IconName> = { LINKEDIN: 'link', REFERRAL: 'users', NAUKRI: 'briefcase', CAMPUS: 'graduation', CAREERS_PAGE: 'globe', AGENCY: 'building', WALK_IN: 'mapPin', OTHER: 'tag' };
+
+/** Candidate table: ring avatar, role, source, score ring, stage track, resume. */
+const CANDIDATE_COLUMNS: Column<CandidateRow>[] = [
+  {
+    key: 'n',
+    header: 'Candidate',
+    render: (r) => (
+      <span className="rc-cand-who">
+        <RcAvatar name={r.name} size={38} />
+        <span className="rc-cand-text">
+          <span className="rc-cand-name">{r.name}</span>
+          <span className="rc-cand-mail">{r.email}</span>
+        </span>
+      </span>
+    ),
+  },
+  { key: 'j', header: 'Applied for', render: (r) => <span className="rc-role"><Icon name="briefcase" size={14} />{r.appliedFor}</span> },
+  { key: 's', header: 'Source', render: (r) => <span className="rc-src"><span className="rc-src-ic" aria-hidden="true"><Icon name={SOURCE_ICONS[r.source] ?? 'tag'} size={14} /></span>{r.sourceLabel}</span> },
+  { key: 'sc', header: 'Score', render: (r) => <ScoreRing score={r.score} size={42} /> },
+  { key: 'st', header: 'Stage', render: (r) => <StageTrack stage={r.stage} label={r.stageLabel} /> },
+  {
+    key: 'r',
+    header: 'Resume',
+    render: (r) =>
+      r.resumeFileId ? (
+        <a className="rc-cv" href={fileUrl(r.resumeFileId)} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()} title="Open resume">
+          <Icon name="fileText" size={15} />
+          PDF
+        </a>
+      ) : (
+        <span className="rc-cv none" title="No resume on file">—</span>
+      ),
+  },
+];
 
 /** FORMS.candidate (+ referral, CTC, notice, experience, consent). */
 function AddCandidateModal({ onClose, onAdded }: { onClose: () => void; onAdded: (candidateId: string) => void }) {
@@ -136,7 +200,8 @@ function AddCandidateModal({ onClose, onAdded }: { onClose: () => void; onAdded:
   ];
   return (
     <FormModal
-      title="Add candidate"
+      className={RC_DLG}
+      title={<RcDlgTitle icon="userPlus" sub="Resume, CTC and notice period go into the interview vault">Add candidate</RcDlgTitle>}
       fields={fields}
       wide
       initial={{ source: 'LINKEDIN', consent: true }}
@@ -162,7 +227,8 @@ function CandidateDrawer({ id, onClose }: { id: string; onClose: () => void }) {
 
   return (
     <Modal
-      title={c?.fullName ?? 'Candidate'}
+      className={RC_DLG}
+      title={<RcDlgTitle icon="user" sub={c ? `${c.applications.length} ${c.applications.length === 1 ? 'application' : 'applications'} · ${c.sourceLabel}` : undefined}>{c?.fullName ?? 'Candidate'}</RcDlgTitle>}
       wide
       onClose={onClose}
       actions={
@@ -312,7 +378,8 @@ function ApplyModal({ candidate, onClose }: { candidate: CandidateDetail; onClos
   const options = (lk.data?.jobs ?? []).filter((j) => !taken.has(j.value));
   return (
     <FormModal
-      title={`Consider ${candidate.fullName} for another job`}
+      className={RC_DLG}
+      title={<RcDlgTitle icon="briefcase" sub={candidate.fullName}>Add to another job</RcDlgTitle>}
       fields={[{ name: 'jobId', label: 'Job', type: 'select', span: 2, required: true, options }]}
       submitLabel="Add to job"
       intro={!options.length ? <span className="faint">They have applied for every open job already.</span> : undefined}

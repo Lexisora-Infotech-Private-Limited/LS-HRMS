@@ -88,6 +88,7 @@ export function FormModal({
   intro,
   wide,
   onFieldChange,
+  className,
 }: {
   title: ReactNode;
   fields: FieldDef[];
@@ -99,6 +100,8 @@ export function FormModal({
   wide?: boolean;
   /** Called after a field changes; return values to patch other fields (e.g. reset a dependent dropdown). */
   onFieldChange?: (name: string, value: any, values: FormValues) => FormValues | void;
+  /** Extra class on the dialog (page-specific dialog styling). */
+  className?: string;
 }) {
   const [values, setValues] = useState<FormValues>(() => Object.fromEntries(fields.map((f) => [f.name, initialValue(f, initial)])));
   const [files, setFiles] = useState<Record<string, File | null>>({});
@@ -153,6 +156,7 @@ export function FormModal({
       title={title}
       onClose={onClose}
       wide={wide}
+      className={className}
       actions={
         <>
           <button className="btn btn-secondary" onClick={onClose}>Cancel</button>

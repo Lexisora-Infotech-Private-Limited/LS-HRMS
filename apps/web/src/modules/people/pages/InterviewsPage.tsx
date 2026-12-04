@@ -6,11 +6,12 @@ import { fileUrl } from '@/lib/api';
 import { useMe } from '@/lib/auth';
 import { useAction } from '@/lib/query';
 import { FormModal } from '@/components/form';
-import { DataTable, type Column } from '@/components/table';
-import { ErrorBlock, Loading, Modal, PageHeader, Pills, StatusTag, Tabs, Tag } from '@/components/ui';
+import { ErrorBlock, Loading, Modal, StatusTag, Tag } from '@/components/ui';
+import { Icon, type IconName } from '@/components/icons';
 import { peopleApi, peopleKeys, type InterviewTab } from '../api';
 import { todayKey } from '../components';
 import { PromptModal, ScheduleInterviewModal } from '../recruitment';
+import { RC_DLG, RcAvatar, RcDlgTitle, RcEmpty, RcFigure, RcHero, RcSeg, type RcTone } from '../recruit-ui';
 import '../people.css';
 
 const TAB_LABELS: Record<InterviewTab, string> = { upcoming: 'Upcoming', past: 'Past', all: 'All' };
@@ -46,39 +47,146 @@ export default function InterviewsPage() {
     return [...up, ...past];
   }, [list.data, tab]);
 
-  const columns: Column<InterviewRow>[] = [
-    { key: 'c', header: 'Candidate', render: (r) => <div><div>{r.candidate}</div><div className="pp-sub">{r.jobTitle}</div></div> },
-    { key: 'r', header: 'Round', render: (r) => r.round },
-    { key: 'i', header: 'Interviewer', render: (r) => r.interviewer },
-    { key: 'w', header: 'When', render: (r) => <span className="tnum">{r.when}</span> },
-    { key: 'm', header: 'Mode', render: (r) => r.modeLabel },
-    {
-      key: 'res',
-      header: 'Result',
-      render: (r) => (
-        <span className="row" style={{ gap: 6 }}>
-          <StatusTag status={r.result} label={r.resultLabel} />
-          {r.isPanelist && r.scorecardStatus !== 'SUBMITTED' && r.status !== 'CANCELLED' && new Date(r.startsAt).getTime() < Date.now() && <Tag tone="outline">Scorecard due</Tag>}
-        </span>
-      ),
-    },
-  ];
+  const now = Date.now();
+  const today = istDate(new Date(now).toISOString());
+  const due =rows.filter((r) => scorecardDue(r, now)).length;
+  const selected = rows.filter((r) => r.result === 'SELECTED').length;
+  // Agenda: one block per calendar day (in the tenant's time zone), in the order the rows already have.
+  const days = useMemo(() => {
+    const out: { key: string; items: InterviewRow[] }[] = [];
+    for (const r of rows) {
+      const k = istDate(r.startsAt);
+      const last = out[out.length - 1];
+      if (last && last.key === k) last.items.push(r);
+      else out.push({ key: k, items: [r] });
+    }
+    return out;
+  }, [rows]);
 
   return (
-    <div data-screen-label="Interviews" className="stack" style={{ gap: 18 }}>
-      <PageHeader title="Interviews" sub="Scheduled interview appointments and scorecards." actions={canManage && <button className="btn btn-primary" onClick={() => setScheduling(true)}>Schedule interview</button>} />
-      <div className="row-between" style={{ gap: 10 }}>
-        <Tabs<InterviewTab> value={tab} onChange={setTab} tabs={(['all', 'upcoming', 'past'] as InterviewTab[]).map((t) => ({ value: t, label: `${TAB_LABELS[t]}${c ? ` · ${c[t]}` : ''}` }))} />
-        {canManage && <Pills value={mine} onChange={setMine} options={[{ value: 'all', label: 'All interviews' }, { value: 'mine', label: 'Where I am a panelist' }]} />}
+    <div data-screen-label="Interviews" className="stack rc-page" style={{ gap: 18 }}>
+      <RcHero
+        icon="calendar"
+        title="Interviews"
+        sub="Scheduled interview appointments and scorecards."
+        actions={
+          canManage && (
+            <button className="btn rc-btn-glow" onClick={() => setScheduling(true)}>
+              <Icon name="calendarPlus" size={16} />
+              Schedule interview
+            </button>
+          )
+        }
+        aside={
+          <div className="rc-figs">
+            <RcFigure value={c ? c.upcoming : '—'} label="Upcoming" icon="clock" tone="blue" />
+            <RcFigure value={list.data ? rows.filter((r) => istDate(r.startsAt) === today).length : '—'} label="Today" icon="sun" tone="teal" />
+            <RcFigure value={list.data ? due : '—'} label="Scorecards due" icon="pen" tone="amber" />
+            <RcFigure value={list.data ? selected : '—'} label="Selected" icon="checkCircle" tone="green" />
+          </div>
+        }
+      />
+      <div className="rc-toolbar">
+        <RcSeg<InterviewTab>
+          label="Interviews"
+          value={tab}
+          onChange={setTab}
+          options={(['all', 'upcoming', 'past'] as InterviewTab[]).map((t) => ({ value: t, label: TAB_LABELS[t], count: c?.[t], icon: t === 'upcoming' ? 'clock' : t === 'past' ? 'history' : 'layers' }))}
+        />
+        {canManage && (
+          <RcSeg<'all' | 'mine'>
+            label="Whose interviews"
+            value={mine}
+            onChange={setMine}
+            options={[{ value: 'all', label: 'All interviews', icon: 'users' }, { value: 'mine', label: 'Where I am a panelist', icon: 'user' }]}
+          />
+        )}
       </div>
-      {!canManage && list.data && <div className="faint" style={{ fontSize: 13 }}>You see the interviews where you are on the panel. Open one to read the resume and submit your scorecard.</div>}
+      {!canManage && list.data && (
+        <div className="rc-note">
+          <Icon name="eye" size={15} />
+          You see the interviews where you are on the panel. Open one to read the resume and submit your scorecard.
+        </div>
+      )}
       {list.error ? (
         <ErrorBlock error={list.error} retry={() => void list.refetch()} />
+      ) : list.isLoading && !list.data ? (
+        <Loading />
+      ) : !rows.length ? (
+        <RcEmpty icon="calendar" title={canManage ? 'No interviews here' : 'You have no interviews to take'}>
+          {canManage ? 'Schedule one from a candidate or with the button above.' : 'When you are added to a panel it shows up here.'}
+        </RcEmpty>
       ) : (
-        <DataTable columns={columns} rows={list.data ? rows : undefined} loading={list.isLoading} rowKey={(r) => r.id} onRowClick={(r) => setOpen(r.id)} empty={canManage ? 'No interviews here.' : 'You have no interviews to take.'} />
+        <div className={`rc-agenda${list.isFetching ? ' busy' : ''}`}>
+          {days.map((d) => {
+            const dt = new Date(`${d.key}T00:00:00Z`);
+            const isToday = d.key === today;
+            const isPast = d.key < today;
+            return (
+              <section key={d.key} className={`rc-day${isToday ? ' today' : isPast ? ' past' : ' next'}`}>
+                <div className="rc-day-badge">
+                  <span className="rc-day-dow">{isToday ? 'Today' : dt.toLocaleDateString('en-GB', { weekday: 'short', timeZone: 'UTC' })}</span>
+                  <span className="rc-day-n tnum">{dt.getUTCDate()}</span>
+                  <span className="rc-day-mon">{dt.toLocaleDateString('en-GB', { month: 'short', year: dt.getUTCFullYear() === new Date().getFullYear() ? undefined : 'numeric', timeZone: 'UTC' })}</span>
+                </div>
+                <div className="rc-day-items">
+                  {d.items.map((r) => (
+                    <InterviewSlot key={r.id} r={r} due={scorecardDue(r, now)} onOpen={() => setOpen(r.id)} />
+                  ))}
+                </div>
+              </section>
+            );
+          })}
+        </div>
       )}
       {scheduling && <ScheduleInterviewModal onClose={() => setScheduling(false)} />}
       {openId && <InterviewModal id={openId} onClose={() => setOpen(null)} />}
+    </div>
+  );
+}
+
+const scorecardDue = (r: InterviewRow, now: number) => r.isPanelist && r.scorecardStatus !== 'SUBMITTED' && r.status !== 'CANCELLED' && new Date(r.startsAt).getTime() < now;
+const MODE_ICONS: Record<string, IconName> = { VIDEO: 'video', PHONE: 'phone', IN_OFFICE: 'building' };
+const RESULT_TONE: Record<string, RcTone> = { PENDING: 'amber', SELECTED: 'green', REJECTED: 'red', ON_HOLD: 'violet', CANCELLED: 'slate', NO_SHOW: 'slate' };
+
+/** One interview on the agenda: time, candidate, round, panel, mode and result. */
+function InterviewSlot({ r, due, onOpen }: { r: InterviewRow; due: boolean; onOpen: () => void }) {
+  const tone = r.status === 'CANCELLED' ? 'slate' : RESULT_TONE[r.result] ?? 'slate';
+  return (
+    <div
+      className={`rc-slot t-${tone}${r.status === 'CANCELLED' ? ' cancelled' : ''}`}
+      role="button"
+      tabIndex={0}
+      onClick={onOpen}
+      onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), onOpen())}
+      aria-label={`${r.candidate}, ${r.round}, ${r.when}`}
+    >
+      <span className="rc-slot-time tnum">
+        <Icon name="clock" size={13} />
+        {istTime(r.startsAt)}
+      </span>
+      <span className="rc-cand-who">
+        <RcAvatar name={r.candidate} size={40} />
+        <span className="rc-cand-text">
+          <span className="rc-cand-name">{r.candidate}</span>
+          <span className="rc-cand-mail">{r.jobTitle}</span>
+        </span>
+      </span>
+      <span className="rc-round">{r.round}</span>
+      <span className="rc-slot-meta">
+        <span className="rc-src"><span className="rc-src-ic" aria-hidden="true"><Icon name="user" size={13} /></span>{r.interviewer}</span>
+        <span className="rc-src"><span className="rc-src-ic" aria-hidden="true"><Icon name={MODE_ICONS[r.mode] ?? 'calendar'} size={13} /></span>{r.modeLabel}</span>
+      </span>
+      <span className="rc-slot-end">
+        <span className={`rc-result t-${tone}`}><span className="rc-result-dot" />{r.resultLabel}</span>
+        {due && (
+          <span className="rc-due">
+            <Icon name="pen" size={12} />
+            Scorecard due
+          </span>
+        )}
+        <span className="rc-cand-go" aria-hidden="true"><Icon name="chevronRight" size={16} /></span>
+      </span>
     </div>
   );
 }
@@ -108,7 +216,8 @@ function InterviewModal({ id, onClose }: { id: string; onClose: () => void }) {
 
   return (
     <Modal
-      title={i ? `${i.candidate} · ${i.round}` : 'Interview'}
+      className={RC_DLG}
+      title={<RcDlgTitle icon="calendar" sub={i ? `${i.round} · ${i.jobTitle}` : undefined}>{i ? i.candidate : 'Interview'}</RcDlgTitle>}
       wide
       onClose={onClose}
       actions={
@@ -200,7 +309,8 @@ function InterviewModal({ id, onClose }: { id: string; onClose: () => void }) {
       )}
       {i && dialog === 'reschedule' && (
         <FormModal
-          title="Reschedule interview"
+          className={RC_DLG}
+          title={<RcDlgTitle icon="calendarPlus" sub="The candidate and the panel get the updated invite">Reschedule interview</RcDlgTitle>}
           fields={[
             { name: 'date', label: 'Date', type: 'date', required: true },
             { name: 'time', label: 'Time', type: 'time', required: true },

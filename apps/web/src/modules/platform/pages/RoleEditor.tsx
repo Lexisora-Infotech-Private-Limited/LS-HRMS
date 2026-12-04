@@ -1,5 +1,8 @@
+import type { CSSProperties } from 'react';
 import { PLAN_LABELS, groupBulkKeys, type RoleDto, type RolesResponse } from '@lexisora/shared';
-import { Check, Tag } from '@/components/ui';
+import { Check } from '@/components/ui';
+import { Icon } from '@/components/icons';
+import { hueOf } from '@/components/premium';
 
 type Group = RolesResponse['groups'][number];
 export type RoleEditorAction = 'rename' | 'describe' | 'duplicate' | 'members' | 'delete';
@@ -32,68 +35,76 @@ export function RoleEditor({
   const inCatalogue = groups.reduce((n, g) => n + g.items.filter((i) => held.has(i.key)).length, 0);
   const f = filter.trim().toLowerCase();
 
+  const pct = total ? Math.round((inCatalogue / total) * 100) : 0;
+
   return (
-    <div className="stack" data-role-editor={role.key}>
-      <div className="row-between">
-        <div>
-          <div className="serif" style={{ fontSize: 18 }}>
-            {role.name} {role.isSystem ? <Tag tone="outline">System role</Tag> : <Tag>Custom role</Tag>}
+    <div className="stack" style={{ gap: 14 }} data-role-editor={role.key}>
+      <div className="ro-editor-head" style={{ '--h': hueOf(role.name) } as CSSProperties}>
+        <span className="ro-role-tile lg" aria-hidden="true">{role.shortName.split(/[\s/&·]+/).filter(Boolean).map((p) => p[0]).slice(0, 2).join('').toUpperCase()}</span>
+        <div className="ro-editor-text">
+          <div className="ro-editor-name">
+            {role.name}
+            {role.isSystem ? <span className="ro-kind sys"><Icon name="shield" size={12} />System role</span> : <span className="ro-kind"><Icon name="sparkle" size={12} />Custom role</span>}
+            {role.isMine && <span className="ro-you">You</span>}
           </div>
-          <div className="muted" style={{ fontSize: 13 }}>
-            {role.description ?? (role.isSystem ? 'Seeded with every workspace. It can be renamed and edited, not deleted.' : 'Created in this workspace.')} · {inCatalogue} of {total} permissions ·{' '}
-            {role.memberCount} {role.memberCount === 1 ? 'member' : 'members'}
+          <div className="ro-editor-desc">{role.description ?? (role.isSystem ? 'Seeded with every workspace. It can be renamed and edited, not deleted.' : 'Created in this workspace.')}</div>
+          <div className="ro-editor-stats">
+            <span><Icon name="listChecks" size={13} /><b className="tnum">{inCatalogue}</b> of {total} permissions</span>
+            <span><Icon name="users" size={13} /><b className="tnum">{role.memberCount}</b> {role.memberCount === 1 ? 'member' : 'members'}</span>
+            <span className="ro-bar" aria-hidden="true"><i style={{ width: `${pct}%` }} /></span>
           </div>
         </div>
-        <div className="row" style={{ gap: 6 }}>
-          <button className="btn btn-ghost btn-sm" onClick={() => onAction('rename')}>Rename</button>
-          <button className="btn btn-ghost btn-sm" onClick={() => onAction('describe')}>Description</button>
-          <button className="btn btn-ghost btn-sm" onClick={() => onAction('duplicate')}>Duplicate</button>
-          <button className="btn btn-secondary btn-sm" onClick={() => onAction('members')}>Members · {role.memberCount}</button>
+        <div className="ro-editor-acts">
+          <button className="btn btn-ghost btn-sm ro-act" onClick={() => onAction('rename')}><Icon name="pen" size={14} />Rename</button>
+          <button className="btn btn-ghost btn-sm ro-act" onClick={() => onAction('describe')}><Icon name="fileText" size={14} />Description</button>
+          <button className="btn btn-ghost btn-sm ro-act" onClick={() => onAction('duplicate')}><Icon name="layers" size={14} />Duplicate</button>
+          <button className="btn btn-secondary btn-sm ro-act" onClick={() => onAction('members')}><Icon name="users" size={14} />Members · {role.memberCount}</button>
           {!role.isSystem && role.memberCount === 0 && (
-            <button className="btn btn-ghost btn-sm" onClick={() => onAction('delete')}>Delete</button>
+            <button className="btn btn-ghost btn-sm ro-act ro-act-danger" onClick={() => onAction('delete')}><Icon name="trash" size={14} />Delete</button>
           )}
         </div>
       </div>
 
-      <div className="pf-perm-groups">
+      <div className="pf-perm-groups ro-groups">
         {groups.map((g) => {
           const shown = g.items.filter((i) => !f || i.label.toLowerCase().includes(f) || i.key.includes(f) || g.group.toLowerCase().includes(f));
           if (!shown.length) return null;
           const on = g.items.filter((i) => held.has(i.key)).length;
           const bulk = groupBulkKeys(role, g.items);
           const busy = pending.has(`${role.id}|bulk:${g.group}`);
+          const gp = g.items.length ? Math.round((on / g.items.length) * 100) : 0;
           return (
-            <div className="card pf-perm-card" key={g.group}>
-              <div className="row-between" style={{ gap: 8 }}>
-                <div className="card-kicker">{g.group}</div>
-                <span className="row" style={{ gap: 8 }}>
-                  <span className="faint tnum" style={{ fontSize: 12 }}>
-                    {on}/{g.items.length}
-                  </span>
-                  <button
-                    className="btn btn-ghost btn-sm"
-                    disabled={busy || !bulk.keys.length}
-                    title={!bulk.keys.length ? 'Nothing to change in this group' : undefined}
-                    onClick={() => onGroup(g.group, bulk.keys, !bulk.allOn)}
-                  >
-                    {bulk.allOn ? 'Turn all off' : 'Turn all on'}
-                  </button>
+            <section className="card pf-perm-card ro-gcard" key={g.group}>
+              <header className="ro-gcard-head">
+                <span className="ro-gcard-title">{g.group}</span>
+                <span className={`ro-gcard-n tnum${on === g.items.length ? ' full' : on === 0 ? ' none' : ''}`}>
+                  {on}/{g.items.length}
                 </span>
-              </div>
+                <button
+                  className={`btn btn-sm ro-bulk${bulk.allOn ? ' off' : ''}`}
+                  disabled={busy || !bulk.keys.length}
+                  title={!bulk.keys.length ? 'Nothing to change in this group' : undefined}
+                  onClick={() => onGroup(g.group, bulk.keys, !bulk.allOn)}
+                >
+                  <Icon name={bulk.allOn ? 'xCircle' : 'checkCircle'} size={13} />
+                  {bulk.allOn ? 'Turn all off' : 'Turn all on'}
+                </button>
+              </header>
+              <span className="ro-bar thin" aria-hidden="true"><i style={{ width: `${gp}%` }} /></span>
               {shown.map((i) => {
                 const isOn = held.has(i.key);
                 const selfLock = i.key === 'roles.manage' && role.isMine && isOn;
                 const lockedOff = i.locked && !isOn;
                 return (
-                  <div className="pf-perm-item" key={i.key}>
+                  <div className={`pf-perm-item ro-item${isOn ? ' on' : ''}${lockedOff ? ' locked' : ''}`} key={i.key}>
                     <span title={selfLock ? 'You can’t remove Roles & access from your own role' : lockedOff ? `Needs the ${PLAN_LABELS[i.minPlan ?? 'GROWTH']} plan` : undefined}>
                       <Check checked={isOn} label={i.label} disabled={lockedOff || selfLock || busy || pending.has(`${role.id}|key:${i.key}`)} onChange={(v) => onKey(i.key, v)} />
                     </span>
                     <div className="pf-perm-label">
                       <span>
                         {i.label}
-                        {i.locked && i.minPlan && <span className="pf-lock" style={{ marginLeft: 8 }}>{PLAN_LABELS[i.minPlan]}</span>}
-                        {i.highRisk && <span className="pf-lock" style={{ marginLeft: 8 }} title="Asks for confirmation">High risk</span>}
+                        {i.locked && i.minPlan && <span className="pf-lock ro-plan-tag" style={{ marginLeft: 8 }}><Icon name="lock" size={11} />{PLAN_LABELS[i.minPlan]}</span>}
+                        {i.highRisk && <span className="pf-lock ro-risk" style={{ marginLeft: 8 }} title="Asks for confirmation"><Icon name="alert" size={11} />High risk</span>}
                       </span>
                       <small>
                         <span className="pf-key">{i.key}</span>
@@ -103,7 +114,7 @@ export function RoleEditor({
                   </div>
                 );
               })}
-            </div>
+            </section>
           );
         })}
       </div>

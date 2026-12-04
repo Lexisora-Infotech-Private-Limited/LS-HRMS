@@ -1,0 +1,112 @@
+/* Lexisora support — premium look. Root: .su-page (with rc-page em-page). Dialog: .rc-dlg.su-dlg. */
+.su-page { gap: 18px; }
+
+/* Hero: SLA note under the sub */
+.su-hero-sla {
+  display: flex; align-items: center; gap: 7px; width: fit-content; max-width: 100%; margin-top: 10px; padding: 6px 12px;
+  border-radius: 999px; font-size: 12.5px; line-height: 1.4; color: #dbeafe;
+  background: rgba(255, 255, 255, .08); border: 1px solid rgba(255, 255, 255, .18);
+}
+.su-hero-sla .icon { flex: none; color: #93c5fd; }
+
+/* Toolbar: scope + status toggles */
+.su-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px 14px; flex-wrap: wrap; }
+
+/* Table cells */
+.su-page .su-code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+.su-page .su-subject { font-weight: 600; color: var(--color-text); }
+.su-page .su-tenant .em-person-text b { font-size: 15px; }
+.su-plan {
+  display: inline-block; width: fit-content; margin-top: 3px; padding: 1px 8px; border-radius: 999px;
+  font-size: 11px; font-weight: 700; letter-spacing: .02em; color: #0b47a8; background: #dce9ff; border: 1px solid #c7dafc;
+}
+.su-plan.p-free { color: #475569; background: #eef2f7; border-color: #dbe2ec; }
+.su-plan.p-enterprise { color: #6d28d9; background: #efe7ff; border-color: #ddd0fb; }
+.su-plan.p-internal { color: #0f766e; background: #d3f5ef; border-color: #b4ebe1; }
+
+.su-sev {
+  display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border-radius: 999px;
+  font-size: 12px; font-weight: 700; white-space: nowrap; border: 1px solid transparent;
+}
+.su-sev.v-high { color: #b42318; background: #fee4e2; border-color: #fbcdc9; }
+.su-sev.v-med { color: #b45309; background: #fef3c7; border-color: #fbe3a0; }
+.su-sev.v-low { color: #475569; background: #eef2f7; border-color: #dbe2ec; }
+
+.su-sla {
+  display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border-radius: 10px;
+  font-size: 12px; font-weight: 600; white-space: nowrap; border: 1px solid transparent;
+}
+.su-sla.v-met { color: #15803d; background: #ecfdf3; border-color: #c6f0d5; }
+.su-sla.v-breach { color: #b42318; background: #fee4e2; border-color: #fbcdc9; }
+.su-sla.v-due { color: #0b47a8; background: #fff; border-color: #cfdcf5; }
+
+.su-unassigned, .su-opened { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--color-neutral-600); white-space: nowrap; }
+.su-page .em-status.s-progress, .su-dlg .em-status.s-progress { color: #0f766e; background: #d3f5ef; border-color: #b4ebe1; }
+
+/* Ticket dialog */
+.su-dlg .su-body { gap: 14px; }
+.su-summary {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 12px 14px; border-radius: 14px;
+  background: linear-gradient(180deg, #f6f9ff, #eef4ff); border: 1px solid #dbe7ff;
+}
+.su-chips { display: flex; gap: 8px; flex-wrap: wrap; }
+.su-metas { display: flex; flex-wrap: wrap; gap: 6px 14px; flex: 1 1 240px; }
+.su-meta { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--color-neutral-700); }
+.su-meta .icon { color: var(--color-accent-600); flex: none; }
+.su-status-pick { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; font-size: 12.5px; font-weight: 700; color: #1e2b4a; }
+.su-dlg .su-status-pick .input { min-height: 36px; max-width: 220px; background-color: #fff; }
+
+/* Chat-style thread: tenant on the left, Lexisora on the right */
+.su-thread {
+  display: flex; flex-direction: column; gap: 12px; max-height: 46vh; overflow: auto; padding: 14px;
+  border-radius: 16px; background: linear-gradient(180deg, #fbfcff, #f3f7ff); border: 1px solid #e3ebf8;
+}
+.su-msg { display: flex; align-items: flex-end; gap: 10px; max-width: 86%; }
+.su-msg.from-platform { align-self: flex-end; flex-direction: row-reverse; }
+.su-bubble {
+  min-width: 0; padding: 10px 14px; font-size: 13.5px; line-height: 1.5; white-space: pre-wrap; word-break: break-word;
+  border-radius: 16px 16px 16px 4px; background: #fff; border: 1px solid #dfe7f5; box-shadow: 0 6px 16px -12px rgba(11, 45, 110, .45);
+}
+.su-msg.from-platform .su-bubble {
+  color: #eef3fb; border-radius: 16px 16px 4px 16px; border-color: transparent;
+  background: linear-gradient(135deg, #17398a, #0b1d44); box-shadow: 0 10px 22px -14px rgba(11, 29, 68, .8);
+}
+.su-msg.internal .su-bubble { color: #6b4a00; background: repeating-linear-gradient(135deg, #fffbeb, #fffbeb 10px, #fef6d8 10px, #fef6d8 20px); border: 1px dashed #f2c94c; box-shadow: none; }
+.su-bubble-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 4px; font-size: 11.5px; white-space: normal; color: var(--color-neutral-600); }
+.su-bubble-head b { font-size: 12.5px; color: var(--color-text); }
+.su-bubble-head > span:last-child { margin-left: auto; }
+.su-msg.from-platform .su-bubble-head { color: rgba(226, 234, 246, .7); }
+.su-msg.from-platform .su-bubble-head b { color: #fff; }
+.su-msg.internal .su-bubble-head, .su-msg.internal .su-bubble-head b { color: #8a5a00; }
+.su-int { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 999px; font-weight: 700; background: #fde68a; color: #7a4b00; }
+.su-sys { display: flex; justify-content: center; }
+.su-sys span { padding: 4px 12px; border-radius: 999px; font-size: 11.5px; color: var(--color-neutral-600); background: #e9eef6; }
+
+/* Rating, closed note */
+.su-rate { display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap; padding: 10px 14px; border-radius: 14px; background: #fffbeb; border: 1px solid #fbe3a0; font-size: 13px; font-weight: 600; }
+.su-stars { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.su-stars button {
+  font: inherit; font-size: 12.5px; font-weight: 700; display: inline-flex; align-items: center; gap: 4px; padding: 5px 11px;
+  border-radius: 999px; border: 1px solid #f5d77a; background: #fff; color: #92400e; cursor: pointer; transition: all .15s ease;
+}
+.su-stars button .icon { color: #f59e0b; }
+.su-stars button:hover:not(:disabled) { background: #f59e0b; border-color: #f59e0b; color: #fff; transform: translateY(-1px); }
+.su-stars button:hover:not(:disabled) .icon { color: #fff; }
+.su-rated, .su-closed { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--color-neutral-700); }
+.su-rated .icon { color: #f59e0b; }
+.su-closed { padding: 10px 14px; border-radius: 12px; background: #eef2f7; }
+
+/* Composer */
+.su-composer { display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: 16px; background: #fff; border: 1px solid #dbe7ff; box-shadow: 0 10px 26px -20px rgba(11, 45, 110, .5); }
+.su-composer.internal { border-style: dashed; border-color: #f2c94c; background: #fffdf5; }
+.su-dlg .su-composer textarea.input { min-height: 84px; }
+.su-composer-bar { display: flex; align-items: center; justify-content: flex-end; gap: 10px 14px; flex-wrap: wrap; }
+.su-composer-bar .btn { display: inline-flex; align-items: center; gap: 7px; border-radius: 12px; font-weight: 700; }
+.su-internal { display: inline-flex; align-items: center; gap: 6px; margin-right: auto; font-size: 13px; color: var(--color-neutral-700); cursor: pointer; }
+.su-dlg .dialog-actions .btn { display: inline-flex; align-items: center; gap: 7px; }
+
+@media (max-width: 760px) {
+  .su-toolbar { flex-direction: column; align-items: stretch; }
+  .su-msg { max-width: 100%; }
+  .su-status-pick { margin-left: 0; }
+}

@@ -6,7 +6,7 @@ import { useCan, useMe } from '@/lib/auth';
 import { useAction } from '@/lib/query';
 import { onRealtime } from '@/lib/socket';
 import { ErrorBlock, Loading, Modal, Tag } from '@/components/ui';
-import { Icon, IconTile } from '@/components/icons';
+import { Icon, IconTile, type IconName } from '@/components/icons';
 import { FormModal, type FieldDef } from '@/components/form';
 import { opts, useLookups } from '@/components/lookups';
 import { PunchCard } from '@/modules/time/punch';
@@ -520,27 +520,54 @@ function AllTodosModal({ onClose, onAdd }: { onClose: () => void; onAdd: () => v
 
 // ── Awaiting your approval ─────────────────────────────────────────────────
 
+/** Icon + colour per approval queue (unknown keys fall back to a check). */
+const APPROVAL_LOOK: Record<string, { icon: IconName; tone: string }> = {
+  scorecards: { icon: 'star', tone: 'violet' },
+  appraisals: { icon: 'award', tone: 'amber' },
+  timesheets: { icon: 'clock', tone: 'blue' },
+  regularizations: { icon: 'calendarCheck', tone: 'teal' },
+  'idle-claims': { icon: 'hourglass', tone: 'rose' },
+  helpdesk: { icon: 'lifebuoy', tone: 'slate' },
+  leave: { icon: 'sun', tone: 'green' },
+  documents: { icon: 'fileText', tone: 'blue' },
+};
+
+/** Full-width band: one tile per queue, the busiest lit up; the total and "Review now" sit in the header. */
 function ApprovalsCard({ rows }: { rows: { key: string; label: string; count: number; link: string }[] }) {
   const nav = useNavigate();
   const target = rows.find((r) => r.count > 0) ?? rows[0];
+  const total = rows.reduce((s, r) => s + r.count, 0);
   return (
-    <section className="db-card db-glow">
+    <section className="db-card db-appr-card">
       <div className="db-h">
         <IconTile name="checkCircle" size={32} />
         <h3>Awaiting your approval</h3>
+        <div className="db-h-end">
+          <span className="db-appr-total tnum">{total} pending</span>
+          <button className="db-pill-link" disabled={!target} onClick={() => target && nav(target.link)}>
+            Review now
+            <Icon name="arrowRight" size={13} />
+          </button>
+        </div>
       </div>
-      <div className="stack" style={{ gap: 8 }}>
-        {rows.map((r) => (
-          <div key={r.key} className="db-appr" onClick={() => nav(r.link)}>
-            <span>{r.label}</span>
-            <b>{r.count}</b>
-          </div>
-        ))}
+      <div className="db-appr-grid">
+        {rows.map((r) => {
+          const look = APPROVAL_LOOK[r.key] ?? { icon: 'checkCircle' as IconName, tone: 'blue' };
+          return (
+            <button key={r.key} type="button" className={`db-appr-tile t-${look.tone}${r.count ? '' : ' is-clear'}`} onClick={() => nav(r.link)}>
+              <span className="db-appr-ic" aria-hidden="true">
+                <Icon name={look.icon} size={18} />
+              </span>
+              <span className="db-appr-n tnum">{r.count}</span>
+              <span className="db-appr-label">{r.label}</span>
+              <span className="db-appr-go" aria-hidden="true">
+                {r.count ? 'Review' : 'All clear'}
+                <Icon name="arrowRight" size={13} />
+              </span>
+            </button>
+          );
+        })}
       </div>
-      <button className="btn btn-soft db-wide" disabled={!target} onClick={() => target && nav(target.link)}>
-        <Icon name="arrowRight" size={16} />
-        Review now
-      </button>
     </section>
   );
 }

@@ -64,11 +64,11 @@
 .ptable > :not(table) { margin: 0 4px; }
 
 /* Forms inside dialogs: soft filled inputs with a blue focus halo, bold labels, an upload zone with an icon. */
-.dialog .form-grid { gap: 14px 16px; }
-.dialog .field > label:not(.radio):not(.switch) { font-size: 12.5px; font-weight: 600; color: var(--color-neutral-800); margin-bottom: 6px; }
-.dialog .input { min-height: 42px; border-radius: 10px; background-color: var(--color-neutral-100); border-color: var(--color-neutral-200); transition: background-color .15s ease, border-color .15s ease, box-shadow .15s ease; }
-.dialog .input:hover:not(:disabled) { border-color: var(--color-accent-300); }
-.dialog .input:focus-visible { background-color: var(--color-bg); border-color: var(--color-accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-accent) 12%, transparent); outline: none; }
+.dialog .form-grid { gap: 16px 18px; }
+.dialog .field > label:not(.radio):not(.switch) { font-size: 12.5px; font-weight: 700; color: #1e2b4a; margin-bottom: 7px; }
+.dialog .input { min-height: 44px; border-radius: 12px; background-color: #f4f7fc; border-color: #dfe6f2; transition: background-color .15s ease, border-color .15s ease, box-shadow .15s ease; }
+.dialog .input:hover:not(:disabled) { border-color: #9fc0f5; background-color: #f8fbff; }
+.dialog .input:focus-visible, .dialog .input:focus { background-color: var(--color-bg); border-color: var(--color-accent-500); box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-accent-500) 15%, transparent); outline: none; }
 .dialog textarea.input { min-height: 96px; }
 .dialog .dropzone {
   display: flex; align-items: center; justify-content: center; gap: 10px; padding: 18px 16px; border-radius: 12px; font-size: 13px;
@@ -483,12 +483,74 @@
 .legend i { width: 12px; height: 12px; display: inline-block; }
 
 /* — login split — */
-.login { min-height: 100vh; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); }
+/* Brand tones lifted from the Lexisora Infotech logo (pink ribbon + teal ribbon). */
+.login { --lg-pink: #e9559b; --lg-teal: #2ec4d6; min-height: 100vh; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); }
+/* Left: the app's sidebar blue, logo on a white tile (it has a white ground), pink + teal ribbon waves along the bottom. */
 .login-left {
-  background: var(--color-sidebar-bg); color: var(--color-sidebar-text);
+  position: relative; overflow: hidden; isolation: isolate;
+  background: var(--color-sidebar-bg); color: #eef3fb;
   padding: 56px; display: flex; flex-direction: column; justify-content: space-between; gap: 32px;
 }
-.login-left .kicker { color: var(--color-accent-300); }
-.login-left .muted, .login-left .faint { color: var(--color-sidebar-text-muted); }
-.login-right { display: flex; align-items: center; justify-content: center; padding: 56px; }
-@media (max-width: 860px) { .login { grid-template-columns: 1fr; } .login-left { display: none; } .login-right { padding: 24px 16px; } }
+.lg-ribbons { position: absolute; z-index: -1; pointer-events: none; right: 0; bottom: 0; width: 100%; height: 46%; }
+.login-left .kicker { color: #ff9cc9; letter-spacing: .16em; }
+.lg-brand { display: flex; align-items: center; gap: 16px; }
+.lg-logo-card {
+  display: grid; place-items: center; flex: none; padding: 8px 10px; border-radius: 18px; background: #fff;
+  box-shadow: 0 0 0 6px rgba(255, 255, 255, .07), 0 14px 34px rgba(0, 0, 0, .35);
+}
+.lg-logo-card img { width: 110px; height: auto; display: block; }
+.lg-brand-text { display: flex; flex-direction: column; gap: 3px; }
+.lg-brand-name { font-size: 28px; font-weight: 600; line-height: 1; color: #fff; }
+.lg-hero { display: flex; flex-direction: column; gap: 18px; max-width: 500px; }
+.lg-title { font-size: clamp(38px, 4.2vw, 56px); font-weight: 400; margin: 0; line-height: 1.05; letter-spacing: -.01em; color: #fff; }
+.lg-lede { margin: 0; font-size: 16px; line-height: 1.65; color: rgba(226, 234, 246, .78); text-align: justify; }
+.lg-foot {
+  align-self: flex-start; display: inline-flex; align-items: center; gap: 10px; font-size: 12.5px; color: #eef3fb;
+  padding: 8px 14px; border-radius: 999px; background: rgba(4, 11, 32, .6); border: 1px solid rgba(255, 255, 255, .14);
+  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+}
+.lg-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--lg-teal); box-shadow: 0 0 0 4px color-mix(in srgb, var(--lg-teal) 25%, transparent); }
+
+/* Right: frosted glass card floating over pink, teal and blue colour blobs, logo on top. */
+.login-right {
+  position: relative; display: flex; align-items: center; justify-content: center; padding: 56px;
+  background:
+    radial-gradient(38% 34% at 82% 18%, rgba(233, 85, 155, .55), transparent 70%),
+    radial-gradient(42% 36% at 16% 84%, rgba(46, 196, 214, .6), transparent 70%),
+    radial-gradient(30% 30% at 20% 20%, rgba(11, 71, 168, .25), transparent 70%),
+    #eef2fa;
+}
+.lg-card {
+  width: min(420px, 100%); gap: 15px; padding: 30px 30px 26px; border-radius: 24px;
+  background: rgba(255, 255, 255, .5); border: 1px solid rgba(255, 255, 255, .8);
+  backdrop-filter: blur(20px) saturate(1.3); -webkit-backdrop-filter: blur(20px) saturate(1.3);
+  box-shadow: 0 30px 70px -25px rgba(20, 30, 70, .35), inset 0 1px 0 rgba(255, 255, 255, .9);
+  animation: lg-rise .5s cubic-bezier(.2, .7, .2, 1) both;
+}
+@keyframes lg-rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .lg-card { animation: none; } }
+.lg-card-logo { width: 92px; height: auto; align-self: center; border-radius: 14px; }
+.lg-card-title { margin: 0; font-size: 26px; }
+.lg-card-bar { width: 36px; height: 3px; border-radius: 3px; background: linear-gradient(90deg, var(--lg-teal), var(--lg-pink)); }
+.lg-card .field label { font-weight: 600; font-size: 12.5px; letter-spacing: .02em; }
+.lg-card .field label { color: #51607a; }
+.lg-card .input { height: 44px; border-radius: 11px; padding-left: 14px; background: rgba(255, 255, 255, .72); border-color: rgba(255, 255, 255, .95); transition: border-color .15s ease, box-shadow .15s ease; }
+.lg-card .input:focus { border-color: var(--color-accent-500); box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-accent-500) 16%, transparent); outline: none; }
+.lg-demo .btn { border-radius: 999px; background: rgba(255, 255, 255, .72); border-color: rgba(255, 255, 255, .95); transition: transform .15s ease, border-color .15s ease, color .15s ease; }
+.lg-demo .btn:hover { transform: translateY(-1px); border-color: var(--color-accent-300); color: var(--color-accent-700); }
+.lg-submit {
+  height: 46px; border-radius: 12px; font-weight: 700; letter-spacing: .02em; border: 0;
+  background: linear-gradient(135deg, #1aa6c0, #0b47a8);
+  box-shadow: 0 10px 22px -8px color-mix(in srgb, var(--color-accent-800) 70%, transparent), inset 0 1px 0 rgba(255, 255, 255, .2);
+  transition: transform .15s ease, box-shadow .15s ease, filter .15s ease;
+}
+.lg-submit:hover:not(:disabled) { transform: translateY(-1px); filter: brightness(1.06); box-shadow: 0 14px 28px -8px color-mix(in srgb, var(--color-accent-800) 75%, transparent), inset 0 1px 0 rgba(255, 255, 255, .2); }
+.lg-links a { color: #0b47a8; font-weight: 600; text-decoration: none; }
+.lg-links a:hover { text-decoration: underline; text-underline-offset: 3px; }
+@media (max-width: 1100px) { .login-left, .login-right { padding: 40px; } }
+@media (max-width: 860px) {
+  .login { grid-template-columns: 1fr; }
+  .login-left { display: none; }
+  .login-right { padding: 24px 16px; min-height: 100vh; }
+  .lg-card { padding: 28px 20px 24px; border-radius: 18px; }
+}
