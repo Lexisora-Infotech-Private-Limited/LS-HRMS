@@ -1,4 +1,5 @@
-import { sidebarForeground } from '@lexisora/shared';
+import { isOriginalBrand, sidebarForeground } from '@lexisora/shared';
+import { applyFont } from './fonts';
 
 /**
  * Tenant white-label, applied at runtime exactly like the Branding page preview:
@@ -10,12 +11,12 @@ import { sidebarForeground } from '@lexisora/shared';
  * override, and the app shows its built-in theme from design-system.css.
  */
 
-export function applyBranding(b: { accent: string; accent2: string } | null | undefined) {
+export function applyBranding(b: Brand | null | undefined) {
   rememberBranding(b);
   paint(b);
 }
 
-type Brand = { accent: string; accent2: string };
+type Brand = { accent: string; accent2: string; font?: string | null };
 const STORE_KEY = 'lx.branding';
 const HEX = /^#[0-9a-f]{6}$/i;
 
@@ -26,7 +27,7 @@ const HEX = /^#[0-9a-f]{6}$/i;
  */
 function rememberBranding(b: Brand | null | undefined) {
   try {
-    if (b) localStorage.setItem(STORE_KEY, JSON.stringify({ accent: b.accent, accent2: b.accent2 }));
+    if (b) localStorage.setItem(STORE_KEY, JSON.stringify({ accent: b.accent, accent2: b.accent2, font: b.font ?? null }));
     else localStorage.removeItem(STORE_KEY);
   } catch {}
 }
@@ -37,14 +38,17 @@ export function restoreBranding() {
     const raw = localStorage.getItem(STORE_KEY);
     if (!raw) return;
     const b = JSON.parse(raw) as Partial<Brand>;
-    if (typeof b.accent === 'string' && typeof b.accent2 === 'string' && HEX.test(b.accent) && HEX.test(b.accent2)) paint({ accent: b.accent, accent2: b.accent2 });
+    if (typeof b.accent === 'string' && typeof b.accent2 === 'string' && HEX.test(b.accent) && HEX.test(b.accent2)) paint({ accent: b.accent, accent2: b.accent2, font: typeof b.font === 'string' ? b.font : null });
   } catch {}
 }
 
 function paint(b: Brand | null | undefined) {
   const root = document.documentElement.style;
   for (const k of BRAND_KEYS) root.removeProperty(k);
+  applyFont(b?.font);
   if (!b) return;
+  // "Lexisora original" (or the stock colours) is the built-in theme itself: nothing to override.
+  if (isOriginalBrand(b.accent, b.accent2)) return;
   const a = b.accent;
   root.setProperty('--color-accent', a);
   root.setProperty('--color-accent-2', b.accent2);

@@ -901,7 +901,6 @@ function HrOnboardings({ initialEmployee }: { initialEmployee: string | null }) 
     { key: 'd', header: 'Docs to verify', num: true, render: (r) => (r.docsPending ? <span className="pp-badge">{r.docsPending}</span> : '—') },
     { key: 'b', header: 'Bank', render: (r) => r.bank },
     { key: 's', header: 'Status', render: (r) => <Tag tone={statusTone(r.status)}>{r.statusLabel}</Tag> },
-    { key: 'go', header: '', width: '40px', render: () => <span className="wk-row-go" aria-hidden="true"><Icon name="chevronRight" size={16} /></span> },
   ];
   const qcols: Column<QueueRow>[] = [
     { key: 'e', header: 'Employee', render: (r) => <Person name={r.employee} sub={r.empCode} size={32} /> },

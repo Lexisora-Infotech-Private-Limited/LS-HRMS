@@ -2,7 +2,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { FIN_VOUCHER_SOURCE_LABEL, FIN_VOUCHER_TYPE_LABEL, FIN_VOUCHER_TYPES, formatDate, formatDayMonth, formatINR, formatINRKpi, type FinAccountRow, type LedgerLineRow, type TrialBalanceRow, type VoucherRow, currencySymbol, formatSortCode } from '@lexisora/shared';
-import { ErrorBlock, Kpis, Loading, Modal, PageHeader, Tabs, Tag } from '@/components/ui';
+import { ErrorBlock, Loading, Modal } from '@/components/ui';
+import { Icon, type IconName } from '@/components/icons';
+import { RC_DLG, RcDlgTitle, RcHero, RcSeg } from '@/modules/people/recruit-ui';
 import { DataTable, Pager, type Column } from '@/components/table';
 import { FileDrop, FormModal, type FieldDef } from '@/components/form';
 import { useLookups, opts as lookupOpts } from '@/components/lookups';
@@ -18,6 +20,18 @@ type Tab = 'daybook' | 'income' | 'expenses' | 'hr' | 'trial';
 const TAB_LABEL: Record<Tab, string> = { daybook: 'Day book', income: 'Income', expenses: 'Expenses', hr: 'HR vouchers', trial: 'Trial balance' };
 const PAGE_SIZE = 25;
 const SOURCES = Object.keys(FIN_VOUCHER_SOURCE_LABEL);
+const TAB_ICON: Record<Tab, IconName> = { daybook: 'book', income: 'trendingUp', expenses: 'arrowDown', hr: 'users', trial: 'layers' };
+
+/** Debit in red, credit in green, tabular figures; blank when zero (as `amt`). */
+const Dr = ({ p }: { p: number }) => <span className="hrf-money hrf-dr">{amt(p)}</span>;
+const Cr = ({ p }: { p: number }) => <span className="hrf-money hrf-cr">{amt(p)}</span>;
+/** Debit-positive balance ("₹ 1,200 Dr" / "₹ 450 Cr"), coloured by side. */
+const Bal = ({ p }: { p: number }) => <span className={`hrf-money ${p > 0 ? 'hrf-dr' : p < 0 ? 'hrf-cr' : ''}`}>{drCr(p)}</span>;
+/** Voucher type as a coloured pill. */
+const TypePill = ({ type }: { type: string }) => <span className={`hrf-vt v-${type.toLowerCase()}`}>{FIN_VOUCHER_TYPE_LABEL[type as keyof typeof FIN_VOUCHER_TYPE_LABEL] ?? type}</span>;
+/** Account type (ASSET, INCOME…) as a coloured pill. */
+const AcctPill = ({ type }: { type: string }) => <span className={`hrf-at a-${type.toLowerCase()}`}>{type.charAt(0) + type.slice(1).toLowerCase()}</span>;
+const DateChip = ({ d }: { d: string }) => <span className="hrf-date">{formatDayMonth(d)}</span>;
 
 /** Ledger (GEN.ledger): month KPIs, day book / income / expenses / HR vouchers, trial balance, vouchers. */
 export default function LedgerPage() {
@@ -42,38 +56,54 @@ export default function LedgerPage() {
   const current = month === monthKeyNow();
 
   return (
-    <div data-screen-label="Ledger" className="stack" style={{ gap: 18 }}>
-      <PageHeader
+    <div data-screen-label="Ledger" className="stack rc-page em-page hrf-page hrf-ledger" style={{ gap: 18 }}>
+      <RcHero
+        icon="book"
         title="Ledger"
         sub="Income, expenses and internal HR vouchers in a double-entry ledger."
         actions={
           <>
-            {full && <button className="btn btn-ghost" onClick={() => setLock(true)}>Lock books</button>}
-            {full && <button className="btn btn-secondary" onClick={() => setCoa(true)}>Chart of accounts</button>}
-            {full && gb && <button className="btn btn-ghost" onClick={() => setBank(true)}>Bank details</button>}
-            <button className="btn btn-secondary" onClick={() => exportCsv.mutate(undefined)}>Export CSV</button>
-            <button className="btn btn-primary" onClick={() => setNewVoucher(true)}>New voucher</button>
+            {full && <button className="btn rc-btn-ghost" onClick={() => setLock(true)}><Icon name="lock" size={16} />Lock books</button>}
+            {full && <button className="btn rc-btn-ghost" onClick={() => setCoa(true)}><Icon name="layers" size={16} />Chart of accounts</button>}
+            {full && gb && <button className="btn rc-btn-ghost" onClick={() => setBank(true)}><Icon name="building" size={16} />Bank details</button>}
+            <button className="btn rc-btn-ghost" onClick={() => exportCsv.mutate(undefined)}><Icon name="download" size={16} />Export CSV</button>
+            <button className="btn rc-btn-glow" onClick={() => setNewVoucher(true)}><Icon name="plus" size={16} />New voucher</button>
           </>
         }
+        aside={
+          full ? (
+            <div className="hrf-kpi-wrap">
+              <div className="hrf-kpi-bar">
+                <MonthSelect value={month} onChange={setMonth} label="KPI month" />
+                {k?.booksLockedUpTo && <span className="hrf-lock"><Icon name="lock" size={13} />Books locked up to {formatDate(k.booksLockedUpTo)}</span>}
+              </div>
+              <div className="hrf-kpis">
+                <div className="hrf-kpi t-in">
+                  <span className="hrf-kpi-ic" aria-hidden="true"><Icon name="trendingUp" size={15} /></span>
+                  <span className="hrf-kpi-l">Income ({short || '—'})</span>
+                  <span className="hrf-kpi-v tnum">{k ? formatINRKpi(k.incomePaise) : '—'}</span>
+                  <span className="hrf-kpi-s">{k ? `${k.invoiceCount} ${k.invoiceCount === 1 ? 'invoice' : 'invoices'}` : '\u00a0'}</span>
+                </div>
+                <div className="hrf-kpi t-out">
+                  <span className="hrf-kpi-ic" aria-hidden="true"><Icon name="arrowDown" size={15} /></span>
+                  <span className="hrf-kpi-l">Expenses ({short || '—'})</span>
+                  <span className="hrf-kpi-v tnum">{k ? formatINRKpi(k.expensesPaise) : '—'}</span>
+                  <span className="hrf-kpi-s">{k ? (k.payrollPosted ? 'incl. payroll' : 'payroll not posted yet') : '\u00a0'}</span>
+                </div>
+                <div className={`hrf-kpi t-bal${k && k.balancePaise < 0 ? ' neg' : ''}`}>
+                  <span className="hrf-kpi-ic" aria-hidden="true"><Icon name="wallet" size={15} /></span>
+                  <span className="hrf-kpi-l">Balance</span>
+                  <span className="hrf-kpi-v tnum">{k ? formatINRKpi(k.balancePaise) : '—'}</span>
+                  <span className="hrf-kpi-s">{k ? (current ? 'Current month' : k.monthLabel) : '\u00a0'}</span>
+                </div>
+              </div>
+            </div>
+          ) : undefined
+        }
       />
-      {full && (
-        <div className="stack" style={{ gap: 10 }}>
-          <div className="fin-toolbar">
-            <MonthSelect value={month} onChange={setMonth} label="KPI month" />
-            {k?.booksLockedUpTo && <span className="fin-muted fin-small">Books locked up to {formatDate(k.booksLockedUpTo)}</span>}
-          </div>
-          {k && (
-            <Kpis
-              items={[
-                { label: `Income (${short})`, value: formatINRKpi(k.incomePaise), sub: `${k.invoiceCount} ${k.invoiceCount === 1 ? 'invoice' : 'invoices'}` },
-                { label: `Expenses (${short})`, value: formatINRKpi(k.expensesPaise), sub: k.payrollPosted ? 'incl. payroll' : 'payroll not posted yet' },
-                { label: 'Balance', value: formatINRKpi(k.balancePaise), sub: current ? 'Current month' : k.monthLabel },
-              ]}
-            />
-          )}
-        </div>
-      )}
-      <Tabs<Tab> tabs={tabs.map((t) => ({ value: t, label: TAB_LABEL[t] }))} value={tab} onChange={setTab} />
+      <div className="hrf-tabs">
+        <RcSeg<Tab> label="Ledger views" value={tab} onChange={setTab} options={tabs.map((t) => ({ value: t, label: TAB_LABEL[t], icon: TAB_ICON[t] }))} />
+      </div>
       {tab === 'trial' ? (
         <TrialBalanceTab range={range} setRange={setRange} onOpenAccount={setStatementId} />
       ) : (
@@ -94,11 +124,12 @@ function UkBankDetailsDialog({ onClose }: { onClose: () => void }) {
   const q = useQuery({ queryKey: finKeys.ledgerSettings, queryFn: finApi.ledgerSettings });
   const qc = useQueryClient();
   const { toast } = useToast();
-  if (!q.data) return <Modal title="Bank details" onClose={onClose}>{q.error ? <ErrorBlock error={q.error} /> : <Loading />}</Modal>;
+  if (!q.data) return <Modal title={<RcDlgTitle icon="building">Bank details</RcDlgTitle>} className={RC_DLG} onClose={onClose}>{q.error ? <ErrorBlock error={q.error} /> : <Loading />}</Modal>;
   const b = q.data.bank;
   return (
     <FormModal
-      title="Bank details on invoices"
+      title={<RcDlgTitle icon="building" sub="Sort code and account number printed on invoices.">Bank details on invoices</RcDlgTitle>}
+      className={RC_DLG}
       fields={[
         { name: 'bankName', label: 'Bank', type: 'text', placeholder: 'e.g. Barclays' },
         { name: 'accountName', label: 'Account name', type: 'text' },
@@ -163,34 +194,35 @@ function VoucherListTab({ tab, full, range, setRange, onOpen }: { tab: Exclude<T
   };
 
   const voucherCols: Column<VoucherRow>[] = [
-    { key: 'date', header: 'Date', width: '76px', render: (r) => formatDayMonth(r.date) },
+    { key: 'date', header: 'Date', width: '84px', render: (r) => <DateChip d={r.date} /> },
     {
       key: 'no',
       header: 'Voucher',
       render: (r) => (
-        <span className={r.status === 'REVERSED' ? 'fin-strike' : undefined} title={FIN_VOUCHER_TYPE_LABEL[r.type]}>
-          {r.number}
-          {r.status === 'REVERSED' && <Tag tone="neutral">Reversed</Tag>}
+        <span className="hrf-vno" title={FIN_VOUCHER_TYPE_LABEL[r.type]}>
+          <span className={`em-code${r.status === 'REVERSED' ? ' fin-strike' : ''}`}>{r.number}</span>
+          <TypePill type={r.type} />
+          {r.status === 'REVERSED' && <span className="em-status s-exited"><i />Reversed</span>}
         </span>
       ),
     },
-    { key: 'ledger', header: 'Ledger', render: (r) => r.ledger },
-    { key: 'narration', header: 'Narration', render: (r) => r.narration },
-    { key: 'dr', header: 'Debit', num: true, render: (r) => amt(r.debitPaise) },
-    { key: 'cr', header: 'Credit', num: true, render: (r) => amt(r.creditPaise) },
+    { key: 'ledger', header: 'Ledger', render: (r) => <span className="hrf-acct">{r.ledger}</span> },
+    { key: 'narration', header: 'Narration', render: (r) => <span className="hrf-narr">{r.narration}</span> },
+    { key: 'dr', header: 'Debit', num: true, render: (r) => <Dr p={r.debitPaise} /> },
+    { key: 'cr', header: 'Credit', num: true, render: (r) => <Cr p={r.creditPaise} /> },
   ];
   const lineCols: Column<LedgerLineRow>[] = [
-    { key: 'date', header: 'Date', width: '76px', render: (r) => formatDayMonth(r.date) },
-    { key: 'no', header: 'Voucher', render: (r) => r.number },
-    { key: 'ledger', header: 'Ledger', render: (r) => r.account },
-    { key: 'narration', header: 'Narration', render: (r) => r.narration },
-    { key: 'dr', header: 'Debit', num: true, render: (r) => amt(r.debitPaise) },
-    { key: 'cr', header: 'Credit', num: true, render: (r) => amt(r.creditPaise) },
+    { key: 'date', header: 'Date', width: '84px', render: (r) => <DateChip d={r.date} /> },
+    { key: 'no', header: 'Voucher', render: (r) => <span className="em-code">{r.number}</span> },
+    { key: 'ledger', header: 'Ledger', render: (r) => <span className="hrf-acct">{r.account}</span> },
+    { key: 'narration', header: 'Narration', render: (r) => <span className="hrf-narr">{r.narration}</span> },
+    { key: 'dr', header: 'Debit', num: true, render: (r) => <Dr p={r.debitPaise} /> },
+    { key: 'cr', header: 'Credit', num: true, render: (r) => <Cr p={r.creditPaise} /> },
   ];
   const rows = list.data?.items;
   return (
     <>
-      <div className="fin-toolbar">
+      <div className="fin-toolbar hrf-toolbar">
         <RangeInputs range={range} setRange={(r) => reset(setRange)(r)} />
         {tab === 'daybook' && (
           <>
@@ -217,13 +249,18 @@ function VoucherListTab({ tab, full, range, setRange, onOpen }: { tab: Exclude<T
           </select>
         )}
         <input className="input grow" aria-label="Search vouchers" placeholder="Search voucher no., narration or reference" value={q} onChange={(e) => reset(setQ)(e.target.value)} />
+        {list.data && <span className="rc-count"><b className="tnum">{list.data.total}</b> {lineMode ? 'lines' : 'vouchers'}</span>}
       </div>
       {list.error ? (
         <ErrorBlock error={list.error} retry={() => void list.refetch()} />
       ) : lineMode ? (
-        <DataTable columns={lineCols} rows={rows as LedgerLineRow[] | undefined} rowKey={(r) => r.id} onRowClick={(r) => onOpen(r.voucherId)} loading={list.isLoading} empty={`No ${tab} lines in this range.`} />
+        <div className={`rc-table em-table hrf-table${list.isFetching && !list.isLoading ? ' busy' : ''}`}>
+          <DataTable columns={lineCols} rows={rows as LedgerLineRow[] | undefined} rowKey={(r) => r.id} onRowClick={(r) => onOpen(r.voucherId)} loading={list.isLoading} empty={`No ${tab} lines in this range.`} />
+        </div>
       ) : (
-        <DataTable columns={voucherCols} rows={rows as VoucherRow[] | undefined} rowKey={(r) => r.id} onRowClick={(r) => onOpen(r.id)} loading={list.isLoading} empty={tab === 'hr' ? 'No HR vouchers yet. Raise one with New voucher.' : 'No vouchers in this range.'} />
+        <div className={`rc-table em-table hrf-table${list.isFetching && !list.isLoading ? ' busy' : ''}`}>
+          <DataTable columns={voucherCols} rows={rows as VoucherRow[] | undefined} rowKey={(r) => r.id} onRowClick={(r) => onOpen(r.id)} loading={list.isLoading} empty={tab === 'hr' ? 'No HR vouchers yet. Raise one with New voucher.' : 'No vouchers in this range.'} />
+        </div>
       )}
       {list.data && <Pager page={page} pageSize={PAGE_SIZE} total={list.data.total} onPage={setPage} />}
     </>
@@ -238,24 +275,25 @@ function TrialBalanceTab({ range, setRange, onOpenAccount }: { range: { from: st
   const q = useQuery({ queryKey: finKeys.trial(from, to), queryFn: () => finApi.trialBalance(from, to) });
   const tb = q.data;
   const cols: Column<TrialBalanceRow>[] = [
-    { key: 'code', header: 'Code', width: '70px', render: (r) => r.code },
-    { key: 'name', header: 'Account', render: (r) => r.name },
-    { key: 'type', header: 'Type', render: (r) => r.type.charAt(0) + r.type.slice(1).toLowerCase() },
-    { key: 'open', header: 'Opening', num: true, render: (r) => (r.openingPaise ? drCr(r.openingPaise) : '') },
-    { key: 'dr', header: 'Debit', num: true, render: (r) => amt(r.debitPaise) },
-    { key: 'cr', header: 'Credit', num: true, render: (r) => amt(r.creditPaise) },
-    { key: 'close', header: 'Closing', num: true, render: (r) => drCr(r.closingPaise) },
+    { key: 'code', header: 'Code', width: '80px', render: (r) => <span className="em-code">{r.code}</span> },
+    { key: 'name', header: 'Account', render: (r) => <span className="hrf-acct">{r.name}</span> },
+    { key: 'type', header: 'Type', render: (r) => <AcctPill type={r.type} /> },
+    { key: 'open', header: 'Opening', num: true, render: (r) => (r.openingPaise ? <Bal p={r.openingPaise} /> : '') },
+    { key: 'dr', header: 'Debit', num: true, render: (r) => <Dr p={r.debitPaise} /> },
+    { key: 'cr', header: 'Credit', num: true, render: (r) => <Cr p={r.creditPaise} /> },
+    { key: 'close', header: 'Closing', num: true, render: (r) => <b><Bal p={r.closingPaise} /></b> },
   ];
   return (
     <div className="stack" style={{ gap: 12 }} data-screen-label="Trial balance">
-      <div className="fin-toolbar">
+      <div className="fin-toolbar hrf-toolbar">
         <RangeInputs range={{ from, to }} setRange={setRange} />
         <span className="spacer" />
-        {tb && <Tag tone={tb.balanced ? 'accent' : 'danger'}>{tb.balanced ? 'Balanced · Dr = Cr' : 'Not balanced'}</Tag>}
+        {tb && <span className={`em-status ${tb.balanced ? 's-active' : 's-deleted'}`}><i />{tb.balanced ? 'Balanced · Dr = Cr' : 'Not balanced'}</span>}
       </div>
       {q.error ? (
         <ErrorBlock error={q.error} retry={() => void q.refetch()} />
       ) : (
+        <div className={`rc-table em-table hrf-table hrf-trial${q.isFetching && !q.isLoading ? ' busy' : ''}`}>
         <DataTable
           columns={cols}
           rows={tb?.rows}
@@ -265,18 +303,19 @@ function TrialBalanceTab({ range, setRange, onOpenAccount }: { range: { from: st
           empty="No balances or movements in this range."
           footer={
             tb && (
-              <tr className="fin-total-row">
+              <tr className="fin-total-row hrf-total">
                 <td />
                 <td>Total</td>
                 <td />
                 <td className="num">{formatINR(tb.totals.openingDr)} Dr · {formatINR(tb.totals.openingCr)} Cr</td>
-                <td className="num">{formatINR(tb.totals.debitPaise)}</td>
-                <td className="num">{formatINR(tb.totals.creditPaise)}</td>
+                <td className="num hrf-dr">{formatINR(tb.totals.debitPaise)}</td>
+                <td className="num hrf-cr">{formatINR(tb.totals.creditPaise)}</td>
                 <td className="num">{formatINR(tb.totals.closingDr)} Dr · {formatINR(tb.totals.closingCr)} Cr</td>
               </tr>
             )
           }
         />
+        </div>
       )}
     </div>
   );
@@ -294,17 +333,18 @@ function VoucherDetailModal({ id, full, onClose, onOpen }: { id: string; full: b
   const totalCr = v?.lines.reduce((s, l) => s + l.creditPaise, 0) ?? 0;
   return (
     <>
-      <Modal wide title={v ? `${v.number} · ${FIN_VOUCHER_TYPE_LABEL[v.type]}` : 'Voucher'} onClose={onClose} actions={<button className="btn btn-secondary" onClick={onClose}>Close</button>}>
+      <Modal wide className={`${RC_DLG} hrf-dlg`} title={<RcDlgTitle icon="receipt" sub={v ? formatDate(v.date) : undefined}>{v ? `${v.number} · ${FIN_VOUCHER_TYPE_LABEL[v.type]}` : 'Voucher'}</RcDlgTitle>} onClose={onClose} actions={<button className="btn btn-secondary" onClick={onClose}>Close</button>}>
         {!v ? (
           q.error ? <ErrorBlock error={q.error} retry={() => void q.refetch()} /> : <Loading />
         ) : (
           <div className="stack" style={{ gap: 14 }} data-screen-label="Voucher detail">
-            <div className="row">
-              <Tag tone={v.status === 'REVERSED' ? 'neutral' : 'accent'}>{v.status === 'REVERSED' ? 'Reversed' : 'Posted'}</Tag>
-              {v.isReversal && <Tag tone="outline">Reversal</Tag>}
+            <div className="row" style={{ gap: 8, alignItems: 'center' }}>
+              <span className={`em-status ${v.status === 'REVERSED' ? 's-exited' : 's-active'}`}><i />{v.status === 'REVERSED' ? 'Reversed' : 'Posted'}</span>
+              <TypePill type={v.type} />
+              {v.isReversal && <span className="em-status s-notice"><i />Reversal</span>}
               <span className="fin-muted fin-small">FY {v.fy}</span>
             </div>
-            <div className="fin-kv">
+            <div className="fin-kv hrf-kv">
               <span>Date</span>
               <span>{formatDate(v.date)}</span>
               <span>Narration</span>
@@ -354,7 +394,7 @@ function VoucherDetailModal({ id, full, onClose, onOpen }: { id: string; full: b
               )}
             </div>
             <div style={{ overflowX: 'auto' }}>
-              <table className="fin-lines">
+              <table className="fin-lines hrf-lines">
                 <thead>
                   <tr>
                     <th>Code</th>
@@ -367,26 +407,26 @@ function VoucherDetailModal({ id, full, onClose, onOpen }: { id: string; full: b
                 <tbody>
                   {v.lines.map((l) => (
                     <tr key={l.id}>
-                      <td>{l.accountCode}</td>
+                      <td><span className="em-code">{l.accountCode}</span></td>
                       <td>{l.account}</td>
                       <td className="fin-muted">{l.narration ?? ''}</td>
-                      <td className="num">{amt(l.debitPaise)}</td>
-                      <td className="num">{amt(l.creditPaise)}</td>
+                      <td className="num"><Dr p={l.debitPaise} /></td>
+                      <td className="num"><Cr p={l.creditPaise} /></td>
                     </tr>
                   ))}
                   <tr className="total">
                     <td />
                     <td>Total</td>
                     <td />
-                    <td className="num">{inr2(totalDr)}</td>
-                    <td className="num">{inr2(totalCr)}</td>
+                    <td className="num hrf-dr">{inr2(totalDr)}</td>
+                    <td className="num hrf-cr">{inr2(totalCr)}</td>
                   </tr>
                 </tbody>
               </table>
             </div>
             {full && v.status === 'POSTED' && !v.isReversal && (
               <div className="fin-actions">
-                <button className="btn btn-ghost btn-sm" onClick={() => setReversing(true)}>Reverse voucher</button>
+                <button className="btn btn-ghost btn-sm hrf-danger" onClick={() => setReversing(true)}><Icon name="rotate" size={14} />Reverse voucher</button>
               </div>
             )}
           </div>
@@ -417,17 +457,17 @@ function StatementModal({ accountId, onClose, onOpenVoucher }: { accountId: stri
   const q = useQuery({ queryKey: finKeys.statement(accountId, from, to), queryFn: () => finApi.statement(accountId, from, to) });
   const s = q.data;
   return (
-    <Modal wide title={s ? `${s.account.code} · ${s.account.name}` : 'Account statement'} onClose={onClose} actions={<button className="btn btn-secondary" onClick={onClose}>Close</button>}>
+    <Modal wide className={`${RC_DLG} hrf-dlg`} title={<RcDlgTitle icon="fileText" sub="Account statement">{s ? `${s.account.code} · ${s.account.name}` : 'Account statement'}</RcDlgTitle>} onClose={onClose} actions={<button className="btn btn-secondary" onClick={onClose}>Close</button>}>
       <div className="stack" style={{ gap: 12 }} data-screen-label="Account statement">
         <div className="fin-toolbar">
           <RangeInputs range={{ from, to }} setRange={(r) => (setFrom(r.from || fyStartKey(todayKey())), setTo(r.to || todayKey()))} />
-          {s && <span className="fin-muted fin-small">Opening {drCr(s.openingPaise)} · Closing {drCr(s.closingPaise)}</span>}
+          {s && <span className="hrf-openclose">Opening <Bal p={s.openingPaise} /> · Closing <b><Bal p={s.closingPaise} /></b></span>}
         </div>
         {!s ? (
           q.error ? <ErrorBlock error={q.error} retry={() => void q.refetch()} /> : <Loading />
         ) : (
           <div style={{ overflowX: 'auto', maxHeight: 460 }}>
-            <table className="fin-lines">
+            <table className="fin-lines hrf-lines">
               <thead>
                 <tr>
                   <th>Date</th>
@@ -445,25 +485,25 @@ function StatementModal({ accountId, onClose, onOpenVoucher }: { accountId: stri
                   <td>Opening balance</td>
                   <td />
                   <td />
-                  <td className="num">{drCr(s.openingPaise)}</td>
+                  <td className="num"><Bal p={s.openingPaise} /></td>
                 </tr>
                 {s.rows.map((r, i) => (
                   <tr key={`${r.voucherId}:${i}`} className="clickable" onClick={() => onOpenVoucher(r.voucherId)}>
                     <td>{formatDayMonth(r.date)}</td>
-                    <td>{r.number}</td>
+                    <td><span className="em-code">{r.number}</span></td>
                     <td>{r.narration}</td>
-                    <td className="num">{amt(r.debitPaise)}</td>
-                    <td className="num">{amt(r.creditPaise)}</td>
-                    <td className="num">{drCr(r.balancePaise)}</td>
+                    <td className="num"><Dr p={r.debitPaise} /></td>
+                    <td className="num"><Cr p={r.creditPaise} /></td>
+                    <td className="num"><Bal p={r.balancePaise} /></td>
                   </tr>
                 ))}
                 <tr className="total">
                   <td />
                   <td />
                   <td>Closing balance</td>
-                  <td className="num">{formatINR(s.rows.reduce((t, r) => t + r.debitPaise, 0))}</td>
-                  <td className="num">{formatINR(s.rows.reduce((t, r) => t + r.creditPaise, 0))}</td>
-                  <td className="num">{drCr(s.closingPaise)}</td>
+                  <td className="num hrf-dr">{formatINR(s.rows.reduce((t, r) => t + r.debitPaise, 0))}</td>
+                  <td className="num hrf-cr">{formatINR(s.rows.reduce((t, r) => t + r.creditPaise, 0))}</td>
+                  <td className="num"><Bal p={s.closingPaise} /></td>
                 </tr>
               </tbody>
             </table>
@@ -508,14 +548,14 @@ function ChartOfAccountsModal({ onClose, onOpenAccount }: { onClose: () => void;
   ];
   return (
     <>
-      <Modal wide title="Chart of accounts" onClose={onClose} actions={<><button className="btn btn-secondary" onClick={onClose}>Close</button><button className="btn btn-primary" onClick={() => setAdding(true)}>Add account</button></>}>
+      <Modal wide className={`${RC_DLG} hrf-dlg`} title={<RcDlgTitle icon="layers" sub="Groups and ledgers with today’s balances.">Chart of accounts</RcDlgTitle>} onClose={onClose} actions={<><button className="btn btn-secondary" onClick={onClose}>Close</button><button className="btn btn-primary" onClick={() => setAdding(true)}>Add account</button></>}>
         {q.error ? (
           <ErrorBlock error={q.error} retry={() => void q.refetch()} />
         ) : !q.data ? (
           <Loading />
         ) : (
           <div style={{ overflowX: 'auto', maxHeight: 520 }} data-screen-label="Chart of accounts">
-            <table className="fin-lines">
+            <table className="fin-lines hrf-lines">
               <thead>
                 <tr>
                   <th>Code</th>
@@ -528,13 +568,13 @@ function ChartOfAccountsModal({ onClose, onOpenAccount }: { onClose: () => void;
               <tbody>
                 {rows.map((r) => (
                   <tr key={r.id} className={`fin-tree-row${r.isGroup ? '' : ' clickable'}${r.isActive ? '' : ' fin-dim'}`} onClick={r.isGroup ? undefined : () => onOpenAccount(r.id)}>
-                    <td>{r.code}</td>
+                    <td><span className="em-code">{r.code}</span></td>
                     <td style={{ paddingLeft: 6 + (depth.get(r.id) ?? 0) * 16, fontWeight: r.isGroup ? 600 : undefined }}>
                       {r.name}
                       {r.partyType && <span className="fin-muted fin-small"> · {r.partyType.toLowerCase()}</span>}
                     </td>
-                    <td>{r.type.charAt(0) + r.type.slice(1).toLowerCase()}</td>
-                    <td className="num">{drCr(r.balancePaise)}</td>
+                    <td><AcctPill type={r.type} /></td>
+                    <td className="num"><Bal p={r.balancePaise} /></td>
                     <td className="num">
                       {!r.isGroup && (
                         <button
@@ -557,7 +597,8 @@ function ChartOfAccountsModal({ onClose, onOpenAccount }: { onClose: () => void;
       </Modal>
       {adding && (
         <FormModal
-          title="Add account"
+          title={<RcDlgTitle icon="plus" sub="A new ledger in the chart of accounts.">Add account</RcDlgTitle>}
+          className={RC_DLG}
           fields={fields}
           submitLabel="Save"
           initial={{ type: 'EXPENSE', side: 'DR' }}
@@ -572,7 +613,8 @@ function ChartOfAccountsModal({ onClose, onOpenAccount }: { onClose: () => void;
       )}
       {editing && (
         <FormModal
-          title={`Edit ${editing.code} · ${editing.name}`}
+          title={<RcDlgTitle icon="pen">{`Edit ${editing.code} · ${editing.name}`}</RcDlgTitle>}
+          className={RC_DLG}
           fields={[
             { name: 'name', label: 'Account name', type: 'text', required: true, span: 2 },
             ...(editing.isSystem ? [] : [{ name: 'isActive', label: 'Active', type: 'checkbox' as const }]),
@@ -602,7 +644,8 @@ function LockBooksDialog({ current, onClose }: { current: string | null; onClose
   });
   return (
     <Modal
-      title="Lock books"
+      title={<RcDlgTitle icon="lock" sub="Close the period so nothing can be dated inside it.">Lock books</RcDlgTitle>}
+      className={RC_DLG}
       onClose={onClose}
       actions={
         <>
@@ -731,7 +774,8 @@ function VoucherForm({ full, onClose, onPosted }: { full: boolean; onClose: () =
   return (
     <Modal
       wide={type === 'JOURNAL'}
-      title="New voucher"
+      title={<RcDlgTitle icon="receipt" sub="Payment, receipt, journal or HR voucher.">New voucher</RcDlgTitle>}
+      className={`${RC_DLG} hrf-dlg`}
       onClose={onClose}
       actions={
         <>
@@ -805,7 +849,7 @@ function VoucherForm({ full, onClose, onPosted }: { full: boolean; onClose: () =
               ))}
               <div className="row-between" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                 <button type="button" className="btn btn-ghost btn-sm" disabled={lines.length >= 40} onClick={() => setLines((ls) => [...ls, blankLine()])}>Add line</button>
-                <span className={`fin-diff ${diff === 0 && sumDr > 0 ? 'ok' : 'bad'}`}>
+                <span className={`fin-diff hrf-diff ${diff === 0 && sumDr > 0 ? 'ok' : 'bad'}`}>
                   Dr {formatINR(sumDr, { decimals: true })} · Cr {formatINR(sumCr, { decimals: true })} · {diff === 0 ? (sumDr > 0 ? 'Balanced' : 'Enter amounts') : `Difference ${formatINR(Math.abs(diff), { decimals: true })}`}
                 </span>
               </div>

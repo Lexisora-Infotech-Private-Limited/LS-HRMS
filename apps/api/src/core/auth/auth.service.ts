@@ -151,6 +151,7 @@ export class AuthService {
           ? {
               accent: t.brandAccent,
               accent2: t.brandAccent2,
+              font: t.brandFont,
               logoUrl: t.logoFileId ? `/api/v1/files/${t.logoFileId}/public` : null,
             }
           : null,

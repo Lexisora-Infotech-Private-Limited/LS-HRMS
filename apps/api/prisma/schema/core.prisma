@@ -34,6 +34,8 @@ model Tenant {
   brandAccent String          @default("#b68235")
   brandAccent2 String         @default("#2d2b2b")
   brandName   String?
+  /// Font pairing key (FONT_PAIRS); null = Lexisora classic.
+  brandFont   String?
   logoFileId  String?
   createdAt   DateTime        @default(now())
   updatedAt   DateTime        @updatedAt

@@ -1,27 +1,54 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { finComputeInvoiceTax, finDeriveSupplyType, finGstLabel, finHoursLabel, finMonthLabel, finPlaceOfSupply, formatDate, formatINR, formatINRKpi, type FinInvoiceDetail, type FinInvoiceFormOptions, type FinInvoiceRow, type FinSupplyKind, currencySymbol, ukComputeInvoiceVat, ukDeriveVatTreatment, ukVatLabel, UK_VAT_PICKABLE, UK_VAT_TREATMENT_LABELS, formatUkVatNumber, type UkVatTreatment } from '@lexisora/shared';
 import { useMe } from '@/lib/auth';
-import { ConfirmDialog, ErrorBlock, Kpis, Loading, Modal, PageHeader, Tabs, Tag } from '@/components/ui';
+import { ConfirmDialog, ErrorBlock, Loading, Modal } from '@/components/ui';
+import { Icon, type IconName } from '@/components/icons';
+import { RC_DLG, RcAvatar, RcDlgTitle, RcEmpty, RcHero, RcSeg } from '@/modules/people/recruit-ui';
 import { DataTable, Pager, type Column } from '@/components/table';
 import { useAction } from '@/lib/query';
 import { useToast } from '@/lib/toast';
 import { FIN_ALL, finApi, finKeys, monthKeyNow, paiseToRupeesText, rupeesToPaise, todayKey } from '../api';
-import { amt, ChipsInput, DocFrame, errorText, Field, fieldErrors, inr2, invoiceTone, ReasonDialog, Section, useParamState } from '../components';
+import { amt, ChipsInput, DocFrame, errorText, Field, fieldErrors, inr2, ReasonDialog, Section, useParamState } from '../components';
 import '../finance.css';
+import '../invoices-premium.css';
 
 type Tab = 'all' | 'draft' | 'emailed' | 'paid' | 'overdue';
 const TABS: Tab[] = ['all', 'draft', 'emailed', 'paid', 'overdue'];
 const TAB_LABEL: Record<Tab, string> = { all: 'All', draft: 'Draft', emailed: 'Emailed', paid: 'Paid', overdue: 'Overdue' };
-const EMPTY: Record<Tab, string> = {
-  all: 'No invoices yet. Generate one from approved billable hours.',
-  draft: 'No drafts.',
-  emailed: 'No issued invoices are awaiting payment.',
-  paid: 'No paid invoices yet.',
-  overdue: 'Nothing overdue.',
+const TAB_ICON: Record<Tab, IconName> = { all: 'receipt', draft: 'pen', emailed: 'send', paid: 'checkCircle', overdue: 'alert' };
+const EMPTY: Record<Tab, { title: string; body: string }> = {
+  all: { title: 'No invoices yet', body: 'Generate one from approved billable hours.' },
+  draft: { title: 'No drafts', body: 'Saved drafts show up here until they are issued.' },
+  emailed: { title: 'Nothing awaiting payment', body: 'No issued invoices are awaiting payment.' },
+  paid: { title: 'No paid invoices yet', body: 'Invoices move here once the full amount is received.' },
+  overdue: { title: 'Nothing overdue', body: 'Every issued invoice is within its due date.' },
 };
 const PAGE_SIZE = 20;
+const DLG = `${RC_DLG} hrf-dlg fi-dlg`;
+
+/** Invoice display status → coloured pill family. */
+const STATUS_KIND: Record<string, string> = { Draft: 's-draft', Issued: 's-other', Emailed: 's-other', 'Partially paid': 's-notice', Paid: 's-active', Cancelled: 's-exited', Overdue: 's-deleted' };
+const STATUS_ICON: Record<string, IconName> = { Draft: 'pen', Issued: 'receipt', Emailed: 'send', 'Partially paid': 'hourglass', Paid: 'checkCircle', Cancelled: 'xCircle', Overdue: 'alert' };
+function StatusPill({ status, title }: { status: string; title?: string }) {
+  return (
+    <span className={`em-status fi-st ${STATUS_KIND[status] ?? 's-exited'}`} title={title}>
+      <Icon name={STATUS_ICON[status] ?? 'dot'} size={12} />
+      {status}
+    </span>
+  );
+}
+/** Inline link styled as a small chip button (ledger voucher, filing cabinet). */
+function LinkChip({ icon, children, onClick }: { icon: IconName; children: ReactNode; onClick: () => void }) {
+  return (
+    <button type="button" className="fi-linkchip" onClick={onClick}>
+      <Icon name={icon} size={13} />
+      {children}
+      <Icon name="arrowRight" size={12} />
+    </button>
+  );
+}
 
 const gstSplit = (r: { supplyType: FinSupplyKind; cgstPaise: number; sgstPaise: number; igstPaise: number }) =>
   r.supplyType === 'INTRA' ? `CGST ${formatINR(r.cgstPaise, { decimals: true })} + SGST ${formatINR(r.sgstPaise, { decimals: true })}` : `IGST ${formatINR(r.igstPaise, { decimals: true })}`;
@@ -40,65 +67,116 @@ export default function InvoicesPage() {
   const counts = list.data?.counts;
 
   const columns: Column<FinInvoiceRow>[] = [
-    { key: 'no', header: 'Invoice', render: (r) => <span className={r.number ? undefined : 'fin-muted'}>{r.label}</span> },
+    {
+      key: 'no',
+      header: 'Invoice',
+      render: (r) => (
+        <span className="fi-no">
+          <span className={`em-code${r.number ? '' : ' fi-code-draft'}`}>{r.label}</span>
+          {r.dueDate && <small className="fi-due">Due {formatDate(r.dueDate)}</small>}
+        </span>
+      ),
+    },
     {
       key: 'client',
       header: 'Client',
       render: (r) => (
-        <div>
-          <div>{r.clientName}</div>
-          <div className="fin-muted fin-small">{[r.projectName, r.periodLabel].filter(Boolean).join(' · ')}</div>
-        </div>
+        <span className="em-person fi-client">
+          <RcAvatar name={r.clientName} size={34} />
+          <span className="em-person-text">
+            <b>{r.clientName}</b>
+            <small>{[r.projectName, r.periodLabel].filter(Boolean).join(' · ') || '—'}</small>
+          </span>
+        </span>
       ),
     },
-    { key: 'hours', header: 'Billable hours', num: true, render: (r) => r.hours },
-    { key: 'taxable', header: gb ? 'Net' : 'Taxable', num: true, render: (r) => formatINR(r.taxablePaise) },
-    gb ? { key: 'gst', header: 'VAT', num: true, render: (r) => formatINR(r.gstPaise) } : { key: 'gst', header: 'GST 18%', num: true, render: (r) => <span title={gstSplit(r)}>{formatINR(r.gstPaise)}</span> },
-    { key: 'total', header: 'Total', num: true, render: (r) => formatINR(r.totalPaise) },
-    { key: 'status', header: 'Status', render: (r) => <Tag tone={invoiceTone(r.displayStatus)} title={r.dueDate ? `Due ${formatDate(r.dueDate)}` : undefined}>{r.displayStatus}</Tag> },
+    { key: 'hours', header: 'Billable hours', num: true, render: (r) => <span className="fi-hours tnum"><Icon name="clock" size={13} />{r.hours}</span> },
+    { key: 'taxable', header: gb ? 'Net' : 'Taxable', num: true, render: (r) => <span className="hrf-money">{formatINR(r.taxablePaise)}</span> },
+    gb
+      ? { key: 'gst', header: 'VAT', num: true, render: (r) => <span className="hrf-money fi-tax">{formatINR(r.gstPaise)}</span> }
+      : { key: 'gst', header: 'GST 18%', num: true, render: (r) => <span className="hrf-money fi-tax" title={gstSplit(r)}>{formatINR(r.gstPaise)}</span> },
+    { key: 'total', header: 'Total', num: true, render: (r) => <span className="hrf-money fi-total">{formatINR(r.totalPaise)}</span> },
+    { key: 'status', header: 'Status', render: (r) => <StatusPill status={r.displayStatus} title={r.dueDate ? `Due ${formatDate(r.dueDate)}` : undefined} /> },
   ];
 
   const k = kpis.data;
   return (
-    <div data-screen-label={gb ? 'VAT invoices' : 'GST invoices'} className="stack" style={{ gap: 18 }}>
-      <PageHeader
+    <div data-screen-label={gb ? 'VAT invoices' : 'GST invoices'} className="stack rc-page em-page hrf-page fi-page" style={{ gap: 18 }}>
+      <RcHero
+        icon="receipt"
         title={gb ? 'VAT invoices' : 'GST invoices'}
         sub={gb ? 'Invoices generated from client billable hours with UK VAT applied, emailed from here.' : 'Invoices generated from client billable hours with GST applied, emailed from here.'}
-        actions={<button className="btn btn-primary" onClick={() => setForm({})}>Generate invoice</button>}
+        actions={
+          <button className="btn rc-btn-glow" onClick={() => setForm({})}>
+            <Icon name="plus" size={16} />
+            Generate invoice
+          </button>
+        }
+        aside={
+          <div className="hrf-kpi-wrap">
+            <div className="hrf-kpis">
+              <div className="hrf-kpi t-bal">
+                <span className="hrf-kpi-ic" aria-hidden="true"><Icon name="hourglass" size={15} /></span>
+                <span className="hrf-kpi-l">Outstanding</span>
+                <span className="hrf-kpi-v tnum">{k ? formatINRKpi(k.outstandingPaise) : '—'}</span>
+                <span className="hrf-kpi-s">issued, awaiting payment</span>
+              </div>
+              <div className="hrf-kpi t-out">
+                <span className="hrf-kpi-ic" aria-hidden="true"><Icon name="alert" size={15} /></span>
+                <span className="hrf-kpi-l">Overdue</span>
+                <span className="hrf-kpi-v tnum">{k ? formatINRKpi(k.overduePaise) : '—'}</span>
+                <span className="hrf-kpi-s">{k ? `${k.overdueCount} ${k.overdueCount === 1 ? 'invoice' : 'invoices'} past due` : ' '}</span>
+              </div>
+              <div className="hrf-kpi t-in">
+                <span className="hrf-kpi-ic" aria-hidden="true"><Icon name="trendingUp" size={15} /></span>
+                <span className="hrf-kpi-l">Invoiced ({k ? k.monthLabel.slice(0, 3) : '—'})</span>
+                <span className="hrf-kpi-v tnum">{k ? formatINRKpi(k.invoicedMonthPaise) : '—'}</span>
+                <span className="hrf-kpi-s">{k ? `${k.invoicedMonthCount} ${k.invoicedMonthCount === 1 ? 'invoice' : 'invoices'} incl. ${gb ? 'VAT' : 'GST'}` : ' '}</span>
+              </div>
+            </div>
+          </div>
+        }
       />
-      {k && (
-        <Kpis
-          items={[
-            { label: 'Outstanding', value: formatINRKpi(k.outstandingPaise), sub: 'issued, awaiting payment' },
-            { label: 'Overdue', value: formatINRKpi(k.overduePaise), sub: `${k.overdueCount} ${k.overdueCount === 1 ? 'invoice' : 'invoices'} past due` },
-            { label: `Invoiced (${k.monthLabel.slice(0, 3)})`, value: formatINRKpi(k.invoicedMonthPaise), sub: `${k.invoicedMonthCount} ${k.invoicedMonthCount === 1 ? 'invoice' : 'invoices'} incl. ${gb ? 'VAT' : 'GST'}` },
-          ]}
-        />
-      )}
-      <Tabs
-        tabs={TABS.map((t) => ({ value: t, label: counts ? `${TAB_LABEL[t]} · ${counts[t]}` : TAB_LABEL[t] }))}
-        value={tab}
-        onChange={(t) => {
-          setTab(t);
-          setPage(1);
-        }}
-      />
-      <div className="fin-toolbar">
-        <input
-          className="input grow"
-          aria-label="Search invoices"
-          placeholder="Search invoice no., client or project"
-          value={q}
-          onChange={(e) => {
-            setQ(e.target.value);
+      <div className="hrf-tabs">
+        <RcSeg<Tab>
+          label="Invoice status"
+          value={tab}
+          onChange={(t) => {
+            setTab(t);
             setPage(1);
           }}
+          options={TABS.map((t) => ({ value: t, label: TAB_LABEL[t], icon: TAB_ICON[t], count: counts?.[t] }))}
         />
+      </div>
+      <div className="fin-toolbar hrf-toolbar">
+        <label className="fi-search">
+          <Icon name="search" size={16} />
+          <input
+            className="input grow"
+            aria-label="Search invoices"
+            placeholder="Search invoice no., client or project"
+            value={q}
+            onChange={(e) => {
+              setQ(e.target.value);
+              setPage(1);
+            }}
+          />
+        </label>
+        {list.data && <span className="rc-count"><b className="tnum">{list.data.total}</b> {list.data.total === 1 ? 'invoice' : 'invoices'}</span>}
       </div>
       {list.error ? (
         <ErrorBlock error={list.error} retry={() => void list.refetch()} />
       ) : (
-        <DataTable columns={columns} rows={list.data?.items} rowKey={(r) => r.id} onRowClick={(r) => setOpenId(r.id)} loading={list.isLoading} empty={EMPTY[tab]} />
+        <div className={`rc-table em-table hrf-table fi-table${list.isFetching && !list.isLoading ? ' busy' : ''}`}>
+          <DataTable
+            columns={columns}
+            rows={list.data?.items}
+            rowKey={(r) => r.id}
+            onRowClick={(r) => setOpenId(r.id)}
+            loading={list.isLoading}
+            empty={<RcEmpty icon={TAB_ICON[tab]} title={EMPTY[tab].title}>{EMPTY[tab].body}</RcEmpty>}
+          />
+        </div>
       )}
       {list.data && <Pager page={page} pageSize={PAGE_SIZE} total={list.data.total} onPage={setPage} />}
       {form && <InvoiceForm edit={form.edit} onClose={() => setForm(null)} onSaved={(d) => setOpenId(d.id)} />}
@@ -263,20 +341,25 @@ function InvoiceForm({ edit, onClose, onSaved }: { edit?: FinInvoiceDetail; onCl
   return (
     <Modal
       wide
-      title={edit ? 'Edit draft invoice' : gb ? (o && !o.vatRegistered ? 'Generate invoice' : 'Generate VAT invoice') : 'Generate GST invoice'}
+      className={DLG}
+      title={
+        <RcDlgTitle icon={edit ? 'pen' : 'receipt'} sub={edit ? `${edit.label} · ${edit.clientName}` : 'Hours and rate are read from approved, unbilled timesheets.'}>
+          {edit ? 'Edit draft invoice' : gb ? (o && !o.vatRegistered ? 'Generate invoice' : 'Generate VAT invoice') : 'Generate GST invoice'}
+        </RcDlgTitle>
+      }
       onClose={onClose}
       actions={
         <>
           <button className="btn btn-secondary" onClick={onClose}>Cancel</button>
-          <button className="btn btn-secondary" disabled={!!busy || !o} onClick={() => void submit('draft')}>{busy === 'draft' ? 'Saving…' : 'Save draft'}</button>
-          <button className="btn btn-primary" disabled={!!busy || !o} onClick={() => void submit('issue_and_email')}>{busy === 'issue_and_email' ? 'Generating…' : 'Generate & email'}</button>
+          <button className="btn btn-secondary fi-btn-ic" disabled={!!busy || !o} onClick={() => void submit('draft')}><Icon name="pen" size={15} />{busy === 'draft' ? 'Saving…' : 'Save draft'}</button>
+          <button className="btn btn-primary fi-btn-ic" disabled={!!busy || !o} onClick={() => void submit('issue_and_email')}><Icon name="send" size={15} />{busy === 'issue_and_email' ? 'Generating…' : 'Generate & email'}</button>
         </>
       }
     >
       {!o ? (
         opts.error ? <ErrorBlock error={opts.error} retry={() => void opts.refetch()} /> : <Loading />
       ) : !o.clients.length ? (
-        <div className="note">Add an active client in Clients before generating invoices.</div>
+        <RcEmpty icon="building" title="No active clients">Add an active client in Clients before generating invoices.</RcEmpty>
       ) : (
         <form
           className="form-grid"
@@ -437,9 +520,13 @@ function InvoiceForm({ edit, onClose, onSaved }: { edit?: FinInvoiceDetail; onCl
           <Field span2 label="Notes on invoice" htmlFor="inv-notes">
             <input id="inv-notes" className="input" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Optional — printed on the PDF" />
           </Field>
-          {projectId && pv?.guidance && <div className="fin-guidance span-2">{pv.guidance}</div>}
-          {gb && ukVat.note && <div className="fin-guidance span-2">{ukVat.note}</div>}
+          {projectId && pv?.guidance && <div className="fin-guidance span-2"><Icon name="sparkle" size={15} /><span>{pv.guidance}</span></div>}
+          {gb && ukVat.note && <div className="fin-guidance span-2"><Icon name="sparkle" size={15} /><span>{ukVat.note}</span></div>}
           <div className="fin-preview span-2" aria-live="polite">
+            <span className="fi-preview-head">
+              <Icon name="receipt" size={14} />
+              Invoice preview
+            </span>
             <span>{gb ? 'Net amount' : 'Taxable value'}</span>
             <span>{inr2(tax.taxablePaise)}</span>
             {gb ? (
@@ -472,7 +559,7 @@ function InvoiceForm({ edit, onClose, onSaved }: { edit?: FinInvoiceDetail; onCl
           <button type="submit" hidden />
         </form>
       )}
-      {formError && <div className="field-error" role="alert">{formError}</div>}
+      {formError && <div className="field-error fi-form-error" role="alert"><Icon name="alert" size={14} />{formError}</div>}
     </Modal>
   );
 }
@@ -502,43 +589,69 @@ function InvoiceDetailModal({ id, onClose, onEdit }: { id: string; onClose: () =
     <>
       <Modal
         wide
-        title={d ? `${d.label} · ${d.clientName}` : 'Invoice'}
+        className={DLG}
+        title={
+          <RcDlgTitle icon="receipt" sub={d ? [d.projectName, d.periodLabel].filter(Boolean).join(' · ') || undefined : undefined}>
+            {d ? `${d.label} · ${d.clientName}` : 'Invoice'}
+          </RcDlgTitle>
+        }
         onClose={onClose}
         actions={<button className="btn btn-secondary" onClick={onClose}>Close</button>}
       >
         {!d ? (
           q.error ? <ErrorBlock error={q.error} retry={() => void q.refetch()} /> : <Loading />
         ) : (
-          <div className="fin-split" data-screen-label="Invoice detail">
-            <div className="stack">
-              <DocFrame src={`${finApi.invoicePdfUrl(id)}&v=${d.status}-${d.number ?? 'draft'}-${d.totalPaise}`} title={`${d.label} PDF`} />
+          <div className="fin-split fi-detail" data-screen-label="Invoice detail">
+            <div className="stack fi-doc">
+              <div className="fi-doc-frame">
+                <DocFrame src={`${finApi.invoicePdfUrl(id)}&v=${d.status}-${d.number ?? 'draft'}-${d.totalPaise}`} title={`${d.label} PDF`} />
+              </div>
               <div className="fin-actions">
-                <button className="btn btn-secondary btn-sm" onClick={() => pdf.mutate(undefined)}>Download PDF</button>
+                <button className="btn btn-secondary btn-sm fi-btn-ic" onClick={() => pdf.mutate(undefined)}><Icon name="download" size={14} />Download PDF</button>
                 {d.creditNotes.map((c) => (
-                  <button key={c.id} className="btn btn-ghost btn-sm" onClick={() => void finApi.downloadCreditNote(id, c.id)}>{c.number} PDF</button>
+                  <button key={c.id} className="btn btn-ghost btn-sm fi-btn-ic" onClick={() => void finApi.downloadCreditNote(id, c.id)}><Icon name="fileText" size={14} />{c.number} PDF</button>
                 ))}
               </div>
             </div>
             <div className="stack" style={{ gap: 14 }}>
-              <div className="row">
-                <Tag tone={invoiceTone(d.displayStatus)}>{d.displayStatus}</Tag>
-                {d.taxOverrideReason && <Tag tone="outline" title={d.taxOverrideReason}>GST overridden</Tag>}
-                {d.adjustmentNote && <Tag tone="outline" title={d.adjustmentNote}>Hours adjusted</Tag>}
+              <div className="fi-sum">
+                <div className="fi-sum-top">
+                  <StatusPill status={d.displayStatus} />
+                  {d.taxOverrideReason && <span className="fi-flag" title={d.taxOverrideReason}><Icon name="flag" size={12} />GST overridden</span>}
+                  {d.adjustmentNote && <span className="fi-flag" title={d.adjustmentNote}><Icon name="clock" size={12} />Hours adjusted</span>}
+                </div>
+                <div className="fi-sum-figs">
+                  <div>
+                    <small>Invoice total</small>
+                    <b className="tnum">{inr2(d.totalPaise)}</b>
+                  </div>
+                  {d.status !== 'DRAFT' && (
+                    <div className={d.balancePaise > 0 ? 'due' : 'clear'}>
+                      <small>Balance due</small>
+                      <b className="tnum">{inr2(d.balancePaise)}</b>
+                    </div>
+                  )}
+                </div>
+                {d.status !== 'DRAFT' && d.totalPaise > 0 && (
+                  <div className="fi-sum-bar" title={`Received ${inr2(d.receivedPaise)}`} aria-hidden="true">
+                    <i style={{ width: `${Math.min(100, Math.round(((d.totalPaise - d.balancePaise) / d.totalPaise) * 100))}%` }} />
+                  </div>
+                )}
               </div>
-              <div className="fin-actions">
+              <div className="fin-actions fi-actions">
                 {d.status === 'DRAFT' && (
                   <>
-                    <button className="btn btn-primary btn-sm" onClick={() => setDialog('issue')}>Issue</button>
-                    <button className="btn btn-secondary btn-sm" onClick={() => onEdit(d)}>Edit</button>
-                    <button className="btn btn-ghost btn-sm" onClick={() => setDialog('delete')}>Delete draft</button>
+                    <button className="btn btn-primary btn-sm fi-btn-ic" onClick={() => setDialog('issue')}><Icon name="checkCircle" size={14} />Issue</button>
+                    <button className="btn btn-secondary btn-sm fi-btn-ic" onClick={() => onEdit(d)}><Icon name="pen" size={14} />Edit</button>
+                    <button className="btn btn-ghost btn-sm fi-btn-ic hrf-danger" onClick={() => setDialog('delete')}><Icon name="trash" size={14} />Delete draft</button>
                   </>
                 )}
-                {(open || d.status === 'PAID') && <button className={`btn btn-sm ${d.status === 'ISSUED' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setDialog('email')}>{d.emailedAt ? 'Resend email' : 'Email'}</button>}
-                {open && <button className="btn btn-primary btn-sm" onClick={() => setDialog('pay')}>Record payment</button>}
-                {open && !d.payments.length && <button className="btn btn-ghost btn-sm" onClick={() => setDialog('cancel')}>Cancel (credit note)</button>}
+                {(open || d.status === 'PAID') && <button className={`btn btn-sm fi-btn-ic ${d.status === 'ISSUED' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setDialog('email')}><Icon name="send" size={14} />{d.emailedAt ? 'Resend email' : 'Email'}</button>}
+                {open && <button className="btn btn-primary btn-sm fi-btn-ic" onClick={() => setDialog('pay')}><Icon name="wallet" size={14} />Record payment</button>}
+                {open && !d.payments.length && <button className="btn btn-ghost btn-sm fi-btn-ic hrf-danger" onClick={() => setDialog('cancel')}><Icon name="xCircle" size={14} />Cancel (credit note)</button>}
               </div>
-              {d.lastEmailError && <div className="fin-warn">Last email failed: {d.lastEmailError}</div>}
-              <div className="fin-kv">
+              {d.lastEmailError && <div className="fin-warn"><Icon name="alert" size={15} /><span>Last email failed: {d.lastEmailError}</span></div>}
+              <div className="fin-kv hrf-kv">
                 <span>Bill to</span>
                 <span>
                   {d.buyer.name}
@@ -587,7 +700,7 @@ function InvoiceDetailModal({ id, onClose, onEdit }: { id: string; onClose: () =
                   </>
                 )}
                 <span>Total</span>
-                <span className="tnum" style={{ fontWeight: 600 }}>{inr2(d.totalPaise)}</span>
+                <span className="tnum fi-kv-total">{inr2(d.totalPaise)}</span>
                 {d.status !== 'DRAFT' && (
                   <>
                     <span>{gb ? 'Received' : 'Received · TDS'}</span>
@@ -603,14 +716,9 @@ function InvoiceDetailModal({ id, onClose, onEdit }: { id: string; onClose: () =
                 {d.salesVoucher && (
                   <>
                     <span>Ledger</span>
-                    <span>
-                      <button className="fin-link" onClick={() => navigate(`/ledger?voucher=${d.salesVoucher!.id}`)}>{d.salesVoucher.number}</button>
-                      {d.filingDocumentId && (
-                        <>
-                          {' · '}
-                          <button className="fin-link" onClick={() => navigate(`/filing?q=${encodeURIComponent(d.number ?? '')}`)}>Filing cabinet</button>
-                        </>
-                      )}
+                    <span className="fi-links">
+                      <LinkChip icon="book" onClick={() => navigate(`/ledger?voucher=${d.salesVoucher!.id}`)}>{d.salesVoucher.number}</LinkChip>
+                      {d.filingDocumentId && <LinkChip icon="archive" onClick={() => navigate(`/filing?q=${encodeURIComponent(d.number ?? '')}`)}>Filing cabinet</LinkChip>}
                     </span>
                   </>
                 )}
@@ -627,9 +735,9 @@ function InvoiceDetailModal({ id, onClose, onEdit }: { id: string; onClose: () =
                   </>
                 )}
               </div>
-              <Section title="Linked time entries">
+              <Section title={<><Icon name="clock" size={13} />Linked time entries</>}>
                 {d.timeEntries.length ? (
-                  <table className="fin-lines">
+                  <table className="fin-lines hrf-lines">
                     <thead>
                       <tr>
                         <th>Employee</th>
@@ -640,20 +748,20 @@ function InvoiceDetailModal({ id, onClose, onEdit }: { id: string; onClose: () =
                     <tbody>
                       {d.timeEntries.map((t, i) => (
                         <tr key={i}>
-                          <td>{t.employeeName}</td>
+                          <td><span className="fi-emp"><RcAvatar name={t.employeeName} size={24} />{t.employeeName}</span></td>
                           <td>{t.taskLabel}</td>
-                          <td className="num">{t.hours}</td>
+                          <td className="num tnum">{t.hours}</td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 ) : (
-                  <div className="fin-muted fin-small">No timesheet entries are linked — the hours were entered manually.</div>
+                  <div className="fi-soft-note"><Icon name="pen" size={14} />No timesheet entries are linked — the hours were entered manually.</div>
                 )}
               </Section>
               {d.payments.length > 0 && (
-                <Section title="Payments">
-                  <table className="fin-lines">
+                <Section title={<><Icon name="wallet" size={13} />Payments</>}>
+                  <table className="fin-lines hrf-lines">
                     <thead>
                       <tr>
                         <th>Date</th>
@@ -667,14 +775,14 @@ function InvoiceDetailModal({ id, onClose, onEdit }: { id: string; onClose: () =
                     <tbody>
                       {d.payments.map((p) => (
                         <tr key={p.id}>
-                          <td>{formatDate(p.date)}</td>
-                          <td>{p.mode}{p.reference ? ` · ${p.reference}` : ''}</td>
-                          <td className="num">{formatINR(p.amountPaise)}</td>
-                          {!gb && <td className="num">{amt(p.tdsPaise)}</td>}
-                          <td>{p.voucherNumber ?? '—'}</td>
+                          <td><span className="hrf-date">{formatDate(p.date)}</span></td>
+                          <td><span className="fi-mode">{p.mode}</span>{p.reference ? <span className="fin-muted fin-small"> · {p.reference}</span> : ''}</td>
+                          <td className="num"><span className="hrf-money hrf-cr">{formatINR(p.amountPaise)}</span></td>
+                          {!gb && <td className="num tnum">{amt(p.tdsPaise)}</td>}
+                          <td>{p.voucherNumber ? <span className="em-code">{p.voucherNumber}</span> : '—'}</td>
                           <td className="num">
                             {d.status !== 'CANCELLED' && (
-                              <button className="btn btn-ghost btn-sm" disabled={reversePay.isPending} onClick={() => reversePay.mutate(p.id)}>Reverse</button>
+                              <button className="btn btn-ghost btn-sm fi-btn-ic hrf-danger" disabled={reversePay.isPending} onClick={() => reversePay.mutate(p.id)}><Icon name="rotate" size={13} />Reverse</button>
                             )}
                           </td>
                         </tr>
@@ -684,21 +792,29 @@ function InvoiceDetailModal({ id, onClose, onEdit }: { id: string; onClose: () =
                 </Section>
               )}
               {d.creditNotes.length > 0 && (
-                <Section title="Credit notes">
-                  {d.creditNotes.map((c) => (
-                    <div key={c.id} className="fin-small">{c.number} · {formatDate(c.date)} · {formatINR(c.totalPaise)} · {c.reason}</div>
-                  ))}
+                <Section title={<><Icon name="fileText" size={13} />Credit notes</>}>
+                  <div className="fi-cns">
+                    {d.creditNotes.map((c) => (
+                      <div key={c.id} className="fi-cn">
+                        <span className="em-code">{c.number}</span>
+                        <span className="fin-muted fin-small">{formatDate(c.date)}</span>
+                        <span className="hrf-money fi-cn-amt">{formatINR(c.totalPaise)}</span>
+                        <span className="fi-cn-reason">{c.reason}</span>
+                      </div>
+                    ))}
+                  </div>
                 </Section>
               )}
-              <Section title="Timeline">
-                <div className="fin-timeline">
+              <Section title={<><Icon name="history" size={13} />Timeline</>}>
+                <ol className="fi-timeline">
                   {d.timeline.map((t, i) => (
-                    <div key={i}>
-                      <span>{formatDate(t.at)}</span>
-                      {t.label}
-                    </div>
+                    <li key={i}>
+                      <i aria-hidden="true" />
+                      <span className="fi-tl-date">{formatDate(t.at)}</span>
+                      <span className="fi-tl-label">{t.label}</span>
+                    </li>
                   ))}
-                </div>
+                </ol>
               </Section>
             </div>
           </div>
@@ -749,13 +865,14 @@ function EmailDialog({ d, onClose }: { d: FinInvoiceDetail; onClose: () => void 
   const send = useAction(() => finApi.emailInvoice(d.id, { to, cc, message: message.trim() || null }), { success: 'Invoice emailed to client', invalidate: FIN_ALL, onSuccess: onClose });
   return (
     <Modal
-      title={`Email ${d.label}`}
+      className={DLG}
+      title={<RcDlgTitle icon="send" sub={d.clientName}>{`Email ${d.label}`}</RcDlgTitle>}
       onClose={onClose}
       actions={
         <>
           <button className="btn btn-secondary" onClick={onClose}>Cancel</button>
           <button
-            className="btn btn-primary"
+            className="btn btn-primary fi-btn-ic"
             disabled={send.isPending}
             onClick={() => {
               if (!to.length) return setErr('Add at least one recipient');
@@ -763,12 +880,13 @@ function EmailDialog({ d, onClose }: { d: FinInvoiceDetail; onClose: () => void 
               send.mutate(undefined);
             }}
           >
+            <Icon name="send" size={15} />
             {send.isPending ? 'Sending…' : 'Send'}
           </button>
         </>
       }
     >
-      <div className="dialog-body">{useMe().region === 'GB' ? 'The invoice PDF is attached. Bank details (sort code and account number) are included in the message.' : 'The tax invoice PDF is attached. Bank and UPI details are included in the message.'}</div>
+      <div className="dialog-body fi-dlg-note"><Icon name="paperclip" size={15} />{useMe().region === 'GB' ? 'The invoice PDF is attached. Bank details (sort code and account number) are included in the message.' : 'The tax invoice PDF is attached. Bank and UPI details are included in the message.'}</div>
       <div className="form-grid">
         <Field span2 label="To" htmlFor="em-to" error={err ?? undefined}>
           <ChipsInput id="em-to" value={to} onChange={setTo} placeholder="accounts@client.com" />
@@ -816,16 +934,20 @@ function PaymentDialog({ d, onClose }: { d: FinInvoiceDetail; onClose: () => voi
   };
   return (
     <Modal
-      title={`Record payment · ${d.label}`}
+      className={DLG}
+      title={<RcDlgTitle icon="wallet" sub={d.clientName}>{`Record payment · ${d.label}`}</RcDlgTitle>}
       onClose={onClose}
       actions={
         <>
           <button className="btn btn-secondary" onClick={onClose}>Cancel</button>
-          <button className="btn btn-primary" disabled={pay.isPending} onClick={submit}>{pay.isPending ? 'Saving…' : 'Record payment'}</button>
+          <button className="btn btn-primary fi-btn-ic" disabled={pay.isPending} onClick={submit}><Icon name="check" size={15} />{pay.isPending ? 'Saving…' : 'Record payment'}</button>
         </>
       }
     >
-      <div className="dialog-body">Balance due {formatINR(d.balancePaise, { decimals: true })}. A receipt voucher is posted to the bank and the client's ledger.</div>
+      <div className="dialog-body fi-dlg-note fi-due-note">
+        <span className="fi-due-fig"><small>Balance due</small><b className="tnum">{formatINR(d.balancePaise, { decimals: true })}</b></span>
+        <span>A receipt voucher is posted to the bank and the client's ledger.</span>
+      </div>
       <div className="form-grid">
         <Field label="Date received" htmlFor="pay-date" error={errors.date}>
           <input id="pay-date" type="date" className="input" value={date} max={todayKey()} onChange={(e) => setDate(e.target.value)} />
@@ -850,7 +972,7 @@ function PaymentDialog({ d, onClose }: { d: FinInvoiceDetail; onClose: () => voi
           <input id="pay-ref" className="input" value={reference} placeholder={gb ? 'Bank reference / cheque no.' : 'UTR / cheque no.'} onChange={(e) => setReference(e.target.value)} />
         </Field>
       </div>
-      {formError && <div className="field-error" role="alert">{formError}</div>}
+      {formError && <div className="field-error fi-form-error" role="alert"><Icon name="alert" size={14} />{formError}</div>}
     </Modal>
   );
 }

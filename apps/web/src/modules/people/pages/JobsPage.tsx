@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type CSSProperties } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { APPLICATION_STAGE_LABELS, APPLICATION_STAGES, JOB_TYPE_LABELS, JOB_TYPES, type JobInput, type JobRow } from '@lexisora/shared';
@@ -6,12 +6,17 @@ import { useCan } from '@/lib/auth';
 import { useAction } from '@/lib/query';
 import { FormModal, type FieldDef, type FormValues } from '@/components/form';
 import { DataTable, type Column } from '@/components/table';
-import { Card, ConfirmDialog, ErrorBlock, Loading, Modal, PageHeader, StatusTag, Tabs, Tag } from '@/components/ui';
+import { ConfirmDialog, ErrorBlock, Loading, Modal, StatusTag, Tag } from '@/components/ui';
+import { Icon, type IconName } from '@/components/icons';
+import { hueOf } from '@/components/premium';
 import { lookupsFor, peopleApi, peopleKeys, type JobDetail, type RoundRow } from '../api';
 import { PromptModal } from '../recruitment';
+import { RC_DLG, RcDlgTitle, RcEmpty, RcFigure, RcHero, RcSeg } from '../recruit-ui';
 import '../people.css';
 
 type Tab = 'open' | 'closed' | 'masters';
+
+const STATUS_KIND: Record<string, string> = { OPEN: 'open', ON_HOLD: 'hold', DRAFT: 'draft', CLOSED: 'closed' };
 
 export default function JobsPage() {
   const [tab, setTab] = useState<Tab>('open');
@@ -19,35 +24,82 @@ export default function JobsPage() {
   const [openId, setOpenId] = useState<string | null>(null);
   const list = useQuery({ queryKey: [...peopleKeys.jobs, tab], queryFn: () => peopleApi.jobs(tab === 'closed' ? 'closed' : 'open'), enabled: tab !== 'masters', placeholderData: (p) => p });
   const c = list.data?.counts;
+  const rows = tab !== 'masters' ? list.data?.items : undefined;
+  const openings = rows ? rows.reduce((n, r) => n + r.openings, 0) : null;
+  const applicants = rows ? rows.reduce((n, r) => n + r.applicants, 0) : null;
 
   const columns: Column<JobRow>[] = [
-    { key: 'p', header: 'Position', render: (r) => <span>{r.title}{r.status === 'DRAFT' && <span className="faint"> · draft</span>}</span> },
-    { key: 'd', header: 'Department', render: (r) => r.department },
-    { key: 't', header: 'Type', render: (r) => r.typeLabel },
-    { key: 'o', header: 'Openings', render: (r) => <span className="tnum">{r.openings}</span> },
-    { key: 'b', header: 'Branch', render: (r) => r.branch },
-    { key: 'a', header: 'Applicants', render: (r) => <span className="tnum">{r.applicants}</span> },
-    { key: 's', header: 'Status', render: (r) => <Tag tone={r.status === 'OPEN' ? 'accent' : r.status === 'DRAFT' ? 'outline' : 'neutral'}>{r.statusLabel}</Tag> },
+    {
+      key: 'p',
+      header: 'Position',
+      render: (r) => (
+        <span className="em-person">
+          <span className="hra-job-ic" style={{ '--h': hueOf(r.department) } as CSSProperties} aria-hidden="true"><Icon name={r.jobType === 'INTERNSHIP' ? 'graduation' : 'briefcase'} size={18} /></span>
+          <span className="em-person-text">
+            <b>{r.title}{r.status === 'DRAFT' && <span className="faint hra-draft"> · draft</span>}</b>
+            <small>{r.code}</small>
+          </span>
+        </span>
+      ),
+    },
+    { key: 'd', header: 'Department', render: (r) => <span className="em-dept" style={{ '--h': hueOf(r.department) } as CSSProperties}><i aria-hidden="true" />{r.department}</span> },
+    { key: 't', header: 'Type', render: (r) => <span className={`hra-type ${r.jobType === 'INTERNSHIP' ? 't-int' : 't-ft'}`}><Icon name={r.jobType === 'INTERNSHIP' ? 'graduation' : 'briefcase'} size={13} />{r.typeLabel}</span> },
+    { key: 'o', header: 'Openings', render: (r) => <span className="hra-num n-open tnum">{r.openings}</span> },
+    { key: 'b', header: 'Branch', render: (r) => (r.branch ? <span className="hra-branch"><Icon name="mapPin" size={13} />{r.branch}</span> : <span className="faint">—</span>) },
+    { key: 'a', header: 'Applicants', render: (r) => <span className={`hra-num n-app tnum${r.applicants ? '' : ' zero'}`}><Icon name="users" size={13} />{r.applicants}</span> },
+    { key: 's', header: 'Status', render: (r) => <span className={`hra-pill k-${STATUS_KIND[r.status] ?? 'other'}`}><i aria-hidden="true" />{r.statusLabel}</span> },
   ];
 
   return (
-    <div data-screen-label="Jobs" className="stack" style={{ gap: 18 }}>
-      <PageHeader title="Jobs" sub="Open positions with department, designation, job type and branch masters." actions={<button className="btn btn-primary" onClick={() => setAdding(true)}>Add job</button>} />
-      <Tabs<Tab>
-        value={tab}
-        onChange={setTab}
-        tabs={[
-          { value: 'open', label: `Open${c ? ` · ${c.open}` : ''}` },
-          { value: 'closed', label: `Closed${c && c.closed ? ` · ${c.closed}` : ''}` },
-          { value: 'masters', label: 'Masters' },
-        ]}
+    <div data-screen-label="Jobs" className="stack rc-page em-page hra-page" style={{ gap: 18 }}>
+      <RcHero
+        icon="briefcase"
+        title="Jobs"
+        sub="Open positions with department, designation, job type and branch masters."
+        actions={
+          <button className="btn rc-btn-glow" onClick={() => setAdding(true)}>
+            <Icon name="plus" size={16} />
+            Add job
+          </button>
+        }
+        aside={
+          <div className="rc-figs">
+            <RcFigure value={c ? c.open : '—'} label="Open" icon="briefcase" tone="green" on={tab === 'open'} onClick={() => setTab('open')} />
+            <RcFigure value={c ? c.closed : '—'} label="Closed" icon="archive" tone="slate" on={tab === 'closed'} onClick={() => setTab('closed')} />
+            <RcFigure value={openings ?? '—'} label="Openings in view" icon="userPlus" tone="blue" />
+            <RcFigure value={applicants ?? '—'} label="Applicants in view" icon="users" tone="violet" />
+          </div>
+        }
       />
+      <div className="rc-toolbar">
+        <RcSeg<Tab>
+          label="Jobs view"
+          value={tab}
+          onChange={setTab}
+          options={[
+            { value: 'open', label: 'Open', icon: 'briefcase', count: c?.open },
+            { value: 'closed', label: 'Closed', icon: 'archive', count: c && c.closed ? c.closed : undefined },
+            { value: 'masters', label: 'Masters', icon: 'settings' },
+          ]}
+        />
+        {rows && (
+          <span className="rc-count">
+            <b className="tnum">{rows.length}</b> {tab} position{rows.length === 1 ? '' : 's'}
+          </span>
+        )}
+      </div>
       {tab === 'masters' ? (
         <JobMasters />
       ) : list.error ? (
         <ErrorBlock error={list.error} retry={() => void list.refetch()} />
+      ) : !list.isLoading && rows && rows.length === 0 ? (
+        <RcEmpty icon="briefcase" title={tab === 'closed' ? 'No closed positions yet.' : 'No open positions.'}>
+          {tab === 'closed' ? 'Closed jobs will appear here.' : 'Add a job to start hiring.'}
+        </RcEmpty>
       ) : (
-        <DataTable columns={columns} rows={list.data?.items} loading={list.isLoading} rowKey={(r) => r.id} onRowClick={(r) => setOpenId(r.id)} empty={tab === 'closed' ? 'No closed positions yet.' : 'No open positions. Add a job to start hiring.'} />
+        <div className={`rc-table em-table hra-table${list.isFetching && !list.isLoading ? ' busy' : ''}`}>
+          <DataTable columns={columns} rows={rows} loading={list.isLoading} rowKey={(r) => r.id} onRowClick={(r) => setOpenId(r.id)} mobileCards empty={tab === 'closed' ? 'No closed positions yet.' : 'No open positions. Add a job to start hiring.'} />
+        </div>
       )}
       {adding && <JobFormModal onClose={() => setAdding(false)} />}
       {openId && <JobDetailModal id={openId} onClose={() => setOpenId(null)} />}
@@ -83,7 +135,8 @@ function JobFormModal({ job, onClose }: { job?: JobDetail; onClose: () => void }
     : { jobType: 'FULL_TIME', openings: 1, roundNames: (d.interviewRounds ?? []).filter((r) => /technical 1|hr/i.test(r.label)).map((r) => r.value) };
   return (
     <FormModal
-      title={job ? `Edit ${job.title}` : 'Add job'}
+      className={RC_DLG}
+      title={<RcDlgTitle icon="briefcase" sub={job ? job.code : 'Publish a position or save it as a draft'}>{job ? `Edit ${job.title}` : 'Add job'}</RcDlgTitle>}
       fields={fields}
       initial={initial}
       wide
@@ -109,7 +162,8 @@ function JobDetailModal({ id, onClose }: { id: string; onClose: () => void }) {
   const j = q.data;
   return (
     <Modal
-      title={j ? j.title : 'Job'}
+      className={RC_DLG}
+      title={<RcDlgTitle icon={j?.jobType === 'INTERNSHIP' ? 'graduation' : 'briefcase'} sub={j ? `${j.department} · ${j.typeLabel}` : undefined}>{j ? j.title : 'Job'}</RcDlgTitle>}
       wide
       onClose={onClose}
       actions={
@@ -131,13 +185,13 @@ function JobDetailModal({ id, onClose }: { id: string; onClose: () => void }) {
       ) : (
         <div className="stack" style={{ gap: 14 }}>
           <div className="row" style={{ gap: 6 }}>
-            <Tag tone="neutral">{j.code}</Tag>
+            <span className="em-code tnum">{j.code}</span>
             <StatusTag status={j.status === 'ON_HOLD' ? 'hold' : j.statusLabel} label={j.statusLabel} />
             <span className="faint" style={{ fontSize: 13 }}>{j.department} · {j.typeLabel} · {j.branch} · {j.openings} opening{j.openings === 1 ? '' : 's'}{j.experienceMinYrs != null ? ` · ${j.experienceMinYrs}–${j.experienceMaxYrs ?? j.experienceMinYrs + 3} yrs` : ''}</span>
           </div>
           <div>
             <div className="kicker" style={{ marginBottom: 6 }}>Pipeline</div>
-            <div className="pp-pipeline">
+            <div className="pp-pipeline hra-pipeline">
               {APPLICATION_STAGES.filter((s) => s !== 'WITHDRAWN' || j.pipeline[s]).map((s) => (
                 <div key={s} className="pp-pipe-cell">
                   <div className="pp-pipe-n tnum">{j.pipeline[s] ?? 0}</div>
@@ -186,42 +240,49 @@ function JobMasters() {
   });
   const deactivate = useAction((id: string) => peopleApi.deactivateRound(id), { success: 'Round removed', invalidate: [peopleKeys.rounds, ['lookups']], onSuccess: () => setRemoving(null) });
   const m = masters.data;
-  const block = (title: string, rows: { id: string; name: string; meta?: string }[] | undefined) => (
-    <Card kicker={title} title={rows ? `${rows.length}` : '—'}>
+  const block = (title: string, icon: IconName, tone: string, rows: { id: string; name: string; meta?: string }[] | undefined) => (
+    <section className={`hra-master t-${tone}`}>
+      <header className="hra-master-head">
+        <span className="hra-master-ic" aria-hidden="true"><Icon name={icon} size={18} /></span>
+        <span className="hra-master-k">{title}</span>
+        <b className="hra-master-n tnum">{rows ? `${rows.length}` : '—'}</b>
+      </header>
       {/* The scrollbar gets its own space on the right, so it never sits on top of the numbers. */}
-      <div style={{ maxHeight: 180, overflowY: 'auto', overflowX: 'hidden', scrollbarGutter: 'stable', paddingRight: 8 }}>
+      <div className="hra-master-list" style={{ maxHeight: 180, overflowY: 'auto', overflowX: 'hidden', scrollbarGutter: 'stable', paddingRight: 8 }}>
         {(rows ?? []).map((r) => (
-          <div key={r.id} className="list-row">
-            <span>{r.name}</span>
-            {r.meta && <span className="faint">{r.meta}</span>}
+          <div key={r.id} className="list-row hra-master-row">
+            <span className="em-dept" style={{ '--h': hueOf(r.name) } as CSSProperties}><i aria-hidden="true" />{r.name}</span>
+            {r.meta && <span className="hra-master-meta tnum" title="Employees">{r.meta}</span>}
           </div>
         ))}
       </div>
-    </Card>
+    </section>
   );
   return (
     <div className="stack" style={{ gap: 18 }}>
-      <div className="row-between">
-        <span className="faint" style={{ fontSize: 13 }}>Departments, designations and branches are shared with the employee directory.</span>
-        {can('masters.manage') && <button className="btn btn-secondary" onClick={() => nav('/masters')}>Manage masters</button>}
+      <div className="row-between hra-note">
+        <span className="faint" style={{ fontSize: 13 }}><Icon name="link" size={14} /> Departments, designations and branches are shared with the employee directory.</span>
+        {can('masters.manage') && <button className="btn btn-secondary" onClick={() => nav('/masters')}><Icon name="settings" size={15} /> Manage masters</button>}
       </div>
-      <div className="grid-auto" style={{ ['--min' as string]: '220px' }}>
-        {block('Departments', m?.departments.map((d) => ({ id: d.id, name: d.name, meta: `${d.employees}` })))}
-        {block('Designations', m?.designations.map((d) => ({ id: d.id, name: d.name, meta: `${d.employees}` })))}
-        {block('Branches', m?.branches.map((d) => ({ id: d.id, name: d.name, meta: `${d.employees}` })))}
+      <div className="grid-auto hra-masters" style={{ ['--min' as string]: '220px' }}>
+        {block('Departments', 'building', 'blue', m?.departments.map((d) => ({ id: d.id, name: d.name, meta: `${d.employees}` })))}
+        {block('Designations', 'idCard', 'violet', m?.designations.map((d) => ({ id: d.id, name: d.name, meta: `${d.employees}` })))}
+        {block('Branches', 'mapPin', 'teal', m?.branches.map((d) => ({ id: d.id, name: d.name, meta: `${d.employees}` })))}
       </div>
-      <div className="row-between">
+      <div className="row-between hra-sec">
         <div>
           <div className="kicker">Interview rounds</div>
           <div className="faint" style={{ fontSize: 13 }}>Round types used when scheduling interviews, with the scorecard criteria for each.</div>
         </div>
-        <button className="btn btn-secondary" onClick={() => setAdding(true)}>Add round</button>
+        <button className="btn btn-primary" onClick={() => setAdding(true)}><Icon name="plus" size={15} /> Add round</button>
       </div>
+      <div className="rc-table em-table hra-table">
       <DataTable
+        mobileCards
         columns={[
-          { key: 'n', header: 'Round', render: (r: RoundRow) => r.name },
-          { key: 'd', header: 'Duration', render: (r: RoundRow) => <span className="tnum">{r.defaultDurationMin} min</span> },
-          { key: 'c', header: 'Scorecard criteria', render: (r: RoundRow) => <span className="faint">{r.criteria.map((c) => c.label).join(', ') || '—'}</span> },
+          { key: 'n', header: 'Round', render: (r: RoundRow) => <span className="hra-round"><span className="hra-round-ic" aria-hidden="true"><Icon name="calendarCheck" size={15} /></span><b>{r.name}</b></span> },
+          { key: 'd', header: 'Duration', render: (r: RoundRow) => <span className="hra-num n-open tnum"><Icon name="clock" size={13} />{r.defaultDurationMin} min</span> },
+          { key: 'c', header: 'Scorecard criteria', render: (r: RoundRow) => (r.criteria.length ? <span className="hra-crit">{r.criteria.map((c, i) => <span key={i}>{c.label}</span>)}</span> : <span className="faint">—</span>) },
           { key: 'a', header: '', render: (r: RoundRow) => <button className="btn btn-ghost btn-sm" onClick={(e) => { e.stopPropagation(); setRemoving(r); }}>Remove</button> },
         ]}
         rows={rounds.data}
@@ -229,9 +290,11 @@ function JobMasters() {
         rowKey={(r) => r.id}
         empty="No interview rounds yet."
       />
+      </div>
       {adding && (
         <FormModal
-          title="Add interview round"
+          className={RC_DLG}
+          title={<RcDlgTitle icon="calendarCheck" sub="Used when scheduling interviews">Add interview round</RcDlgTitle>}
           fields={[
             { name: 'name', label: 'Round name', type: 'text', span: 2, required: true, placeholder: 'System design' },
             { name: 'defaultDurationMin', label: 'Default duration (minutes)', type: 'number' },

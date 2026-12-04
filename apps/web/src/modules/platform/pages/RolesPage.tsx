@@ -10,8 +10,11 @@ import {
   type RoleDto,
   type RolesResponse,
 } from '@lexisora/shared';
-import { Check, ConfirmDialog, ErrorBlock, Loading, Modal, PageHeader, Tabs } from '@/components/ui';
+import { Check, ConfirmDialog, ErrorBlock, Loading, Modal } from '@/components/ui';
 import { FormModal, type FieldDef } from '@/components/form';
+import { Icon, type IconName } from '@/components/icons';
+import { hueOf } from '@/components/premium';
+import { RC_DLG, RcDlgTitle, RcEmpty, RcFigure, RcHero, RcSeg } from '@/modules/people/recruit-ui';
 import { HttpError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useAction } from '@/lib/query';
@@ -21,6 +24,7 @@ import { qk, rolesApi, useRoles } from '../api';
 import { RoleMembers } from './RoleMembers';
 import { RoleEditor, type RoleEditorAction } from './RoleEditor';
 import '../platform.css';
+import '../roles-premium.css';
 
 type Row = { label: string; keys: string[] };
 type Change =
@@ -44,6 +48,33 @@ type Undo = { roleId: string; previous: string[]; text: string; until: number };
 const NONE = '__none__';
 const isHighRisk = (k: string) => (HIGH_RISK_KEYS as readonly string[]).includes(k);
 
+const TAB_ICON: Record<Tab, IconName> = { matrix: 'grid', members: 'users', all: 'listChecks' };
+
+/** Icon for a matrix row / permission group, picked from its label. */
+const ICON_RULES: [RegExp, IconName][] = [
+  [/mobile/i, 'phone'],
+  [/timesheet|attendance|time/i, 'clock'],
+  [/holiday|leave|calendar/i, 'calendar'],
+  [/task|board|project|kanban/i, 'kanban'],
+  [/payroll|ledger|finance|salary|invoice|purchase|gst|vat/i, 'wallet'],
+  [/notice|announce|feed/i, 'megaphone'],
+  [/recruit|job|candidate|interview/i, 'userPlus'],
+  [/cctv|camera/i, 'video'],
+  [/role|access|permission|security|audit/i, 'shield'],
+  [/employee|people|member/i, 'users'],
+  [/asset|device/i, 'laptop'],
+  [/document|vault|filing|policy|policies/i, 'fileText'],
+  [/appraisal|kudos|award/i, 'award'],
+  [/learning|course/i, 'graduation'],
+  [/branding|theme/i, 'palette'],
+  [/billing|subscription|plan/i, 'creditCard'],
+  [/room|visitor|workplace/i, 'building'],
+  [/helpdesk|support|ticket/i, 'lifebuoy'],
+  [/setting|admin|region/i, 'settings'],
+];
+const iconFor = (label: string): IconName => ICON_RULES.find(([re]) => re.test(label))?.[1] ?? 'layers';
+const initialsOf = (name: string) => name.split(/[\s/&·]+/).filter(Boolean).map((p) => p[0]).slice(0, 2).join('').toUpperCase() || '?';
+
 /** Tri-state matrix checkbox: ✓ all keys of the row, half-fill some, empty none. */
 function TriCheck({ state, onClick, disabled, label }: { state: MatrixCellState; onClick?: () => void; disabled?: boolean; label?: string }) {
   return (
@@ -60,7 +91,7 @@ function TriCheck({ state, onClick, disabled, label }: { state: MatrixCellState;
         onClick?.();
       }}
     >
-      {state === 'all' ? '✓' : ''}
+      {state === 'all' ? <Icon name="check" size={13} /> : state === 'some' ? <i className="ro-some" aria-hidden="true" /> : null}
     </button>
   );
 }
@@ -237,23 +268,39 @@ export default function RolesPage() {
 
   const head = (r: RoleDto) => (
     <span className="pf-head-wrap">
-      <button type="button" className="pf-role-head" aria-haspopup="menu" aria-expanded={menuFor === r.id} onClick={() => setMenuFor((m) => (m === r.id ? null : r.id))} title={r.description ?? r.name}>
-        {r.shortName}
-        {r.isMine && <span className="pf-mine">· you</span>}
+      <button
+        type="button"
+        className={`pf-role-head ro-role-head${r.isMine ? ' mine' : ''}`}
+        style={{ '--h': hueOf(r.name) } as React.CSSProperties}
+        aria-haspopup="menu"
+        aria-expanded={menuFor === r.id}
+        onClick={() => setMenuFor((m) => (m === r.id ? null : r.id))}
+        title={r.description ?? r.name}
+      >
+        <span className="ro-role-tile" aria-hidden="true">{initialsOf(r.shortName)}</span>
+        <span className="ro-role-name">
+          {r.shortName}
+          {r.isMine && <span className="pf-mine ro-you">You</span>}
+        </span>
+        <span className="ro-role-sub">
+          <Icon name="users" size={11} />
+          {r.memberCount}
+          <Icon name="chevronDown" size={11} />
+        </span>
       </button>
       {menuFor === r.id && (
-        <div className="menu" role="menu">
-          <button onClick={() => onMenu(r, 'rename')}>Rename</button>
-          <button onClick={() => onMenu(r, 'describe')}>Description</button>
-          <button onClick={() => onMenu(r, 'duplicate')}>Duplicate</button>
-          <button onClick={() => onMenu(r, 'members')}>Members · {r.memberCount}</button>
-          <button onClick={() => onMenu(r, 'permissions')}>Edit all permissions</button>
+        <div className="menu ro-menu" role="menu">
+          <button onClick={() => onMenu(r, 'rename')}><Icon name="pen" size={14} />Rename</button>
+          <button onClick={() => onMenu(r, 'describe')}><Icon name="fileText" size={14} />Description</button>
+          <button onClick={() => onMenu(r, 'duplicate')}><Icon name="layers" size={14} />Duplicate</button>
+          <button onClick={() => onMenu(r, 'members')}><Icon name="users" size={14} />Members · {r.memberCount}</button>
+          <button onClick={() => onMenu(r, 'permissions')}><Icon name="listChecks" size={14} />Edit all permissions</button>
           {r.isSystem ? (
-            <button disabled title="System roles can’t be deleted. You can rename them or change their permissions.">Delete</button>
+            <button disabled title="System roles can’t be deleted. You can rename them or change their permissions."><Icon name="lock" size={14} />Delete</button>
           ) : r.memberCount > 0 ? (
-            <button onClick={() => onMenu(r, 'members')}>Reassign members…</button>
+            <button onClick={() => onMenu(r, 'members')}><Icon name="refresh" size={14} />Reassign members…</button>
           ) : (
-            <button onClick={() => onMenu(r, 'delete')}>Delete</button>
+            <button className="ro-menu-danger" onClick={() => onMenu(r, 'delete')}><Icon name="trash" size={14} />Delete</button>
           )}
         </div>
       )}
@@ -263,38 +310,61 @@ export default function RolesPage() {
   const detailRole = modal?.kind === 'detail' ? list.find((r) => r.id === modal.roleId) : undefined;
   const focusRole = focus ? list.find((r) => r.id === focus) : undefined;
   const f = filter.trim().toLowerCase();
+  const memberTotal = list.reduce((n, r) => n + r.memberCount, 0);
+  const mobileRoles = list.filter((r) => r.permissions.includes('mobile.access')).length;
+  const customRoles = list.filter((r) => !r.isSystem).length;
 
   return (
-    <div className="stack" style={{ '--gap': '18px' } as React.CSSProperties} data-screen-label="Roles & access">
-      <PageHeader
+    <div className="stack rc-page ro-page" style={{ '--gap': '18px', gap: 18 } as React.CSSProperties} data-screen-label="Roles & access">
+      <RcHero
+        icon="key"
         title="Roles & access"
         sub="Module permissions per role. Mobile access is off by default and should be enabled only for top-level roles."
-        actions={<button className="btn btn-primary" onClick={() => setModal({ kind: 'add' })}>Add role</button>}
+        actions={
+          <>
+            {data.plan !== 'INTERNAL' && data.plan !== 'ENTERPRISE' && <span className="ro-plan"><Icon name="sparkle" size={13} />{PLAN_LABELS[data.plan]} plan</span>}
+            <button className="btn rc-btn-glow" onClick={() => setModal({ kind: 'add' })}><Icon name="plus" size={16} />Add role</button>
+          </>
+        }
+        aside={
+          <div className="rc-pipe">
+            <div className="rc-figs">
+              <RcFigure value={list.length} label={customRoles ? `Roles · ${customRoles} custom` : 'Roles'} icon="key" tone="blue" />
+              <RcFigure value={memberTotal} label="People assigned" icon="users" tone="teal" />
+              <RcFigure value={items.size} label="Permissions" icon="listChecks" tone="violet" />
+              <RcFigure value={mobileRoles} label="Mobile-enabled" icon="phone" tone="amber" />
+            </div>
+          </div>
+        }
       />
-      <Tabs<Tab>
-        tabs={[
-          { value: 'matrix', label: 'Matrix' },
-          { value: 'members', label: 'Members' },
-          { value: 'all', label: 'All permissions' },
-        ]}
-        value={tab}
-        onChange={setTab}
-      />
+      <div className="ro-tabs">
+        <RcSeg<Tab>
+          label="Roles views"
+          value={tab}
+          onChange={setTab}
+          options={[
+            { value: 'matrix', label: 'Matrix', icon: TAB_ICON.matrix },
+            { value: 'members', label: 'Members', icon: TAB_ICON.members, count: memberTotal },
+            { value: 'all', label: 'All permissions', icon: TAB_ICON.all, count: items.size },
+          ]}
+        />
+      </div>
 
       {undo && (
-        <div className="pf-undo" role="status">
-          <span>Saved · {undo.text}</span>
-          <button className="btn btn-ghost btn-sm" onClick={() => void doUndo()}>Undo</button>
+        <div className="pf-undo ro-undo" role="status">
+          <span className="ro-undo-ic" aria-hidden="true"><Icon name="checkCircle" size={16} /></span>
+          <span className="ro-undo-text">Saved · {undo.text}</span>
+          <button className="btn btn-sm ro-undo-btn" onClick={() => void doUndo()}><Icon name="rotate" size={14} />Undo</button>
         </div>
       )}
 
       {tab === 'matrix' && (
         <>
-          <div style={{ overflowX: 'auto' }}>
-            <table className="table pf-matrix">
+          <div className="ro-matrix-wrap">
+            <table className="table pf-matrix ro-matrix">
               <thead>
                 <tr>
-                  <th>Module</th>
+                  <th><span className="ro-th-first"><Icon name="layers" size={14} />Module</span></th>
                   {list.map((r) => (
                     <th key={r.id} className="pf-rc">{head(r)}</th>
                   ))}
@@ -305,10 +375,16 @@ export default function RolesPage() {
                   const lockedAll = row.keys.every((k) => items.get(k)?.locked);
                   const minPlan = items.get(row.keys[0]!)?.minPlan;
                   return (
-                    <tr key={row.label}>
+                    <tr key={row.label} className={lockedAll ? 'ro-locked' : undefined}>
                       <td>
-                        {row.label}
-                        {lockedAll && minPlan && <span className="pf-lock" style={{ marginLeft: 8 }} title={`Needs the ${PLAN_LABELS[minPlan]} plan`}>{PLAN_LABELS[minPlan]}</span>}
+                        <span className="ro-mod">
+                          <span className="ro-mod-ic" aria-hidden="true"><Icon name={lockedAll ? 'lock' : iconFor(row.label)} size={15} /></span>
+                          <span className="ro-mod-text">
+                            <b>{row.label}</b>
+                            <small>{row.keys.length} {row.keys.length === 1 ? 'permission' : 'permissions'}</small>
+                          </span>
+                          {lockedAll && minPlan && <span className="pf-lock ro-plan-tag" title={`Needs the ${PLAN_LABELS[minPlan]} plan`}><Icon name="lock" size={11} />{PLAN_LABELS[minPlan]}</span>}
+                        </span>
                       </td>
                       {list.map((r) => {
                         const st = matrixCell(r.permissions, row);
@@ -330,10 +406,11 @@ export default function RolesPage() {
               </tbody>
             </table>
           </div>
-          <div className="pf-legend">
-            <span className="pf-cell"><TriCheck state="all" /> Every permission in the row</span>
-            <span className="pf-cell"><TriCheck state="some" /> Some — click to see which</span>
-            <span>Click a role name to rename, duplicate, see members or delete it. Changes apply immediately to everyone in the role.</span>
+          <div className="pf-legend ro-legend">
+            <span className="pf-cell ro-leg"><TriCheck state="all" /> Every permission in the row</span>
+            <span className="pf-cell ro-leg"><TriCheck state="some" /> Some — click to see which</span>
+            <span className="pf-cell ro-leg"><TriCheck state="none" /> None</span>
+            <span className="ro-leg-note"><Icon name="alert" size={14} />Click a role name to rename, duplicate, see members or delete it. Changes apply immediately to everyone in the role.</span>
           </div>
         </>
       )}
@@ -341,20 +418,23 @@ export default function RolesPage() {
       {tab === 'members' && <RoleMembers roles={list} roleId={membersRole ?? list[0]?.id ?? null} onRoleId={setMembersRole} />}
 
       {tab === 'all' && (
-        <div className="stack">
-          <div className="row-between">
-            <div className="row" style={{ gap: 8, flex: '1 1 320px' }}>
-              <input className="input" placeholder="Filter permissions" value={filter} onChange={(e) => setFilter(e.target.value)} style={{ maxWidth: 260, flex: '1 1 160px' }} aria-label="Filter permissions" />
-              <select className="input" style={{ maxWidth: 220, flex: '1 1 140px' }} value={focusRole?.id ?? ''} onChange={(e) => setFocus(e.target.value || null)} aria-label="Show roles">
-                <option value="">All roles side by side</option>
-                {list.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.name}
-                  </option>
-                ))}
-              </select>
+        <div className="stack" style={{ gap: 14 }}>
+          <div className="ro-toolbar">
+            <div className="ro-search">
+              <Icon name="search" size={15} />
+              <input className="input" placeholder="Filter permissions" value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Filter permissions" />
+              {filter && <button type="button" className="ro-search-x" onClick={() => setFilter('')} aria-label="Clear filter"><Icon name="x" size={13} /></button>}
             </div>
-            <span className="faint" style={{ fontSize: 12 }}>
+            <select className="input ro-role-pick" value={focusRole?.id ?? ''} onChange={(e) => setFocus(e.target.value || null)} aria-label="Show roles">
+              <option value="">All roles side by side</option>
+              {list.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.name}
+                </option>
+              ))}
+            </select>
+            <span className="ro-hint">
+              <Icon name="link" size={13} />
               Turning a permission on also turns on what it needs.{data.plan !== 'INTERNAL' && data.plan !== 'ENTERPRISE' ? ` Your plan: ${PLAN_LABELS[data.plan]}.` : ''}
             </span>
           </div>
@@ -369,12 +449,14 @@ export default function RolesPage() {
               onGroup={(group, keys, enabled) => request({ kind: 'bulk', role: focusRole, group, keys, enabled })}
               onAction={(a) => onMenu(focusRole, a)}
             />
+          ) : !data.groups.some((g) => g.items.some((i) => !f || i.label.toLowerCase().includes(f) || i.key.includes(f) || g.group.toLowerCase().includes(f))) ? (
+            <RcEmpty icon="search" title="No permissions match">Try another word, or clear the filter.</RcEmpty>
           ) : (
-          <div style={{ overflowX: 'auto' }}>
-            <table className="table pf-matrix">
+          <div className="ro-matrix-wrap ro-all-wrap">
+            <table className="table pf-matrix ro-matrix ro-all">
               <thead>
                 <tr>
-                  <th>Permission</th>
+                  <th><span className="ro-th-first"><Icon name="listChecks" size={14} />Permission</span></th>
                   {list.map((r) => (
                     <th key={r.id} className="pf-rc">{head(r)}</th>
                   ))}
@@ -386,8 +468,14 @@ export default function RolesPage() {
                   if (!shown.length) return null;
                   return (
                     <Fragment key={g.group}>
-                      <tr className="pf-group-row">
-                        <td colSpan={list.length + 1}>{g.group}</td>
+                      <tr className="pf-group-row ro-group-row">
+                        <td colSpan={list.length + 1}>
+                          <span className="ro-group-label">
+                            <span className="ro-mod-ic" aria-hidden="true"><Icon name={iconFor(g.group)} size={14} /></span>
+                            {g.group}
+                            <span className="ro-group-n tnum">{shown.length}</span>
+                          </span>
+                        </td>
                       </tr>
                       {shown.map((i) => (
                         <tr key={i.key}>
@@ -395,8 +483,8 @@ export default function RolesPage() {
                             <div className="pf-perm-label">
                               <span>
                                 {i.label}
-                                {i.locked && i.minPlan && <span className="pf-lock" style={{ marginLeft: 8 }}>{PLAN_LABELS[i.minPlan]}</span>}
-                                {i.highRisk && <span className="pf-lock" style={{ marginLeft: 8 }} title="Asks for confirmation">High risk</span>}
+                                {i.locked && i.minPlan && <span className="pf-lock ro-plan-tag" style={{ marginLeft: 8 }}><Icon name="lock" size={11} />{PLAN_LABELS[i.minPlan]}</span>}
+                                {i.highRisk && <span className="pf-lock ro-risk" style={{ marginLeft: 8 }} title="Asks for confirmation"><Icon name="alert" size={11} />High risk</span>}
                               </span>
                               <small>
                                 <span className="pf-key">{i.key}</span>
@@ -434,7 +522,8 @@ export default function RolesPage() {
 
       {modal?.kind === 'add' && (
         <FormModal
-          title="Add role"
+          title={<RcDlgTitle icon="key" sub="Start from an existing role's permissions, then fine-tune them">Add role</RcDlgTitle>}
+          className={RC_DLG}
           fields={roleFields(list)}
           initial={{ copyFromRoleId: employeeRole?.id ?? NONE }}
           onSubmit={(v) => createRole.mutateAsync({ name: v.name, copyFromRoleId: v.copyFromRoleId === NONE ? null : v.copyFromRoleId })}
@@ -443,7 +532,8 @@ export default function RolesPage() {
       )}
       {modal?.kind === 'duplicate' && (
         <FormModal
-          title={`Duplicate ${modal.role.name}`}
+          title={<RcDlgTitle icon="layers" sub={`${modal.role.permissions.length} permissions are copied · no members`}>{`Duplicate ${modal.role.name}`}</RcDlgTitle>}
+          className={RC_DLG}
           fields={[{ name: 'name', label: 'Role name', type: 'text', span: 2, required: true }]}
           initial={{ name: `${modal.role.name} copy`.slice(0, 40) }}
           intro={<span className="muted">The new role starts with the same {modal.role.permissions.length} permissions and no members.</span>}
@@ -453,7 +543,8 @@ export default function RolesPage() {
       )}
       {modal?.kind === 'rename' && (
         <FormModal
-          title={`Rename ${modal.role.name}`}
+          title={<RcDlgTitle icon="pen" sub={`${modal.role.memberCount} ${modal.role.memberCount === 1 ? 'member sees' : 'members see'} the new name immediately`}>{`Rename ${modal.role.name}`}</RcDlgTitle>}
+          className={RC_DLG}
           fields={[{ name: 'name', label: 'Role name', type: 'text', span: 2, required: true }]}
           initial={{ name: modal.role.name }}
           onSubmit={(v) => updateRole.mutateAsync({ id: modal.role.id, name: v.name })}
@@ -462,7 +553,8 @@ export default function RolesPage() {
       )}
       {modal?.kind === 'describe' && (
         <FormModal
-          title={`Description · ${modal.role.name}`}
+          title={<RcDlgTitle icon="fileText" sub="Shown when hovering the role name">{`Description · ${modal.role.name}`}</RcDlgTitle>}
+          className={RC_DLG}
           fields={[{ name: 'description', label: 'Description', type: 'area', span: 2, placeholder: 'Who should have this role and why' }]}
           initial={{ description: modal.role.description ?? '' }}
           onSubmit={(v) => updateRole.mutateAsync({ id: modal.role.id, description: v.description ?? null })}
@@ -509,18 +601,23 @@ export default function RolesPage() {
         />
       )}
       {modal?.kind === 'detail' && detailRole && (
-        <Modal title={`${modal.row.label} · ${detailRole.name}`} onClose={close} actions={<button className="btn btn-secondary" onClick={close}>Done</button>}>
-          <div className="dialog-body stack">
-            <span className="muted" style={{ fontSize: 13 }}>This row bundles {modal.row.keys.length} permissions. Turn them on or off one by one.</span>
+        <Modal
+          title={<RcDlgTitle icon={iconFor(modal.row.label)} sub={`${detailRole.name} · ${modal.row.keys.filter((k) => detailRole.permissions.includes(k)).length} of ${modal.row.keys.length} on`}>{modal.row.label}</RcDlgTitle>}
+          className={`${RC_DLG} ro-dlg`}
+          onClose={close}
+          actions={<button className="btn btn-secondary" onClick={close}>Done</button>}
+        >
+          <div className="dialog-body">This row bundles {modal.row.keys.length} permissions. Turn them on or off one by one.</div>
+          <div className="ro-detail-list">
             {modal.row.keys.map((k) => {
               const it = items.get(k);
               const on = detailRole.permissions.includes(k);
               return (
-                <div key={k} className="row-between" style={{ borderTop: '1px solid var(--color-divider)', paddingTop: 8 }}>
+                <div key={k} className={`ro-detail-item${on ? ' on' : ''}`}>
                   <div className="pf-perm-label">
                     <span>
                       {it?.label ?? k}
-                      {it?.locked && it.minPlan && <span className="pf-lock" style={{ marginLeft: 8 }}>{PLAN_LABELS[it.minPlan]}</span>}
+                      {it?.locked && it.minPlan && <span className="pf-lock ro-plan-tag" style={{ marginLeft: 8 }}><Icon name="lock" size={11} />{PLAN_LABELS[it.minPlan]}</span>}
                     </span>
                     <small className="pf-key">{k}</small>
                   </div>
