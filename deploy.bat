@@ -16,7 +16,7 @@ title Lexisora HRMS - Deploy Launcher
 ::                  deploy.bat logs       follow live logs
 ::                  deploy.bat rebuild    rebuild images after a code update, then start
 ::                  deploy.bat backup     database dump + uploaded files into backups\
-::                  deploy.bat tracker    build the Windows desktop tracker installer
+::                  deploy.bat tracker    build the Windows + Linux desktop tracker installers
 ::                  deploy.bat open       open the web portal
 ::                  deploy.bat reset      DELETE all data and start fresh (asks first)
 :: ============================================================
@@ -57,7 +57,7 @@ echo.
 echo   --- MAINTAIN ---------------------------------------
 echo   [6]  Rebuild ^& Deploy  ^(after pulling new code^)
 echo   [7]  Backup Now        ^(database + uploaded files^)
-echo   [8]  Build Desktop Tracker Installer ^(Windows .exe^)
+echo   [8]  Build Desktop Tracker Installers ^(Windows .exe + Linux .AppImage^)
 echo.
 echo   --- OTHER ------------------------------------------
 echo   [9]  Open Web Portal in Browser
@@ -226,7 +226,10 @@ exit /b 1
   call :read_env
   echo.
   echo  =====================================================
-  echo   Building the Windows desktop tracker installer...
+  echo   Building the Windows + Linux desktop tracker installers...
+  echo   ^(macOS needs a Mac - electron-builder can't cross-build a .dmg here;
+  echo    build it there with: pnpm --filter @lexisora/tracker dist:mac, then
+  echo    deploy\publish-tracker.ps1 -Platform mac -InstallerPath ^<file.dmg^>^)
   echo  =====================================================
   where node >nul 2>&1
   if errorlevel 1 (
@@ -242,17 +245,22 @@ exit /b 1
       goto :done_fail
     )
   )
-  :: Builds the installer for the live server (apps\tracker\tracker.config.json) and uploads it there
-  :: (asks for a platform-admin login): My profile ^> Devices ^> Download for Windows.
-  powershell -NoProfile -ExecutionPolicy Bypass -File "deploy\publish-tracker.ps1"
+  :: Builds each installer for the live server (apps\tracker\tracker.config.json) and uploads it there
+  :: (asks for a platform-admin login): My profile ^> Devices.
+  powershell -NoProfile -ExecutionPolicy Bypass -File "deploy\publish-tracker.ps1" -Platform win
   if errorlevel 1 (
-    echo  ERROR: Tracker build failed. See the output above.
+    echo  ERROR: Windows tracker build failed. See the output above.
+    goto :done_fail
+  )
+  powershell -NoProfile -ExecutionPolicy Bypass -File "deploy\publish-tracker.ps1" -Platform linux
+  if errorlevel 1 (
+    echo  ERROR: Linux tracker build failed. See the output above.
     goto :done_fail
   )
   echo.
-  echo  Share the portal's download button ^(or the .exe below^). Employees sign in, then pair
+  echo  Share the portal's download buttons ^(or the files below^). Employees sign in, then pair
   echo  the 6-digit code under My profile ^> Devices in the web portal.
-  dir /b "apps\tracker\dist\*.exe" 2>nul
+  dir /b "apps\tracker\dist\*.exe" "apps\tracker\dist\*.AppImage" 2>nul
   if not defined NOPAUSE start "" "apps\tracker\dist"
   goto :done_ok
 
