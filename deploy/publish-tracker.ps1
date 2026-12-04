@@ -1,14 +1,16 @@
 <#
-  Builds the Windows desktop tracker installer and publishes it to an HRMS server, so employees can
-  download it from the web portal (My profile -> Devices -> Download for Windows) and installed
-  trackers are offered the update.
+  Builds a desktop tracker installer and publishes it to an HRMS server, so employees can download it
+  from the web portal (My profile -> Devices) and installed trackers are offered the update.
 
     powershell -ExecutionPolicy Bypass -File deploy\publish-tracker.ps1
-        build for the live server in apps\tracker\tracker.config.json and upload it there
+        build the Windows installer for the live server in apps\tracker\tracker.config.json and upload it
+    powershell -ExecutionPolicy Bypass -File deploy\publish-tracker.ps1 -Platform linux
+        build the Linux AppImage instead (buildable on Windows/Linux; -Platform mac needs a Mac — electron-builder
+        cannot cross-build .dmg installers)
     powershell -ExecutionPolicy Bypass -File deploy\publish-tracker.ps1 -ServerUrl https://hrms.example.com
         build for / upload to another server
-    powershell -ExecutionPolicy Bypass -File deploy\publish-tracker.ps1 -InstallerPath <file.exe>
-        upload an installer built elsewhere (GitHub CI artifact)
+    powershell -ExecutionPolicy Bypass -File deploy\publish-tracker.ps1 -Platform linux -InstallerPath <file.AppImage>
+        upload an installer built elsewhere (GitHub CI artifact, or a Mac for -Platform mac)
     powershell -ExecutionPolicy Bypass -File deploy\publish-tracker.ps1 -Local
         put it into this PC's Docker stack instead (docker cp, no sign-in needed)
 
@@ -17,6 +19,8 @@
   Bump "version" in apps\tracker\package.json before publishing an update.
 #>
 param(
+  [ValidateSet('win', 'linux', 'mac')]
+  [string]$Platform = 'win',
   [string]$ServerUrl = '',
   [string]$Notes = '',
   [switch]$Mandatory,
@@ -46,12 +50,22 @@ try {
 }
 
 # 2. Build -------------------------------------------------------------------------------------
+$platformSpec = @{
+  win   = @{ pattern = 'Lexisora-Tracker-Setup-{0}-x64.exe'; regex = '^Lexisora-Tracker-Setup-(\d+\.\d+\.\d+)-x64\.exe$'; distScript = 'dist:win' }
+  linux = @{ pattern = 'Lexisora-Tracker-{0}-x64.AppImage'; regex = '^Lexisora-Tracker-(\d+\.\d+\.\d+)-x64\.AppImage$'; distScript = 'dist:linux' }
+  mac   = @{ pattern = 'Lexisora-Tracker-{0}-x64.dmg'; regex = '^Lexisora-Tracker-(\d+\.\d+\.\d+)-(?:x64|arm64)\.dmg$'; distScript = 'dist:mac' }
+}
+$spec = $platformSpec[$Platform]
+if ($Platform -eq 'mac' -and -not $IsMacOS -and -not $InstallerPath) {
+  throw "Building the macOS .dmg requires running this on a Mac. Build it there (or in GitHub CI) and publish with -Platform mac -InstallerPath <file.dmg>."
+}
+
 $version = (Get-Content (Join-Path $root 'apps\tracker\package.json') -Raw | ConvertFrom-Json).version
-$fileName = "Lexisora-Tracker-Setup-$version-x64.exe"
+$fileName = $spec.pattern -f $version
 $installer = Join-Path $root "apps\tracker\dist\$fileName"
 if ($InstallerPath) {
   $installer = (Resolve-Path $InstallerPath).Path
-  if ((Split-Path $installer -Leaf) -notmatch '^Lexisora-Tracker-Setup-(\d+\.\d+\.\d+)-x64\.exe$') { throw "Expected a file named Lexisora-Tracker-Setup-<version>-x64.exe, got $installer" }
+  if ((Split-Path $installer -Leaf) -notmatch $spec.regex) { throw "Expected a file matching $($spec.regex) for -Platform $Platform, got $installer" }
   $version = $Matches[1]
   $fileName = Split-Path $installer -Leaf
   $SkipBuild = $true
@@ -67,10 +81,10 @@ if (-not $SkipBuild) {
   if ($LASTEXITCODE -ne 0) { throw 'Building @lexisora/shared failed' }
   $env:LEXISORA_SERVER_URL = $ServerUrl
   try {
-    & pnpm --filter '@lexisora/tracker' 'dist:win'
+    & pnpm --filter '@lexisora/tracker' $spec.distScript
     if ($LASTEXITCODE -ne 0) {
       $sac = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy' -ErrorAction SilentlyContinue).VerifiedAndReputablePolicyState
-      if ($sac -eq 1) {
+      if ($Platform -eq 'win' -and $sac -eq 1) {
         Write-Host ''
         Write-Host 'Smart App Control is ON on this PC. It blocks the unsigned uninstaller that the NSIS build has to run' -ForegroundColor Yellow
         Write-Host '("spawn UNKNOWN" above). Turn it off (Windows Security -> App & browser control), build in GitHub CI' -ForegroundColor Yellow
@@ -94,12 +108,13 @@ if ($Local) {
   $manifest = [ordered]@{ version = $version; file = $fileName; serverUrl = $ServerUrl; notes = $(if ($Notes) { $Notes } else { $null }); mandatory = [bool]$Mandatory; publishedAt = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ') }
   $tmp = Join-Path ([IO.Path]::GetTempPath()) 'lexisora-tracker-latest.json'
   [IO.File]::WriteAllText($tmp, ($manifest | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
-  & docker exec $api sh -c 'mkdir -p /data/storage/tracker-releases && find /data/storage/tracker-releases -maxdepth 1 -name "*.exe" -delete'
-  & docker cp $installer "${api}:/data/storage/tracker-releases/$fileName"
+  $remoteDir = "/data/storage/tracker-releases/$Platform"
+  & docker exec $api sh -c "mkdir -p $remoteDir && find $remoteDir -maxdepth 1 -type f ! -name latest.json -delete"
+  & docker cp $installer "${api}:${remoteDir}/$fileName"
   if ($LASTEXITCODE -ne 0) { throw 'Copying the installer into the API container failed' }
-  & docker cp $tmp "${api}:/data/storage/tracker-releases/latest.json"
+  & docker cp $tmp "${api}:${remoteDir}/latest.json"
   Remove-Item $tmp -ErrorAction SilentlyContinue
-  Write-Host "Published v$version to this PC's stack." -ForegroundColor Green
+  Write-Host "Published $Platform v$version to this PC's stack." -ForegroundColor Green
   exit 0
 }
 
@@ -124,22 +139,23 @@ try {
 $token = $login.accessToken
 if (-not $token) { throw 'Sign-in returned no access token' }
 
-Write-Host "Uploading v$version to $ServerUrl ($sizeMb MB)..."
+Write-Host "Uploading $Platform v$version to $ServerUrl ($sizeMb MB)..."
 $curlArgs = @('-sS', '--fail-with-body', '-X', 'POST', '-H', "Authorization: Bearer $token",
   '-F', "file=@$installer;type=application/octet-stream",
   '--form-string', "serverUrl=$ServerUrl",
   '--form-string', "mandatory=$(if ($Mandatory) { 'true' } else { 'false' })")
 if ($Notes) { $curlArgs += @('--form-string', "notes=$Notes") }
-$curlArgs += "$ServerUrl/api/v1/tracker/releases"
+$curlArgs += "$ServerUrl/api/v1/tracker/releases/$Platform"
 $out = & curl.exe @curlArgs
 if ($LASTEXITCODE -ne 0) { throw "Upload failed: $out" }
 $r = $out | ConvertFrom-Json
 
+$platformLabel = @{ win = 'Windows'; linux = 'Linux'; mac = 'macOS' }[$Platform]
 Write-Host ''
-Write-Host "Published Lexisora Tracker v$($r.version)" -ForegroundColor Green
-Write-Host "  Download page : $ServerUrl  ->  My profile -> Devices -> Download for Windows"
+Write-Host "Published Lexisora Tracker ($platformLabel) v$($r.version)" -ForegroundColor Green
+Write-Host "  Download page : $ServerUrl  ->  My profile -> Devices -> Download for $platformLabel"
 Write-Host "  Direct link   : $($r.downloadUrl)"
 Write-Host "  Connects to   : $ServerUrl  (built into the installer)"
 Write-Host ''
-Write-Host 'The installer is not code-signed: Windows shows "Windows protected your PC" -> More info -> Run anyway.'
-Write-Host 'PCs with Smart App Control ON block it completely until the app is code-signed.'
+Write-Host 'The installer is not code-signed yet: each OS warns once on first run (see the portal page for the exact steps).'
+if ($Platform -eq 'win') { Write-Host 'Windows PCs with Smart App Control ON block it completely until the app is code-signed.' }

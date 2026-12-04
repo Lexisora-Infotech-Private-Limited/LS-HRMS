@@ -83,3 +83,85 @@ jobs:
             apps/tracker/dist/*.exe
             apps/tracker/dist/latest.json
           if-no-files-found: error
+
+  tracker-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build:shared
+      - run: pnpm --filter @lexisora/tracker test
+
+      - run: pnpm --filter @lexisora/tracker dist:linux
+        env:
+          LEXISORA_SERVER_URL: ${{ vars.LEXISORA_SERVER_URL }}
+      # latest.json next to the installer: the deploy job publishes both on the server (deploy.sh),
+      # so the portal's "Download for Linux" always offers the build that went live.
+      - name: Release manifest
+        env:
+          LEXISORA_SERVER_URL: ${{ vars.LEXISORA_SERVER_URL }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const version = require("./apps/tracker/package.json").version;
+            const file = `Lexisora-Tracker-${version}-x64.AppImage`;
+            if (!fs.existsSync(`apps/tracker/dist/${file}`)) throw new Error(`apps/tracker/dist/${file} was not built`);
+            const serverUrl = (process.env.LEXISORA_SERVER_URL || "").trim()
+              || JSON.parse(fs.readFileSync("apps/tracker/tracker.config.json", "utf8")).serverUrl;
+            const manifest = { version, file, serverUrl, notes: null, mandatory: false, publishedAt: new Date().toISOString() };
+            fs.writeFileSync("apps/tracker/dist/latest.json", JSON.stringify(manifest, null, 2));
+            console.log(manifest);
+          '
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lexisora-tracker-installer-linux
+          path: |
+            apps/tracker/dist/*.AppImage
+            apps/tracker/dist/latest.json
+          if-no-files-found: error
+
+  tracker-mac:
+    runs-on: macos-latest # Apple Silicon (arm64) — electron-builder can only build macOS installers on macOS.
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build:shared
+      - run: pnpm --filter @lexisora/tracker test
+
+      # Unsigned (no Apple Developer ID / notarization configured): Gatekeeper warns once on first
+      # run (right-click -> Open), same as the portal's macOS download card already explains.
+      # arm64 only here (not the dist:mac script's --x64 --arm64) — one file to publish, matching
+      # the runner's own architecture; add x64 back if Intel Macs need their own installer later.
+      - run: cd apps/tracker && node scripts/make-icon.mjs && npx electron-vite build && npx electron-builder --mac --arm64 --config electron-builder.config.js --publish never
+        env:
+          LEXISORA_SERVER_URL: ${{ vars.LEXISORA_SERVER_URL }}
+      # latest.json next to the installer: the deploy job publishes both on the server (deploy.sh),
+      # so the portal's "Download for Mac" always offers the build that went live.
+      - name: Release manifest
+        env:
+          LEXISORA_SERVER_URL: ${{ vars.LEXISORA_SERVER_URL }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const version = require("./apps/tracker/package.json").version;
+            const file = `Lexisora-Tracker-${version}-arm64.dmg`;
+            if (!fs.existsSync(`apps/tracker/dist/${file}`)) throw new Error(`apps/tracker/dist/${file} was not built`);
+            const serverUrl = (process.env.LEXISORA_SERVER_URL || "").trim()
+              || JSON.parse(fs.readFileSync("apps/tracker/tracker.config.json", "utf8")).serverUrl;
+            const manifest = { version, file, serverUrl, notes: null, mandatory: false, publishedAt: new Date().toISOString() };
+            fs.writeFileSync("apps/tracker/dist/latest.json", JSON.stringify(manifest, null, 2));
+            console.log(manifest);
+          '
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lexisora-tracker-installer-mac
+          path: |
+            apps/tracker/dist/*.dmg
+            apps/tracker/dist/latest.json
+          if-no-files-found: error

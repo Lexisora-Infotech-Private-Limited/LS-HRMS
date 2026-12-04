@@ -80,7 +80,9 @@ function OwnDevices() {
 
   return (
     <div className="stack" data-screen-label="Profile · Devices">
-      <TrackerDownloadCard />
+      <TrackerDownloadCard platform="win" />
+      <TrackerDownloadCard platform="linux" />
+      <TrackerDownloadCard platform="mac" />
       <Card
         kicker="Devices"
         title="Desktop tracker"
