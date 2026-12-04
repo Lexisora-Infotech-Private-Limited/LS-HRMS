@@ -79,10 +79,14 @@ export function TrackerDownloadCard({ platform }: { platform: TrackerPlatform })
                 ? 'Checking for the latest installer…'
                 : "Couldn't check for the installer right now."}
         </p>
-        {r && (
+        {r ? (
           <a className="btn btn-primary" href={trackerDownloadPath(platform)} download={r.fileName}>
             {label.button}
           </a>
+        ) : (
+          <button className="btn btn-primary" disabled title="Not published on this server yet">
+            {label.button}
+          </button>
         )}
       </div>
 
