@@ -54,6 +54,8 @@ const config = {
     artifactName: 'Lexisora-Tracker-Setup-${version}-${arch}.${ext}',
   },
   linux: {
+    // ${arch} resolves to "x86_64" here (electron-builder's Linux packaging convention), not "x64" —
+    // the release endpoint and publish script both expect that exact name.
     target: [{ target: 'AppImage', arch: ['x64'] }],
     icon: 'build/icon.png',
     category: 'Utility',

@@ -70,7 +70,7 @@ echo "API healthy"
 
 publish_tracker_release win .tracker-release 'Lexisora-Tracker-Setup-*-x64.exe' \
   || echo "WARNING: the Windows tracker installer was not published; the deploy itself is fine." >&2
-publish_tracker_release linux .tracker-release-linux 'Lexisora-Tracker-*-x64.AppImage' \
+publish_tracker_release linux .tracker-release-linux 'Lexisora-Tracker-*-x86_64.AppImage' \
   || echo "WARNING: the Linux tracker installer was not published; the deploy itself is fine." >&2
 publish_tracker_release mac .tracker-release-mac 'Lexisora-Tracker-*-arm64.dmg' \
   || echo "WARNING: the macOS tracker installer was not published; the deploy itself is fine." >&2

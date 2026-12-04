@@ -107,7 +107,7 @@ jobs:
           node -e '
             const fs = require("fs");
             const version = require("./apps/tracker/package.json").version;
-            const file = `Lexisora-Tracker-${version}-x64.AppImage`;
+            const file = `Lexisora-Tracker-${version}-x86_64.AppImage`;
             if (!fs.existsSync(`apps/tracker/dist/${file}`)) throw new Error(`apps/tracker/dist/${file} was not built`);
             const serverUrl = (process.env.LEXISORA_SERVER_URL || "").trim()
               || JSON.parse(fs.readFileSync("apps/tracker/tracker.config.json", "utf8")).serverUrl;

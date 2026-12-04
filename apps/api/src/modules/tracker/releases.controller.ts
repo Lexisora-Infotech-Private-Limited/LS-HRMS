@@ -31,7 +31,7 @@ const PLATFORMS: Platform[] = ['win', 'linux', 'mac'];
 
 const PLATFORM_SPEC: Record<Platform, { re: RegExp; mime: string; magic?: (path: string) => boolean }> = {
   win: { re: /^Lexisora-Tracker-Setup-(\d+\.\d+\.\d+)-x64\.exe$/, mime: 'application/vnd.microsoft.portable-executable', magic: startsWithMZ },
-  linux: { re: /^Lexisora-Tracker-(\d+\.\d+\.\d+)-x64\.AppImage$/, mime: 'application/x-executable', magic: startsWithELF },
+  linux: { re: /^Lexisora-Tracker-(\d+\.\d+\.\d+)-x86_64\.AppImage$/, mime: 'application/x-executable', magic: startsWithELF },
   mac: { re: /^Lexisora-Tracker-(\d+\.\d+\.\d+)-(?:x64|arm64)\.dmg$/, mime: 'application/x-apple-diskimage' },
 };
 

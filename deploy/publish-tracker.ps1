@@ -52,7 +52,7 @@ try {
 # 2. Build -------------------------------------------------------------------------------------
 $platformSpec = @{
   win   = @{ pattern = 'Lexisora-Tracker-Setup-{0}-x64.exe'; regex = '^Lexisora-Tracker-Setup-(\d+\.\d+\.\d+)-x64\.exe$'; distScript = 'dist:win' }
-  linux = @{ pattern = 'Lexisora-Tracker-{0}-x64.AppImage'; regex = '^Lexisora-Tracker-(\d+\.\d+\.\d+)-x64\.AppImage$'; distScript = 'dist:linux' }
+  linux = @{ pattern = 'Lexisora-Tracker-{0}-x86_64.AppImage'; regex = '^Lexisora-Tracker-(\d+\.\d+\.\d+)-x86_64\.AppImage$'; distScript = 'dist:linux' }
   mac   = @{ pattern = 'Lexisora-Tracker-{0}-x64.dmg'; regex = '^Lexisora-Tracker-(\d+\.\d+\.\d+)-(?:x64|arm64)\.dmg$'; distScript = 'dist:mac' }
 }
 $spec = $platformSpec[$Platform]
