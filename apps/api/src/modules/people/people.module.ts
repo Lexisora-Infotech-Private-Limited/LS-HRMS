@@ -7,6 +7,7 @@ import { EsignService } from './documents/esign.service';
 import { VaultService } from './documents/vault.service';
 import { EmployeesController, MastersController, ProfileController } from './employees/employees.controller';
 import { EmployeesService } from './employees/employees.service';
+import { EmployeeEraseService } from './employees/erase.service';
 import { ProfileService } from './employees/profile.service';
 import { IdCardsController, VcardController } from './idcards/idcards.controller';
 import { IdCardsService } from './idcards/idcards.service';
@@ -50,6 +51,7 @@ import { VcardService } from './vcard/vcard.service';
   ],
   providers: [
     PeopleAccess,
+    EmployeeEraseService,
     EmployeesService,
     ProfileService,
     MastersService,

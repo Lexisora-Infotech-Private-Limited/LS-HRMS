@@ -156,6 +156,7 @@ export class ProfileService {
       editable: hr || rel.self
         ? {
             fullName: e.fullName,
+            empCode: e.empCode,
             phone: e.phone,
             personalEmail: e.personalEmail,
             departmentId: e.departmentId,

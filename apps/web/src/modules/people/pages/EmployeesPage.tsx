@@ -1,14 +1,14 @@
 import { useState, type CSSProperties } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { EMPLOYEE_TABS, formatDate, type EmployeeRow, type ImportPreview } from '@lexisora/shared';
+import { DEFAULT_DELETED_ERASE_DAYS, EMPLOYEE_TABS, formatDate, type EmployeeRow, type ImportPreview } from '@lexisora/shared';
 import { download } from '@/lib/api';
 import { useCan } from '@/lib/auth';
 import { useAction } from '@/lib/query';
 import { useToast } from '@/lib/toast';
 import { FileDrop } from '@/components/form';
 import { DataTable, Pager, type Column } from '@/components/table';
-import { Avatar, ErrorBlock, Modal, Tag } from '@/components/ui';
+import { Avatar, ConfirmDialog, ErrorBlock, Modal, Tag } from '@/components/ui';
 import { Icon, type IconName } from '@/components/icons';
 import { hueOf, SearchBox } from '@/components/premium';
 import { peopleApi, peopleKeys } from '../api';
@@ -49,6 +49,12 @@ export default function EmployeesPage() {
     success: (_res, r) => `${r.fullName} restored`,
     invalidate: [peopleKeys.employees, ['lookups']],
   });
+  const [erasing, setErasing] = useState<EmployeeRow | null>(null);
+  const erase = useAction((r: EmployeeRow) => peopleApi.eraseEmployee(r.id), {
+    success: (res, r) => (res.mode === 'REMOVED' ? `${r.fullName} erased for good` : `${r.fullName} erased · personal data wiped, payslip and attendance history kept`),
+    invalidate: [peopleKeys.employees, ['lookups']],
+    onSuccess: () => setErasing(null),
+  });
   const columns: Column<EmployeeRow>[] = [
     {
       key: 'n',
@@ -88,14 +94,29 @@ export default function EmployeesPage() {
     { key: 's', header: 'Status', render: (r) => <span className={`em-status s-${statusKind(r)}`}><i aria-hidden="true" />{r.statusLabel}</span> },
     ...(tab === 'deleted'
       ? [
-          { key: 'why', header: 'Deleted', render: (r: EmployeeRow) => <span style={{ fontSize: 12.5 }}>{r.deletedAt ? formatDate(r.deletedAt) : ''}{r.deletedByName ? ` · ${r.deletedByName}` : ''}{r.deleteReason ? <div className="faint">{r.deleteReason}</div> : null}</span> },
+          {
+            key: 'why',
+            header: 'Deleted',
+            render: (r: EmployeeRow) => (
+              <span style={{ fontSize: 12.5 }}>
+                {r.deletedAt ? formatDate(r.deletedAt) : ''}{r.deletedByName ? ` · ${r.deletedByName}` : ''}
+                {r.deleteReason ? <div className="faint">{r.deleteReason}</div> : null}
+                {r.eraseOn ? <div style={{ color: 'var(--color-danger)' }}>Auto-erase on {formatDate(r.eraseOn)}</div> : null}
+              </span>
+            ),
+          },
           {
             key: 'restore',
             header: '',
             render: (r: EmployeeRow) => (
-              <button className="btn btn-secondary btn-sm" disabled={restore.isPending} onClick={(e) => { e.stopPropagation(); restore.mutate(r); }}>
-                Restore
-              </button>
+              <span className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
+                <button className="btn btn-secondary btn-sm" disabled={restore.isPending} onClick={(e) => { e.stopPropagation(); restore.mutate(r); }}>
+                  Restore
+                </button>
+                <button className="btn btn-danger btn-sm" disabled={erase.isPending} onClick={(e) => { e.stopPropagation(); setErasing(r); }}>
+                  Erase
+                </button>
+              </span>
             ),
           },
         ]
@@ -169,6 +190,7 @@ export default function EmployeesPage() {
           </span>
         )}
       </div>
+      {tab === 'deleted' && manage && <AutoEraseBar />}
       {list.error ? (
         <ErrorBlock error={list.error} retry={() => void list.refetch()} />
       ) : !list.isLoading && list.data && list.data.items.length === 0 ? (
@@ -183,6 +205,68 @@ export default function EmployeesPage() {
       {list.data && <Pager page={page} pageSize={list.data.pageSize} total={list.data.total} onPage={setPage} />}
       {adding && <EmployeeFormModal onClose={() => setAdding(false)} />}
       {importing && <ImportModal onClose={() => setImporting(false)} />}
+      {erasing && (
+        <ConfirmDialog
+          title={`Erase ${erasing.fullName} for good?`}
+          body={
+            <div className="stack" style={{ gap: 8 }}>
+              <div>This can't be undone. The record leaves the Deleted tab and can't be restored. Emp ID {erasing.empCode} and {erasing.officialEmail} become free to use again.</div>
+              <div className="faint">If payslips, attendance or other history point at this person, that history is kept under "Erased employee" and only the personal data (name, contact, ID numbers, bank details, documents) is wiped.</div>
+            </div>
+          }
+          confirmLabel={erase.isPending ? 'Erasing…' : 'Erase for good'}
+          danger
+          busy={erase.isPending}
+          onConfirm={() => erase.mutate(erasing)}
+          onClose={() => setErasing(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+/** Deleted tab: deleted records are erased automatically N days after delete (N set here, or off). */
+function AutoEraseBar() {
+  const q = useQuery({ queryKey: [...peopleKeys.employees, 'erase-retention'], queryFn: peopleApi.deletedRetention });
+  const saved = q.data?.autoEraseDays ?? null;
+  const [on, setOn] = useState<boolean | null>(null);
+  const [days, setDays] = useState<string | null>(null);
+  const curOn = on ?? saved !== null;
+  const curDays = days ?? String(saved ?? DEFAULT_DELETED_ERASE_DAYS);
+  const n = Number(curDays);
+  const valid = !curOn || (Number.isInteger(n) && n >= 1 && n <= 3650);
+  const next = curOn ? n : null;
+  const dirty = q.data !== undefined && next !== saved;
+  const save = useAction(() => peopleApi.setDeletedRetention({ autoEraseDays: next }), {
+    success: next ? `Deleted records are now erased ${next} day${next === 1 ? '' : 's'} after delete` : 'Auto-erase turned off',
+    invalidate: [peopleKeys.employees],
+    onSuccess: () => {
+      setOn(null);
+      setDays(null);
+    },
+  });
+  if (!q.data) return null;
+  return (
+    <div className="note row" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+      <label className="radio" style={{ margin: 0 }}>
+        <input type="checkbox" checked={curOn} onChange={(e) => setOn(e.target.checked)} />
+        <span className="dot" style={{ borderRadius: 3 }} />
+        Erase deleted records automatically
+      </label>
+      {curOn && (
+        <span className="row" style={{ gap: 6, alignItems: 'center' }}>
+          after
+          <input className="input" type="number" min={1} max={3650} style={{ width: 80 }} value={curDays} onChange={(e) => setDays(e.target.value)} />
+          days
+        </span>
+      )}
+      <span className="faint" style={{ fontSize: 12.5 }}>{curOn ? 'Checked every night at 02:45. Restore a record before then to keep it.' : 'Records stay here until someone restores or erases them.'}</span>
+      {dirty && (
+        <button className="btn btn-primary btn-sm" disabled={!valid || save.isPending} onClick={() => save.mutate(undefined)}>
+          {save.isPending ? 'Saving…' : 'Save'}
+        </button>
+      )}
+      {!valid && <span style={{ color: 'var(--color-danger)', fontSize: 12.5 }}>Enter 1 to 3650 days</span>}
     </div>
   );
 }

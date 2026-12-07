@@ -18,7 +18,7 @@ export function WidgetApp() {
           ✕
         </button>
       </div>
-      <div className="tw-widget-timer">{s.worked}</div>
+      <div className="tw-widget-timer tw-tnum">{s.workedClock}</div>
       <div className="tw-widget-task">{s.activeTask ? `${s.activeTask.key} · ${s.activeTask.title}` : out ? 'Punch in to start tracking' : 'No task selected'}</div>
       <div className="tw-widget-shot">{s.widget.lastShot ?? (s.nextShot && !out ? s.nextShot : '')}</div>
       <div className="tw-grid-2">

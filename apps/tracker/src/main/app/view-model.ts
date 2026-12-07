@@ -66,14 +66,65 @@ export function idleDialog(
   return { cause, title, body, since: from, until: to, claimsAllowed };
 }
 
-/** "Punch out before shift end (18:30)?" when now < shiftEnd − 30 min (day shifts only). */
-export function earlyPunchOutPrompt(now: number, policy: Pick<TrackerPolicyResponse, 'shiftStart' | 'shiftEnd'> | null): string | null {
-  if (!policy) return null;
-  const end = parseHHMM(policy.shiftEnd);
+/**
+ * The web's worked clock (AttendanceToday / TrackerToday.clock) at local time `now`:
+ * workedSecondsClosed − deductedSeconds + whole seconds since the open punch-in (until breakSince).
+ * `offsetMs` = server − local clock. Both apps use this formula, so they show the same second.
+ */
+export function attendanceClockSeconds(
+  c: { workedSecondsClosed: number; deductedSeconds: number; openSessionStart: string | null; breakSince: string | null },
+  now: number,
+  offsetMs: number,
+): number | null {
+  const open = c.openSessionStart ? Date.parse(c.openSessionStart) : NaN;
+  if (!Number.isFinite(open)) return null;
+  const serverNow = now + offsetMs;
+  const brk = c.breakSince ? Date.parse(c.breakSince) : NaN;
+  const end = Number.isFinite(brk) ? Math.min(serverNow, brk) : serverNow;
+  return Math.max(0, c.workedSecondsClosed - c.deductedSeconds + Math.max(0, Math.floor((end - open) / 1000)));
+}
+
+/** Server − local clock from a reply's server time and when it was requested / received (half the round trip). */
+export function serverOffsetMs(serverNowIso: string, requestedAt: number, receivedAt: number): number {
+  const s = Date.parse(serverNowIso);
+  return Number.isFinite(s) ? Math.round(s - (requestedAt + receivedAt) / 2) : 0;
+}
+
+/**
+ * Where tracking starts when this device continues an open session (`since`: from the punch-in or the
+ * last tracked segment, local ms). A break the server has (signed out while punched in, a web break)
+ * is not filled in as work: on break now → from now; a break that ended → not before its end.
+ * `offsetMs` = server − local clock.
+ */
+export function attachFrom(since: number, now: number, clock: { breakSince: string | null; lastBreakEnd?: string | null } | null | undefined, offsetMs = 0): number {
+  if (!clock) return since;
+  if (clock.breakSince) return now;
+  const end = clock.lastBreakEnd ? Date.parse(clock.lastBreakEnd) - offsetMs : NaN;
+  return Number.isFinite(end) ? Math.min(now, Math.max(since, end)) : since;
+}
+
+/** Delay until just after the next whole second since `anchor` (local ms), so the timer turns with the web's. */
+export function msToNextSecond(now: number, anchor: number): number {
+  const into = (((now - anchor) % 1000) + 1000) % 1000;
+  return 1000 - into + 5;
+}
+
+/**
+ * "Punch out before shift end (18:30)?" when now < shiftEnd − 30 min (day shifts only).
+ * `workEnd` (server, today): mid-shift on a second-half leave, null = no prompt (leave / holiday /
+ * weekly off), undefined = the policy's shift end.
+ */
+export function earlyPunchOutPrompt(now: number, policy: Pick<TrackerPolicyResponse, 'shiftStart' | 'shiftEnd'> | null, workEnd?: string | null): string | null {
+  if (!policy || workEnd === null) return null;
+  const endLabel = workEnd ?? policy.shiftEnd;
+  const end = parseHHMM(endLabel);
   const start = parseHHMM(policy.shiftStart);
   if (end === null) return null;
-  if (start !== null && end <= start) return null; // overnight shift — can't tell reliably
-  return istMinuteOfDay(now) < end - 30 ? `Punch out before shift end (${policy.shiftEnd})?` : null;
+  const shiftEnd = parseHHMM(policy.shiftEnd);
+  if (start !== null && shiftEnd !== null && shiftEnd <= start) return null; // overnight shift — can't tell reliably
+  if (start !== null && end <= start) return null;
+  const what = workEnd && workEnd !== policy.shiftEnd ? 'your half day ends' : 'shift end';
+  return istMinuteOfDay(now) < end - 30 ? `Punch out before ${what} (${endLabel})?` : null;
 }
 
 export function nextShotLabel(opts: { enabled: boolean; status: EngineStatus; paused: boolean; seconds: number | null }): string | null {

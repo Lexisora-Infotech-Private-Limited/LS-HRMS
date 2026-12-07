@@ -176,9 +176,9 @@ export class ApiClient {
     return this.request<TrackerConfirmResult>('POST', `/tracker/days/${encodeURIComponent(date)}/confirm`, {});
   }
 
-  /** "Sign out & unpair". */
-  unpair() {
-    return this.request<{ ok: true }>('POST', '/tracker/unpair', {}, { timeoutMs: 8_000 });
+  /** "Sign out & unpair". `awayBreak`: signed out while punched in → on break until back (the session stays open). */
+  unpair(awayBreak = false) {
+    return this.request<{ ok: true }>('POST', '/tracker/unpair', awayBreak ? { awayBreak: true } : {}, { timeoutMs: 8_000 });
   }
 
   /** Optional endpoint; resolves null when the server doesn't provide it (404/405/501). */

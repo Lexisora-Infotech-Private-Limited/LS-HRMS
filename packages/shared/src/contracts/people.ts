@@ -68,10 +68,22 @@ export type EmployeeRow = {
   deletedAt?: string | null;
   deletedByName?: string | null;
   deleteReason?: string | null;
+  /** Deleted tab: when the auto-erase removes this record for good (null = auto-erase is off). */
+  eraseOn?: string | null;
 };
 /** Employees → Delete: soft delete with a reason (restorable from the Deleted tab). */
 export const deleteEmployeeSchema = z.object({ reason: z.string().trim().min(3, 'Say why the record is being deleted').max(300) });
 export type DeleteEmployeeInput = z.infer<typeof deleteEmployeeSchema>;
+
+/** Deleted employees are erased for good this many days after delete, unless restored first. */
+export const DEFAULT_DELETED_ERASE_DAYS = 30;
+/** Employees → Deleted → auto-erase setting. null = never erase automatically. */
+export const deletedRetentionSchema = z.object({
+  autoEraseDays: z.number().int().min(1, 'At least 1 day').max(3650, 'At most 3650 days').nullable(),
+});
+export type DeletedRetention = z.infer<typeof deletedRetentionSchema>;
+/** Erase result: REMOVED = no history, the row is gone; ANONYMISED = history kept under "Erased employee". */
+export type EraseEmployeeResult = { ok: true; mode: 'REMOVED' | 'ANONYMISED' };
 export type EmployeeCounts = Record<(typeof EMPLOYEE_TABS)[number], number>;
 
 /**
@@ -88,6 +100,14 @@ const employeeIdentityFields = {
 };
 export const EMPLOYEE_IDENTITY_KEYS = Object.keys(employeeIdentityFields) as (keyof typeof employeeIdentityFields)[];
 export type EmployeeIdentityInput = { [K in keyof typeof employeeIdentityFields]?: string | null };
+
+/** An Emp ID typed by HR (Add / Edit employee): upper-cased, 3–20 letters, digits or dashes. */
+export const EMP_CODE_PATTERN = /^[A-Z0-9-]{3,20}$/;
+export const EMP_CODE_HINT = 'Use 3–20 letters, digits or dashes';
+export const empCodeSchema = z.string().trim().toUpperCase().regex(EMP_CODE_PATTERN, EMP_CODE_HINT);
+
+/** Next free Emp ID per employment type, shown pre-filled in Add employee (nothing is reserved). */
+export type NextEmpCodes = Record<(typeof PEOPLE_EMPLOYMENT_TYPES)[number], string>;
 
 export const createEmployeeSchema = z.object({
   ...employeeIdentityFields,
@@ -109,13 +129,7 @@ export const createEmployeeSchema = z.object({
   branchId: z.string().optional().nullable(),
   photoFileId: z.string().optional().nullable(),
   gender: optStr,
-  empCodeOverride: z
-    .string()
-    .trim()
-    .toUpperCase()
-    .regex(/^[A-Z0-9-]{3,20}$/, 'Use 3–20 letters, digits or dashes')
-    .optional()
-    .nullable(),
+  empCodeOverride: empCodeSchema.optional().nullable(),
   skipOnboarding: z.boolean().optional().default(false),
   sendInvite: z.boolean().optional().default(true),
 });
@@ -124,6 +138,8 @@ export type CreateEmployeeInput = z.infer<typeof createEmployeeSchema>;
 export const updateEmployeeSchema = z.object({
   ...employeeIdentityFields,
   fullName: z.string().trim().min(2).max(120).optional(),
+  /** HR renames the Emp ID; it must not be used by anyone else (deleted records included). */
+  empCode: empCodeSchema.optional(),
   personalEmail: z.string().trim().toLowerCase().email().optional().nullable(),
   phone: z.string().trim().regex(/^\+?[0-9 ()X-]{10,18}$/, 'Enter a valid phone number').optional(),
   departmentId: z.string().optional().nullable(),

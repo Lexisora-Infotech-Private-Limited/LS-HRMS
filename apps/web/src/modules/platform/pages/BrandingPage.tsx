@@ -407,7 +407,7 @@ export default function BrandingPage() {
                   <Icon name="trash" size={13} /> Remove logo
                 </button>
               )}
-              <div className="field-hint">SVG, or PNG at least 64 px tall, up to 2 MB. Shown at 28 px in the sidebar and 40 px on the login page.</div>
+              <div className="field-hint">SVG, or PNG at least 64 px tall, up to 7 MB. Shown at 28 px in the sidebar and 40 px on the login page.</div>
             </div>
 
             <div className="field">

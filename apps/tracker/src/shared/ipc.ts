@@ -147,6 +147,8 @@ export type ViewState = {
   shiftLabel: string;
   workedSec: number;
   worked: string;
+  /** "00:14:07": the big live clock, same format and value as the web portal's punch clock. */
+  workedClock: string;
   breakTime: string;
   /** Deducted idle + an open idle dialog + "I was working" claims waiting for review. */
   idleTime: string;

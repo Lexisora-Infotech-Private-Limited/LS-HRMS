@@ -65,6 +65,53 @@ describe('status, shift and punch copy (spec T3 §1)', () => {
     expect(vm.earlyPunchOutPrompt(ist('17:00'), null)).toBeNull();
   });
 
+  it('half-day leave / leave / holiday: the prompt follows today\'s work end from the server', () => {
+    // Second-half leave: work ends mid-shift (14:00) → no prompt at 13:50, prompt at 12:00.
+    expect(vm.earlyPunchOutPrompt(ist('13:50'), policy(), '14:00')).toBeNull();
+    expect(vm.earlyPunchOutPrompt(ist('12:00'), policy(), '14:00')).toBe('Punch out before your half day ends (14:00)?');
+    // Full leave / holiday / weekly off: never asks.
+    expect(vm.earlyPunchOutPrompt(ist('11:00'), policy(), null)).toBeNull();
+    // Normal day from the server = the shift end.
+    expect(vm.earlyPunchOutPrompt(ist('17:00'), policy(), '18:30')).toBe('Punch out before shift end (18:30)?');
+  });
+});
+
+describe('worked clock shared with the web', () => {
+  const clock = { workedSecondsClosed: 5972, deductedSeconds: 91, openSessionStart: '2026-12-03T16:12:23.728Z', breakSince: null as string | null };
+  it('closed − deducted + whole seconds since the punch-in, in server time', () => {
+    const open = Date.parse(clock.openSessionStart);
+    expect(vm.attendanceClockSeconds(clock, open + 1752_225, 0)).toBe(5881 + 1752);
+    // Local clock 2 s behind the server: the offset makes up for it.
+    expect(vm.attendanceClockSeconds(clock, open + 1750_225, 2000)).toBe(5881 + 1752);
+    // On break: stops at the break start.
+    expect(vm.attendanceClockSeconds({ ...clock, breakSince: new Date(open + 600_500).toISOString() }, open + 900_000, 0)).toBe(5881 + 600);
+    expect(vm.attendanceClockSeconds({ ...clock, openSessionStart: null }, open, 0)).toBeNull();
+  });
+  it('offset uses the middle of the round trip; ticks land just after each whole second', () => {
+    expect(vm.serverOffsetMs('2026-12-03T16:00:00.000Z', Date.parse('2026-12-03T15:59:59.900Z'), Date.parse('2026-12-03T16:00:00.100Z'))).toBe(0);
+    expect(vm.msToNextSecond(10_250, 10_000)).toBe(755);
+    expect(vm.msToNextSecond(10_998, 10_000)).toBe(7);
+    expect(vm.msToNextSecond(11_000, 10_000)).toBe(1005);
+  });
+
+  it('continuing a session never fills a server break in as work', () => {
+    const iso = (ms: number) => new Date(ms).toISOString();
+    const since = 1_000_000; // last tracked segment ended here (signed out of the tracker)
+    const now = since + 3_600_000;
+    // No clock (old server): unchanged.
+    expect(vm.attachFrom(since, now, null)).toBe(since);
+    expect(vm.attachFrom(since, now, { breakSince: null })).toBe(since);
+    // Still on the sign-out break: tracking starts now; the break ends when the tracker reports working.
+    expect(vm.attachFrom(since, now, { breakSince: iso(since), lastBreakEnd: null })).toBe(now);
+    // The break already ended (signed in on the web at +40 min): tracking starts there.
+    expect(vm.attachFrom(since, now, { breakSince: null, lastBreakEnd: iso(since + 2_400_000) })).toBe(since + 2_400_000);
+    // Server clock 5 s ahead of this PC.
+    expect(vm.attachFrom(since, now, { breakSince: null, lastBreakEnd: iso(since + 2_400_000) }, 5_000)).toBe(since + 2_395_000);
+    // An older break (before the last tracked segment) changes nothing; one "after now" is capped.
+    expect(vm.attachFrom(since, now, { breakSince: null, lastBreakEnd: iso(since - 60_000) })).toBe(since);
+    expect(vm.attachFrom(since, now, { breakSince: null, lastBreakEnd: iso(now + 60_000) })).toBe(now);
+  });
+
   it('next-screenshot footer: rounds up, pauses, hides when screenshots are off', () => {
     expect(vm.nextShotLabel({ enabled: true, status: 'WORKING', paused: false, seconds: 450 })).toBe('Next screenshot in 8 min');
     expect(vm.nextShotLabel({ enabled: true, status: 'WORKING', paused: false, seconds: 5 })).toBe('Next screenshot in 1 min');
