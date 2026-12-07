@@ -30,6 +30,8 @@ import { requireContext, runAsTenant } from '../../core/context/request-context'
 import { hasPerm } from '../../core/auth/decorators';
 import { EventsService } from '../../core/registry/events.service';
 import { TrackerContextService } from './tracker-context.service';
+import { TrackerAlertsService } from './tracker-alerts.service';
+import { TimePort } from './time-port';
 import {
   compareVersions,
   isRateLimited,
@@ -63,6 +65,8 @@ export class DevicesService {
     private readonly org: OrgService,
     private readonly tctx: TrackerContextService,
     private readonly events: EventsService,
+    private readonly alerts: TrackerAlertsService,
+    private readonly time: TimePort,
   ) {}
 
   // ── auth-middleware hook ────────────────────────────────────────────────
@@ -497,13 +501,17 @@ export class DevicesService {
   }
 
   // ── device-token endpoints ──────────────────────────────────────────────
-  async unpairCurrent(deviceId: string) {
+  async unpairCurrent(deviceId: string, opts: { awayBreak?: boolean } = {}) {
     const d = await this.prisma.trackerDevice.update({
       where: { id: deviceId },
       data: { status: 'REVOKED', revokedAt: new Date(), revokeReason: 'Signed out & unpaired on the device' },
     });
     this.activeCache.delete(deviceId);
     await this.audit.record({ action: 'device.unpaired', entity: 'TrackerDevice', entityId: deviceId, meta: { hostname: d.hostname } });
+    // Signed out while punched in: on break until back (sign in again, punch, or the tracker works again).
+    const onBreak = opts.awayBreak ? !!(await this.time.startAwayBreak(d.employeeId).catch((e) => (this.log.warn(`away break: ${(e as Error).message}`), null)))?.onBreak : false;
+    // Signed out while punched in: the reporting manager / team lead hear about it.
+    await this.alerts.signedOut(d, new Date(), { onBreak }).catch((e) => this.log.warn(`sign-out alert: ${(e as Error).message}`));
     return { ok: true as const };
   }
 
@@ -524,6 +532,9 @@ export class DevicesService {
     if (prev && (prev.liveStatus !== d.liveStatus || prev.liveTaskId !== d.liveTaskId)) {
       this.events.emit('tracker.liveChanged', { employeeId, deviceId, status: d.liveStatus, taskId: d.liveTaskId, prevTaskId: prev.liveTaskId });
     }
+    // Working in the tracker again (e.g. signed in again on the desktop): a sign-out break ends. The
+    // grace lets a tracker that was just told to start its break report it first.
+    if (input.status === 'WORKING') await this.time.endAwayBreak(employeeId, new Date(), { minAgeMs: 90_000 });
     const policy = await this.tctx.policyFor(employeeId);
     return { serverTime: new Date().toISOString(), deviceStatus: d.status === 'ACTIVE' ? 'ACTIVE' : 'REVOKED', policyUpdatedAt: policy.updatedAt };
   }

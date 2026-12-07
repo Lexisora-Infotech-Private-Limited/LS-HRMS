@@ -120,6 +120,13 @@ export type AttendanceToday = {
   openSessionStart: string | null;
   openSessionSource: TimePunchSource | null;
   workedSecondsClosed: number;
+  /**
+   * Break and deducted idle already recorded today (desktop tracker, or web idle when the tracker has
+   * no data). The clock subtracts it, as the day's worked time does, so web and tracker show the same.
+   */
+  deductedSeconds: number;
+  /** A break running now (desktop tracker, or signed out while punched in; ISO start): the clock pauses there. */
+  breakSince: string | null;
   serverNow: string;
   shift: { id: string | null; name: string; start: string; end: string };
   effectiveMode: 'OFFICE' | 'REMOTE';
@@ -154,6 +161,14 @@ export const idleSpanSchema = z
   .refine((v) => v.reason !== 'OTHER' || (v.note?.length ?? 0) >= 3, { message: 'Type the reason (at least 3 characters)', path: ['note'] });
 export type IdleSpanInput = z.infer<typeof idleSpanSchema>;
 export type IdleSpanResult = { ok: true; saved: boolean; minutes: number; message: string };
+
+/**
+ * Signed out while punched in = on break until back (sign in again, punch, or end the break in the
+ * tracker). START before signing out, END after signing in.
+ */
+export const awayBreakSchema = z.object({ action: z.enum(['START', 'END']) });
+export type AwayBreakInput = z.infer<typeof awayBreakSchema>;
+export type AwayBreakResult = { ok: true; onBreak: boolean; breakSince: string | null; minutes: number };
 
 export type AttendanceDayRow = {
   id: string | null;

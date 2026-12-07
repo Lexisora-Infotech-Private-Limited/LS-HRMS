@@ -28,14 +28,15 @@ export function pngHeight(buf: Uint8Array): number | null {
   return ((buf[20]! << 24) | (buf[21]! << 16) | (buf[22]! << 8) | buf[23]!) >>> 0;
 }
 
-export const LOGO_MAX_BYTES = 2 * 1024 * 1024;
+export const LOGO_MAX_MB = 7;
+export const LOGO_MAX_BYTES = LOGO_MAX_MB * 1024 * 1024;
 export const LOGO_MIN_PNG_HEIGHT = 64;
 
 export type LogoCheck = { ok: true; data: Buffer } | { ok: false; message: string };
 
 /** Validate (and for SVG, sanitise) an uploaded logo. */
 export function checkLogo(mime: string, data: Buffer): LogoCheck {
-  if (data.length > LOGO_MAX_BYTES) return { ok: false, message: 'Keep the logo under 2 MB' };
+  if (data.length > LOGO_MAX_BYTES) return { ok: false, message: `Keep the logo under ${LOGO_MAX_MB} MB` };
   if (mime === 'image/svg+xml') {
     const text = data.toString('utf8');
     if (!isSvg(text)) return { ok: false, message: 'That file isn’t a valid SVG' };

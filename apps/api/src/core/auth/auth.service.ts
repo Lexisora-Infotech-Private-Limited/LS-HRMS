@@ -43,6 +43,8 @@ export class AuthService {
     });
     const ok = user?.passwordHash && (await bcrypt.compare(input.password, user.passwordHash));
     if (!user || !ok) throw new AppError(401, 'INVALID_CREDENTIALS', 'Email or password is incorrect');
+    // A deleted employee's official email signs in nowhere, as if it did not exist.
+    if (user.employee?.deletedAt) throw new AppError(401, 'INVALID_CREDENTIALS', 'Email or password is incorrect');
     if (user.status === 'DISABLED') throw new AppError(403, 'ACCOUNT_DISABLED', 'Your account is disabled');
     if (user.employee?.status === 'EXITED') throw new AppError(403, 'ACCOUNT_EXITED', 'Your employment has ended');
 
@@ -100,8 +102,8 @@ export class AuthService {
       this.log.warn(`Refresh token reuse detected for user ${row.userId}`);
       throw new AppError(401, 'SESSION_EXPIRED', 'Please sign in again');
     }
-    const user = await this.prisma.raw.user.findUnique({ where: { id: row.userId } });
-    if (!user || user.status === 'DISABLED') throw new AppError(401, 'SESSION_EXPIRED', 'Please sign in again');
+    const user = await this.prisma.raw.user.findUnique({ where: { id: row.userId }, include: { employee: { select: { deletedAt: true } } } });
+    if (!user || user.status === 'DISABLED' || user.employee?.deletedAt) throw new AppError(401, 'SESSION_EXPIRED', 'Please sign in again');
     const next = await this.issueRefresh(row.userId, row.tenantId, row.client, meta);
     await this.prisma.raw.refreshToken.update({ where: { id: row.id }, data: { revokedAt: new Date(), replacedBy: sha256(next) } });
     return {
@@ -162,8 +164,9 @@ export class AuthService {
   async forgotPassword(workspace: string, email: string) {
     const tenant = await this.resolveTenant(workspace).catch(() => null);
     if (!tenant) return; // do not reveal whether the workspace/user exists
-    const user = await this.prisma.raw.user.findUnique({ where: { tenantId_email: { tenantId: tenant.id, email } } });
-    if (!user) return;
+    const user = await this.prisma.raw.user.findUnique({ where: { tenantId_email: { tenantId: tenant.id, email } }, include: { employee: { select: { deletedAt: true, status: true } } } });
+    // No reset mail for a deleted, disabled or exited account: it could not sign in anyway.
+    if (!user || user.status === 'DISABLED' || user.employee?.deletedAt || user.employee?.status === 'EXITED') return;
     const token = randomToken(32);
     await this.prisma.raw.passwordResetToken.create({
       data: { tenantId: tenant.id, userId: user.id, tokenHash: sha256(token), expiresAt: new Date(Date.now() + 3600_000) },
@@ -177,6 +180,9 @@ export class AuthService {
   async resetPassword(token: string, password: string) {
     const row = await this.prisma.raw.passwordResetToken.findUnique({ where: { tokenHash: sha256(token) } });
     if (!row || row.usedAt || row.expiresAt < new Date()) throw badRequest('This reset link is invalid or has expired', 'RESET_INVALID');
+    // A reset must never re-open a deleted, disabled or exited account (it used to set ACTIVE).
+    const owner = await this.prisma.raw.user.findUnique({ where: { id: row.userId }, include: { employee: { select: { deletedAt: true, status: true } } } });
+    if (!owner || owner.status === 'DISABLED' || owner.employee?.deletedAt || owner.employee?.status === 'EXITED') throw badRequest('This reset link is invalid or has expired', 'RESET_INVALID');
     await this.prisma.raw.$transaction([
       this.prisma.raw.user.update({ where: { id: row.userId }, data: { passwordHash: await bcrypt.hash(password, 10), status: 'ACTIVE' } }),
       this.prisma.raw.passwordResetToken.update({ where: { id: row.id }, data: { usedAt: new Date() } }),
@@ -194,8 +200,9 @@ export class AuthService {
 
   /** Invited users (Add employee → onboarding invite) set their password here. */
   async acceptInvite(token: string, password: string, meta: ClientMeta) {
-    const u = await this.prisma.raw.user.findUnique({ where: { inviteToken: token }, include: { role: true } });
-    if (!u || (u.inviteExpiresAt && u.inviteExpiresAt < new Date())) throw badRequest('This invite link is invalid or has expired', 'INVITE_INVALID');
+    const u = await this.prisma.raw.user.findUnique({ where: { inviteToken: token }, include: { role: true, employee: { select: { deletedAt: true, status: true } } } });
+    // An invite sent before the employee was deleted (or the account disabled) no longer opens anything.
+    if (!u || u.status === 'DISABLED' || u.employee?.deletedAt || u.employee?.status === 'EXITED' || (u.inviteExpiresAt && u.inviteExpiresAt < new Date())) throw badRequest('This invite link is invalid or has expired', 'INVITE_INVALID');
     await this.prisma.raw.user.update({
       where: { id: u.id },
       data: { passwordHash: await bcrypt.hash(password, 10), inviteToken: null, inviteExpiresAt: null, status: 'ACTIVE', lastLoginAt: new Date() },

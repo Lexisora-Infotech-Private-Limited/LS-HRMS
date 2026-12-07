@@ -20,6 +20,9 @@ import {
   idCheckPatchSchema,
   idCheckSchema,
   idleSpanSchema,
+  awayBreakSchema,
+  type AwayBreakInput,
+  type AwayBreakResult,
   lateReasonSchema,
   locationSchema,
   outsideHoursSchema,
@@ -135,6 +138,14 @@ export class AttendanceController {
   @RequirePerm('attendance.self')
   recordIdle(@Body(new ZodPipe(idleSpanSchema)) body: IdleSpanInput): Promise<IdleSpanResult> {
     return this.attendance.recordIdle(this.org.myEmployeeId(), body);
+  }
+
+  /** Signing out while punched in starts a break (START); signing in again ends it (END). */
+  @Post('me/break')
+  @RequirePerm('attendance.self')
+  awayBreak(@Body(new ZodPipe(awayBreakSchema)) body: AwayBreakInput): Promise<AwayBreakResult> {
+    const employeeId = this.org.myEmployeeId();
+    return body.action === 'START' ? this.attendance.startAwayBreak(employeeId, 'WEB') : this.attendance.endAwayBreak(employeeId);
   }
 
   @Get('me/month')

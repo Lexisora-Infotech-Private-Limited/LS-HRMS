@@ -11,6 +11,7 @@ import { fileAccessCheckers } from '../../core/storage/files.controller';
 import { AppraisalsService } from './appraisals/appraisals.service';
 import { AssetsService } from './assets/assets.service';
 import { EmployeesService } from './employees/employees.service';
+import { EmployeeEraseService } from './employees/erase.service';
 import { ProfileService } from './employees/profile.service';
 import { IdCardsService } from './idcards/idcards.service';
 import { OnboardingService } from './onboarding/onboarding.service';
@@ -42,6 +43,7 @@ export class PeopleJobs implements OnModuleInit {
     private readonly interviews: InterviewsService,
     private readonly appraisals: AppraisalsService,
     private readonly rtw: RtwService,
+    private readonly erase: EmployeeEraseService,
   ) {}
 
   onModuleInit() {
@@ -145,6 +147,12 @@ export class PeopleJobs implements OnModuleInit {
   @Cron('15 2 * * *', { timeZone: 'Asia/Kolkata' })
   async candidateRetention() {
     await this.forEachTenant('candidate-retention', () => this.candidates.retentionSweep());
+  }
+
+  /** 02:45 IST: erase deleted employees older than the tenant's auto-erase days (Employees → Deleted). */
+  @Cron('45 2 * * *', { timeZone: 'Asia/Kolkata' })
+  async deletedEmployeeErase() {
+    await this.forEachTenant('deleted-employee-erase', () => this.erase.sweep());
   }
 
   /** 09:15 local time (UK tenants only): right to work re-check reminders, expired permissions, joiners with no check. */

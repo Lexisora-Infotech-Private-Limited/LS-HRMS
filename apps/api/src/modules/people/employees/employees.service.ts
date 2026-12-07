@@ -3,6 +3,8 @@ import type { Prisma } from '@prisma/client';
 import {
   EMPLOYEE_CSV_HEADERS,
   EMPLOYEE_IDENTITY_KEYS,
+  PEOPLE_EMPLOYMENT_TYPES,
+  type NextEmpCodes,
   type EmployeeIdentityInput,
   type CreateEmployeeInput,
   type EmployeeCounts,
@@ -54,6 +56,7 @@ import { VcardService } from '../vcard/vcard.service';
 import { VaultService } from '../documents/vault.service';
 import { CryptoService } from '../../../core/crypto/crypto.service';
 import { currentRegion } from '../../../core/region/region-cache';
+import { EmployeeEraseService, eraseOnDate } from './erase.service';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import { buildEmployeeTemplate, readEmployeesXlsx } from './employee-xlsx';
@@ -90,6 +93,7 @@ export class EmployeesService {
     private readonly vcard: VcardService,
     private readonly vault: VaultService,
     private readonly crypto: CryptoService,
+    private readonly erase: EmployeeEraseService,
   ) {}
 
   // ── Directory ────────────────────────────────────────────────────────────
@@ -105,7 +109,7 @@ export class EmployeesService {
       case 'exited':
         return { status: 'EXITED' };
       case 'deleted':
-        return { deletedAt: { not: null } };
+        return { deletedAt: { not: null }, erasedAt: null };
       default:
         return { status: { in: [...ACTIVE_STATUSES] } };
     }
@@ -140,6 +144,7 @@ export class EmployeesService {
       }),
       this.prisma.employee.count({ where }),
     ]);
+    const eraseDays = q.tab === 'deleted' ? (await this.erase.retention()).autoEraseDays : null;
     const items: EmployeeRow[] = rows.map((e) => ({
       id: e.id,
       fullName: e.fullName,
@@ -156,6 +161,7 @@ export class EmployeesService {
       deletedAt: e.deletedAt?.toISOString() ?? null,
       deletedByName: e.deletedByName,
       deleteReason: e.deleteReason,
+      eraseOn: eraseOnDate(e.deletedAt, eraseDays)?.toISOString() ?? null,
     }));
     return { ...paginated(items, total, q), counts: await this.counts(q) };
   }
@@ -183,16 +189,50 @@ export class EmployeesService {
 
   // ── Create (Add employee / import / hire) ─────────────────────────────────
 
+  /**
+   * Every Emp ID in use, deleted records included (`deletedAt: undefined` lifts the soft-delete filter):
+   * a deleted person keeps their ID so they can be restored, and the database holds it as unique.
+   */
+  private async takenEmpCodes(prefix?: string): Promise<Set<string>> {
+    const rows = await this.prisma.employee.findMany({ where: { deletedAt: undefined, ...(prefix ? { empCode: { startsWith: prefix, mode: 'insensitive' } } : {}) }, select: { empCode: true } });
+    return new Set(rows.map((r) => r.empCode.toUpperCase()));
+  }
+
+  /** Throws (as a field error on the forms' "Emp ID" field) when the code already belongs to someone other than `exceptId`. */
+  private async assertEmpCodeFree(code: string, exceptId?: string) {
+    const other = await this.prisma.employee.findFirst({
+      where: { deletedAt: undefined, empCode: { equals: code, mode: 'insensitive' }, ...(exceptId ? { id: { not: exceptId } } : {}) },
+      select: { fullName: true, empCode: true, deletedAt: true },
+    });
+    if (!other) return;
+    const msg = `Emp ID ${code} is already used by ${other.fullName}${other.deletedAt ? ' (deleted record)' : ''}`;
+    throw new AppError(409, 'EMP_CODE_TAKEN', msg, { fieldErrors: { empCode: [msg] } });
+  }
+
   private async nextEmpCode(type: EmpType): Promise<string> {
     const s = empCodeSeries(type);
-    const existing = await this.prisma.employee.findMany({ where: { empCode: { startsWith: s.prefix } }, select: { empCode: true } });
-    const start = maxCodeNumber(existing.map((e) => e.empCode), type) + 1;
-    for (let i = 0; i < 5; i++) {
-      const n = await this.seq.nextValue(s.key, { start });
-      const code = formatEmpCode(type, n);
-      if (!(await this.prisma.employee.findFirst({ where: { empCode: code }, select: { id: true } }))) return code;
+    const taken = await this.takenEmpCodes(s.prefix);
+    const start = maxCodeNumber([...taken], type) + 1;
+    // HR can type any ID, so the sequence may land on one already in use: skip those.
+    for (let i = 0; i < 200; i++) {
+      const code = formatEmpCode(type, await this.seq.nextValue(s.key, { start }));
+      if (!taken.has(code)) return code;
     }
     throw new AppError(409, 'EMP_CODE_EXHAUSTED', 'Could not allocate an employee code; try again');
+  }
+
+  /** The ID the next Add employee would get, per employment type. Reads only: nothing is reserved. */
+  async previewEmpCodes(): Promise<NextEmpCodes> {
+    const out = {} as NextEmpCodes;
+    for (const type of PEOPLE_EMPLOYMENT_TYPES) {
+      const s = empCodeSeries(type);
+      const taken = await this.takenEmpCodes(s.prefix);
+      const seq = await this.prisma.raw.numberSequence.findUnique({ where: { tenantId_key_period: { tenantId: requireContext().tenantId, key: s.key, period: '' } }, select: { nextValue: true } });
+      let n = seq?.nextValue ?? maxCodeNumber([...taken], type) + 1;
+      while (taken.has(formatEmpCode(type, n))) n++;
+      out[type] = formatEmpCode(type, n);
+    }
+    return out;
   }
 
   private async assertManager(managerId: string | null | undefined, selfId?: string) {
@@ -250,7 +290,7 @@ export class EmployeesService {
 
     let empCode: string;
     if (input.empCodeOverride) {
-      if (await this.prisma.employee.findFirst({ where: { empCode: input.empCodeOverride } })) throw conflict(`Emp ID ${input.empCodeOverride} is taken`, 'EMP_CODE_TAKEN');
+      await this.assertEmpCodeFree(input.empCodeOverride);
       empCode = input.empCodeOverride;
     } else empCode = await this.nextEmpCode(input.employmentType);
 
@@ -436,6 +476,12 @@ export class EmployeesService {
     }
     this.checkIdentity(identity, { pan: !!before.panEnc, aadhaar: !!before.aadhaarEnc });
     if (dto.managerId !== undefined) await this.assertManager(dto.managerId, id);
+    // Emp ID: every screen reads it from this row, so one change shows everywhere. No two people share one.
+    if (dto.empCode !== undefined && dto.empCode === before.empCode) delete dto.empCode;
+    if (dto.empCode) {
+      if (before.deletedAt) throw badRequest('Restore this employee before changing their Emp ID', 'EMPLOYEE_DELETED');
+      await this.assertEmpCodeFree(dto.empCode, id);
+    }
     const data: Prisma.EmployeeUncheckedUpdateInput = {};
     const changed: Record<string, [unknown, unknown]> = {};
     const set = (k: keyof Prisma.EmployeeUncheckedUpdateInput, v: unknown) => {
@@ -668,9 +714,12 @@ export class EmployeesService {
     if (reports) throw conflict(`${e.fullName} is the reporting manager of ${reports} ${reports === 1 ? 'person' : 'people'}. Move them to another manager first`, 'HAS_REPORTS');
     await this.prisma.employee.update({ where: { id }, data: { deletedAt: new Date(), deletedByName: ctx.userName ?? 'HR', deleteReason: reason } });
     if (e.userId) {
-      // Sign-in stops at once: disable the account and end every open session.
-      await this.prisma.raw.user.update({ where: { id: e.userId }, data: { status: 'DISABLED' } });
-      await this.prisma.raw.refreshToken.updateMany({ where: { userId: e.userId, revokedAt: null }, data: { revokedAt: new Date() } });
+      // Sign-in stops at once: disable the account, end every open session and void the invite
+      // and reset links already mailed out (an unused invite used to set a password and sign in).
+      const now = new Date();
+      await this.prisma.raw.user.update({ where: { id: e.userId }, data: { status: 'DISABLED', inviteToken: null, inviteExpiresAt: null } });
+      await this.prisma.raw.refreshToken.updateMany({ where: { userId: e.userId, revokedAt: null }, data: { revokedAt: now } });
+      await this.prisma.raw.passwordResetToken.updateMany({ where: { userId: e.userId, usedAt: null }, data: { usedAt: now } });
     }
     await this.audit.record({ action: 'employee.deleted', entity: 'Employee', entityId: id, meta: { name: e.fullName, empCode: e.empCode, reason } });
     return { ok: true };
@@ -678,7 +727,7 @@ export class EmployeesService {
 
   async restore(id: string) {
     const e = await this.prisma.employee.findUnique({ where: { id }, include: { user: true } });
-    if (!e) throw notFound('Employee');
+    if (!e || e.erasedAt) throw notFound('Employee');
     if (!e.deletedAt) throw conflict('This employee is not deleted', 'NOT_DELETED');
     await this.prisma.employee.update({ where: { id }, data: { deletedAt: null, deletedByName: null, deleteReason: null } });
     // Exited people stay signed out; others get their account back (still invited if they never set a password).

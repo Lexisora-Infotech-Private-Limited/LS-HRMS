@@ -4,7 +4,7 @@ import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { navFor } from '@lexisora/shared';
 import { useAuth, useMe } from '@/lib/auth';
-import { get } from '@/lib/api';
+import { get, post } from '@/lib/api';
 import { onRealtime } from '@/lib/socket';
 import { useToast } from '@/lib/toast';
 import { Avatar } from '@/components/ui';
@@ -21,7 +21,7 @@ export function AppShell() {
   const nav = useNavigate();
   const loc = useLocation();
   const qc = useQueryClient();
-  const { toast } = useToast();
+  const { toast, toastError } = useToast();
   const [open, setOpen] = useState(false);
   const [menu, setMenu] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -29,7 +29,9 @@ export function AppShell() {
   const myPresence = usePresenceSelf();
   const punch = usePunch();
   const [signOutAsk, setSignOutAsk] = useState(false);
-  const signOut = async () => {
+  // Punched in: the dialog offers punch out, or a break (timer paused until they're back), then sign out.
+  const signOut = async (onBreak = false) => {
+    if (onBreak) await post('/attendance/me/break', { action: 'START' }).catch((e) => toastError(e));
     setSignOutAsk(false);
     await logout();
     nav('/login');
@@ -160,7 +162,7 @@ export function AppShell() {
                 <button
                   onClick={() => {
                     setMenu(false);
-                    // Still punched in: ask to punch out first (signing out does not stop the clock).
+                    // Still punched in: ask first (punch out, or go on break; signing out alone doesn't stop the clock).
                     if (punch.enabled && punch.punchedIn) setSignOutAsk(true);
                     else void signOut();
                   }}
