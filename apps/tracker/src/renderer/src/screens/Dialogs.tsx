@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import type { IdleDialogView } from '@tracker-shared/ipc';
+import type { IdleDialogView, StartPromptView } from '@tracker-shared/ipc';
 import { run } from '../bridge';
 
 /** Modal over the window below the title bar (wireframe: inset 34px 0 0 0, neutral-900 45 %). */
@@ -88,6 +88,41 @@ export function IdleDialog({ idle }: { idle: IdleDialogView }) {
           </button>
         </div>
       )}
+    </Overlay>
+  );
+}
+
+/** "Start your day?" — shown when the PC starts or wakes and the user isn't punched in yet. */
+export function StartPromptDialog({ prompt }: { prompt: StartPromptView }) {
+  const [busy, setBusy] = useState(false);
+  const answer = async (action: 'punchIn' | 'dismiss') => {
+    setBusy(true);
+    await run({ type: 'startPrompt', action });
+    setBusy(false);
+  };
+  return (
+    <Overlay labelledBy="tw-start-title" onEscape={() => void answer('dismiss')}>
+      <div className="dialog-title" id="tw-start-title">
+        {prompt.title}
+      </div>
+      <div className="dialog-body">{prompt.body}</div>
+      {prompt.canPunch && prompt.blocked && <div className="field-error">{prompt.blocked}</div>}
+      <div className="dialog-actions">
+        {prompt.canPunch ? (
+          <>
+            <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => void answer('dismiss')}>
+              Not now
+            </button>
+            <button type="button" className="btn btn-primary" autoFocus disabled={busy || !!prompt.blocked} onClick={() => void answer('punchIn')}>
+              {busy ? 'Punching in…' : 'Punch in'}
+            </button>
+          </>
+        ) : (
+          <button type="button" className="btn btn-primary" autoFocus disabled={busy} onClick={() => void answer('dismiss')}>
+            OK
+          </button>
+        )}
+      </div>
     </Overlay>
   );
 }

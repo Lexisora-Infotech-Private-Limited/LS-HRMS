@@ -101,6 +101,8 @@ export class MastersService {
     };
     const s = exists ? await this.prisma.shift.update({ where: { id: exists.id }, data }) : await this.prisma.shift.create({ data: data as any });
     await this.audit.record({ action: 'shift.created', entity: 'Shift', entityId: s.id, meta: { name: s.name, timing: `${fmtMinute(s.startMinute)}–${fmtMinute(s.endMinute)}` } });
+    // A new default shift changes the timing of everyone without an allocation: desktop trackers refetch.
+    if (makeDefault) this.shiftsChanged();
     return toShiftRow(s, 0);
   }
 
@@ -137,7 +139,13 @@ export class MastersService {
       const today = istKeyOf(new Date());
       await this.jobs.enqueue('time.recomputeRange', { tenantId: requireContext().tenantId, employeeIds: holders, from: `${today.slice(0, 7)}-01`, to: today });
     }
+    if (Object.keys(diff).length || input.isDefault) this.shiftsChanged();
     return toShiftRow(saved, holders.length);
+  }
+
+  /** Shift timing / allocation changed: paired desktop trackers refetch their policy (shown shift, break allowance). */
+  private shiftsChanged() {
+    this.events.emit('attendance.policyUpdated', { updatedAt: new Date().toISOString() });
   }
 
   async archiveShift(id: string) {
@@ -256,6 +264,7 @@ export class MastersService {
     if (recomputeFrom <= today) {
       await this.jobs.enqueue('time.recomputeRange', { tenantId: ctx.tenantId, employeeIds: emps.map((e) => e.id), from: recomputeFrom, to: today });
     }
+    this.shiftsChanged();
     return { ok: true, count: emps.length };
   }
 

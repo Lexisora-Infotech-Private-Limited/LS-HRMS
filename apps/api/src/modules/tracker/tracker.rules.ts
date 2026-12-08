@@ -14,9 +14,23 @@ import {
   type TrackerEvent,
   type TrackerTimelineBlock,
 } from '@lexisora/shared';
+import { createHash } from 'node:crypto';
 import { desktopPunchAllowed, type Audience, type LocationRules, type PolicyRules } from '../time/lib/policy';
 
 export { estimateSkewSeconds, resolveSegmentKind, summarizeSegments, validateSegments, SKEW_CORRECT_THRESHOLD_SEC };
+
+/**
+ * Policy version the tracker compares (TrackerPolicyResponse.updatedAt): the latest edit time of its
+ * sources plus a fingerprint of every value sent, so a shift edit, a new shift allocation, a screenshot
+ * override or a mode change all make paired trackers refetch. serverTime / updatedAt are left out.
+ */
+export function policyVersion(policy: object, editedAt: (Date | null)[]): string {
+  const { serverTime: _t, updatedAt: _u, ...values } = policy as Record<string, unknown>;
+  const latest = Math.max(0, ...editedAt.map((d) => d?.getTime() ?? 0));
+  const sorted = Object.fromEntries(Object.entries(values).sort(([a], [b]) => a.localeCompare(b)));
+  const hash = createHash('sha1').update(JSON.stringify(sorted)).digest('hex').slice(0, 10);
+  return `${new Date(latest).toISOString()}#${hash}`;
+}
 
 // ── alerts to the employee's head (reporting manager / team lead) ───────────
 /** Minutes before a punched-in employee's silent tracker / open idle span is reported. */

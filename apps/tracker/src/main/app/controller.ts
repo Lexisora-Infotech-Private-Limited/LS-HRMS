@@ -41,6 +41,8 @@ export interface UiShell {
   /** Bring the main window to the front and flash the taskbar button (idle prompt). */
   attention(): void;
   mainFocused(): boolean;
+  /** The main window is on screen (not hidden in the tray, not minimized). */
+  mainVisible(): boolean;
   widgetOpen(): void;
   widgetClose(): void;
   widgetToggle(): void;
@@ -155,6 +157,10 @@ export class TrackerController {
   private lastSave = 0;
   private lastTray = '';
   private lastState: ViewState | null = null;
+  /** "Start your day?" pop-up: open, when "Not now" was last pressed, and whether it opened the window itself. */
+  private startPrompt = { open: false, dismissedAt: null as number | null, openedWindow: false };
+  /** Settles when the first policy / today / tasks fetch after start-up is done (or failed). */
+  private bootstrapped: Promise<void> = Promise.resolve();
 
   constructor(private readonly opts: ControllerOptions) {
     this.local = new LocalStore(opts.userData, opts.protector);
@@ -419,7 +425,9 @@ export class TrackerController {
       if (this.creds) {
         // Report the state right away (the task board shows Running / Paused from it).
         void this.heartbeat();
-        if (kind === 'RESUME') void this.refreshToday();
+        // Back at the PC and not punched in yet today: ask (after today's state is fresh, so a web punch counts).
+        const today = kind === 'RESUME' || !this.cache.today ? this.refreshToday() : Promise.resolve();
+        void today.catch(() => undefined).then(() => this.offerStart('WAKE'));
       }
     }
     this.push();
@@ -503,7 +511,7 @@ export class TrackerController {
     every(10 * 60_000, () => void this.refreshTasks());
     every(4 * 3600_000, () => void this.checkUpdate(false));
     every(3600_000, () => this.pruneQueue());
-    void this.bootstrapFetch();
+    this.bootstrapped = this.bootstrapFetch().catch(() => undefined);
   }
 
   private stopOnline() {
@@ -540,7 +548,9 @@ export class TrackerController {
     rt.on(SOCKET.switchTask, (p: SwitchCommand | null) => void this.remoteSwitch(p));
     rt.on(SOCKET.breakCommand, (p: TrackerBreakCommand | null) => this.remoteBreak(p));
     rt.onStatus = (connected) => {
-      if (connected) void this.refreshToday();
+      if (!connected) return;
+      void this.refreshToday().then(() => this.catchUpBreak());
+      void this.catchUpTasks();
     };
     this.rt = rt;
     if (!this.forcedOffline) rt.start();
@@ -561,6 +571,9 @@ export class TrackerController {
       if (r.deviceStatus === 'REVOKED') return this.onRevoked('This device was revoked by HR. Sign in again to pair it.');
       if (r.serverTime) this.verifyClock(r.serverTime);
       if (!this.cache.policy || r.policyUpdatedAt !== this.cache.policy.updatedAt) void this.refreshPolicy(!!this.cache.policy);
+      // The server answers but the push channel is down (e.g. it was restarted): reconnect now
+      // instead of waiting out the backoff, so task-board moves reach this tracker again.
+      this.rt?.kick();
     } catch {
       /* connectivity is tracked by onOutcome */
     }
@@ -590,6 +603,32 @@ export class TrackerController {
     this.opts.shell.notify('Lexisora Tracker', msg);
     this.saveSnapshot();
     this.push();
+  }
+
+  /**
+   * The push channel (re)connected: replay the board moves it missed while it was down. A card that
+   * left In progress is dropped by refreshTasks; a card that became In progress meanwhile is started
+   * exactly as its (lost) switch command would have done.
+   */
+  private async catchUpTasks() {
+    const wipBefore = new Set(this.cache.tasks.filter((t) => t.status === 'WIP').map((t) => t.id));
+    await this.refreshTasks();
+    const started = this.cache.tasks.find((t) => !t.isStanding && t.status === 'WIP' && !wipBefore.has(t.id));
+    if (started && this.engine.activeTaskId !== started.id) await this.remoteSwitch({ taskId: started.id, key: started.key, by: null });
+  }
+
+  /**
+   * The push channel (re)connected: a web sign-out break it missed (or the end of one) is applied from
+   * today's server clock. Without this the tracker kept reporting WORKING and the server ended the
+   * break 90 s later, so time away counted as work. Only with nothing unsynced here, so the server's
+   * view of this tracker's own breaks is current.
+   */
+  private catchUpBreak() {
+    const t = this.cache.today;
+    if (!t || t.date !== istDayKey(this.now()) || this.engine.prompting || this.store.queue.size > 0) return;
+    const onBreak = !!t.clock?.breakSince;
+    if (onBreak && this.engine.status === 'WORKING') this.remoteBreak({ action: 'START', reason: 'SIGN_OUT' });
+    else if (!onBreak && this.engine.status === 'BREAK' && this.cache.awayBreak) this.remoteBreak({ action: 'END', reason: 'SIGN_OUT' });
   }
 
   /** Stop timing `taskId` if it is the active task (time goes to "No task" until I pick one). */
@@ -819,6 +858,8 @@ export class TrackerController {
         return this.cancelPair();
       case 'punchIn':
         return this.punchIn();
+      case 'startPrompt':
+        return this.answerStartPrompt(cmd.action);
       case 'punchOut':
         return this.punchOut(!!cmd.confirmed);
       case 'attach':
@@ -872,6 +913,61 @@ export class TrackerController {
     if (tab && this.view === 'home') this.tab = tab;
     this.opts.shell.showMain();
     this.push();
+  }
+
+  /**
+   * Started by Windows at sign-in (`--hidden`) on a paired PC: wait briefly for the first sync (a web
+   * punch-in may already be open), then show the tracker. Not punched in → the "Start your day?" pop-up.
+   */
+  async startupLaunch() {
+    await Promise.race([this.bootstrapped, new Promise((r) => setTimeout(r, 8000))]);
+    if (this.shuttingDown || !this.creds) return;
+    if (!this.offerStart('BOOT')) this.openMain('track');
+  }
+
+  /** Show the start pop-up (opening the window) when the rules allow it. Returns true when shown. */
+  private offerStart(reason: 'BOOT' | 'WAKE'): boolean {
+    if (!this.creds || this.view !== 'home' || this.shuttingDown || this.startPrompt.open) return false;
+    const now = this.now();
+    const day = this.dayView(now);
+    const show = vm.shouldOfferStart({
+      reason,
+      status: this.engine.status,
+      mode: this.mode,
+      prompting: this.engine.prompting,
+      punchQueued: !!this.store.queue.nextPunch(),
+      workedTodaySec: day.clockSec ?? day.totals.workedSec,
+      dismissedAt: this.startPrompt.dismissedAt,
+      now,
+    });
+    if (!show) return false;
+    const wasVisible = this.opts.shell.mainVisible();
+    this.startPrompt = { ...this.startPrompt, open: true, openedWindow: !wasVisible };
+    this.log.add(reason === 'BOOT' ? 'Start-up: asked to punch in' : 'Back at the PC: asked to punch in');
+    this.openMain('track');
+    this.opts.shell.attention();
+    return true;
+  }
+
+  private async answerStartPrompt(action: 'punchIn' | 'dismiss'): Promise<CommandResult> {
+    const { openedWindow } = this.startPrompt;
+    this.startPrompt = { open: false, openedWindow: false, dismissedAt: action === 'dismiss' ? this.now() : this.startPrompt.dismissedAt };
+    if (action === 'dismiss') {
+      // Opened only for the question: back to the tray.
+      if (openedWindow) this.opts.shell.hideMain();
+      this.push();
+      return ok();
+    }
+    if (this.mode !== 'PUNCH') {
+      this.push();
+      return ok();
+    }
+    const r = await this.punchIn();
+    if (!r.ok) {
+      this.startPrompt = { ...this.startPrompt, open: true, openedWindow };
+      this.push();
+    }
+    return r;
   }
 
   /** Tray left-click: toggle the mini widget (or open the window while not paired). */
@@ -1766,6 +1862,8 @@ export class TrackerController {
     const p = this.cache.policy;
     const status = this.engine.status;
     const prompting = this.engine.prompting;
+    // Punched in some other way (button, web, task board) while the start pop-up was up: it's answered.
+    if (this.startPrompt.open && status !== 'OUT') this.startPrompt = { ...this.startPrompt, open: false, openedWindow: false };
     const sv = vm.statusView(status, prompting);
     const day = this.dayView(now);
     const tasks = this.taskList();
@@ -1809,6 +1907,10 @@ export class TrackerController {
       showTaskSearch: tasks.length > 8,
       activeTask: active ? { id: active.id, key: active.key, title: active.title } : null,
       idle: this.idleView(now),
+      startPrompt:
+        this.startPrompt.open && status === 'OUT' && !prompting
+          ? vm.startPromptView({ mode: this.mode, shiftLabel: vm.shiftLabel(p), blocked: this.punchBlocked(now), workedTodaySec: day.clockSec ?? day.totals.workedSec })
+          : null,
       punch: { blocked: this.punchBlocked(now), helper: vm.punchHelper(p), busy: this.punchBusy },
       // Sessions this device follows on its own (web, mobile, biometric, its own) never show the card.
       serverSession: this.mode === 'PUNCH' && status === 'OUT' && !this.store.queue.nextPunch() && !this.punchBusy && !this.autoAttachable(today) ? vm.serverSessionView(today) : null,

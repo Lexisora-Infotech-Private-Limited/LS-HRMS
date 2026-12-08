@@ -1,6 +1,6 @@
 import type { TrackerPolicyResponse, TrackerTask, TrackerToday } from '@lexisora/shared';
 import { clock, hm, istMinuteOfDay, parseHHMM, relativeInput, shortDate } from '@tracker-shared/format';
-import type { EngineStatus, IdleCauseView, IdleDialogView, Prefs, SettingsRow, TaskRow, Tone, TrackingMode } from '@tracker-shared/ipc';
+import type { EngineStatus, IdleCauseView, IdleDialogView, Prefs, SettingsRow, StartPromptView, TaskRow, Tone, TrackingMode } from '@tracker-shared/ipc';
 
 /**
  * Pure copy + view-model helpers (wireframe docs/wireframes/desktop-tracker.html and
@@ -28,6 +28,47 @@ export function statusView(status: EngineStatus, idle: boolean): { label: string
 export function shiftLabel(policy: Pick<TrackerPolicyResponse, 'shiftStart' | 'shiftEnd'> | null): string {
   if (!policy || parseHHMM(policy.shiftStart) === null || parseHHMM(policy.shiftEnd) === null) return 'No shift assigned';
   return `Shift ${policy.shiftStart} – ${policy.shiftEnd}`;
+}
+
+/** "Not now" on the start pop-up keeps it away this long after a wake / unlock. */
+export const START_PROMPT_SNOOZE_MS = 30 * 60_000;
+
+/**
+ * Whether to show the "Start your day?" pop-up. At PC start-up: whenever not punched in. On wake /
+ * unlock: only for punch-mode staff who haven't worked yet today, and not within 30 min of "Not now".
+ */
+export function shouldOfferStart(p: {
+  reason: 'BOOT' | 'WAKE';
+  status: EngineStatus;
+  mode: TrackingMode;
+  prompting: boolean;
+  punchQueued: boolean;
+  workedTodaySec: number;
+  dismissedAt: number | null;
+  now: number;
+}): boolean {
+  if (p.status !== 'OUT' || p.prompting || p.punchQueued) return false;
+  if (p.reason === 'BOOT') return true;
+  if (p.mode !== 'PUNCH' || p.workedTodaySec >= 60) return false;
+  return p.dismissedAt === null || p.now - p.dismissedAt >= START_PROMPT_SNOOZE_MS;
+}
+
+export function startPromptView(p: { mode: TrackingMode; shiftLabel: string; blocked: string | null; workedTodaySec: number }): StartPromptView {
+  if (p.mode !== 'PUNCH') {
+    return {
+      title: 'Lexisora Tracker is running',
+      body: `${p.shiftLabel}. Punch in on the biometric device when you reach the office; tracking starts on its own.`,
+      canPunch: false,
+      blocked: null,
+    };
+  }
+  const again = p.workedTodaySec >= 60;
+  return {
+    title: again ? 'Back at work?' : 'Start your day?',
+    body: `${p.shiftLabel}. ${again ? `You've worked ${hm(p.workedTodaySec)} today. Punch in again to continue tracking.` : 'Punch in to start tracking your work time.'}`,
+    canPunch: true,
+    blocked: p.blocked,
+  };
 }
 
 export function punchHelper(policy: Pick<TrackerPolicyResponse, 'screenshotsEnabled' | 'screenshotIntervalMin'> | null): string {
