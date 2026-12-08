@@ -268,3 +268,35 @@ describe('task list, by-task summary and tray tooltip', () => {
     expect(vm.SCREENSHOT_AUDIENCE).toBe('Visible to your Project Lead and Reporting Manager');
   });
 });
+
+describe('start-up / wake pop-up ("Start your day?")', () => {
+  const base = { reason: 'WAKE' as const, status: 'OUT' as const, mode: 'PUNCH' as const, prompting: false, punchQueued: false, workedTodaySec: 0, dismissedAt: null, now: ist('10:00') };
+
+  it('PC start-up: always when not punched in (biometric staff too)', () => {
+    expect(vm.shouldOfferStart({ ...base, reason: 'BOOT', workedTodaySec: 3600 })).toBe(true);
+    expect(vm.shouldOfferStart({ ...base, reason: 'BOOT', mode: 'MONITOR_ONLY' })).toBe(true);
+    expect(vm.shouldOfferStart({ ...base, reason: 'BOOT', status: 'WORKING' })).toBe(false);
+  });
+
+  it('wake / unlock: only before any work today, and 30 min after "Not now"', () => {
+    expect(vm.shouldOfferStart(base)).toBe(true);
+    expect(vm.shouldOfferStart({ ...base, workedTodaySec: 600 })).toBe(false);
+    expect(vm.shouldOfferStart({ ...base, mode: 'MONITOR_ONLY' })).toBe(false);
+    expect(vm.shouldOfferStart({ ...base, dismissedAt: ist('09:45') })).toBe(false);
+    expect(vm.shouldOfferStart({ ...base, dismissedAt: ist('09:30') })).toBe(true);
+  });
+
+  it('never over the idle dialog, while punched in, or with a punch still queued', () => {
+    expect(vm.shouldOfferStart({ ...base, prompting: true })).toBe(false);
+    expect(vm.shouldOfferStart({ ...base, status: 'BREAK' })).toBe(false);
+    expect(vm.shouldOfferStart({ ...base, punchQueued: true })).toBe(false);
+  });
+
+  it('copy: shift from the admin shift master, punch or biometric note', () => {
+    const p = vm.startPromptView({ mode: 'PUNCH', shiftLabel: 'Shift 11:00 – 20:00', blocked: null, workedTodaySec: 0 });
+    expect(p).toMatchObject({ title: 'Start your day?', canPunch: true });
+    expect(p.body).toContain('Shift 11:00 – 20:00');
+    expect(vm.startPromptView({ mode: 'PUNCH', shiftLabel: 'Shift 11:00 – 20:00', blocked: null, workedTodaySec: 7200 }).title).toBe('Back at work?');
+    expect(vm.startPromptView({ mode: 'MONITOR_ONLY', shiftLabel: 'Shift 11:00 – 20:00', blocked: null, workedTodaySec: 0 }).canPunch).toBe(false);
+  });
+});

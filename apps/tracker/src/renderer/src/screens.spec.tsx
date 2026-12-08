@@ -50,6 +50,7 @@ function baseState(over: Partial<ViewState> = {}): ViewState {
     showTaskSearch: false,
     activeTask: { id: 't1', key: 'AT-101', title: 'Invoice PDF export' },
     idle: null,
+    startPrompt: null,
     punch: { blocked: null, helper: 'Punch in starts activity tracking and 10-minute screenshots.', busy: false },
     serverSession: null,
     monitorNote: null,
@@ -170,6 +171,21 @@ describe('main window shell', () => {
     expect(t).not.toContain('DEV');
     pushState!(baseState({ view: 'login', isDev: true }));
     expect(text(<MainApp />)).toContain('DEV');
+  });
+
+  it('start-up pop-up: Punch in / Not now, or just OK for biometric staff', () => {
+    const { MainApp } = mods;
+    pushState!(baseState({ startPrompt: { title: 'Start your day?', body: 'Shift 11:00 – 20:00. Punch in to start tracking your work time.', canPunch: true, blocked: null } }));
+    const t = text(<MainApp />);
+    expect(t).toContain('Start your day?');
+    expect(t).toContain('Shift 11:00 – 20:00');
+    expect(t).toContain('Punch in');
+    expect(t).toContain('Not now');
+    pushState!(baseState({ mode: 'MONITOR_ONLY', startPrompt: { title: 'Lexisora Tracker is running', body: 'Punch in on the biometric device.', canPunch: false, blocked: null } }));
+    const m = text(<MainApp />);
+    expect(m).toContain('Lexisora Tracker is running');
+    expect(m).not.toContain('Not now');
+    expect(m).toContain('OK');
   });
 });
 

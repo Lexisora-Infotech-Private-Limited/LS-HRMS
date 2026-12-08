@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { LocationRules, PolicyRules } from '../time/lib/policy';
-import { trackerPunchMode, untrackedSessionSeconds } from './tracker.rules';
+import { policyVersion, trackerPunchMode, untrackedSessionSeconds } from './tracker.rules';
 
 const at = (hms: string) => new Date(`2026-12-03T${hms}+05:30`);
 
@@ -67,5 +67,20 @@ describe('trackerPunchMode (same rule as the web / desktop punch)', () => {
 
   it('a biometric IN today keeps the tracker in monitor only', () => {
     expect(trackerPunchMode({ audience: 'OFFICE', policy: policy(), location: loc('WEB_DESKTOP_ALLOWED', false), biometricToday: true, officeMessage: OFFICE_MSG }).mode).toBe('MONITOR_ONLY');
+  });
+});
+
+describe('policyVersion (trackers refetch when anything they show changes)', () => {
+  const edited = [new Date('2026-12-01T10:00:00Z'), new Date('2026-12-07T05:52:11Z')];
+  const base = { shiftStart: '17:00', shiftEnd: '12:00', breakAllowanceMin: 60, mode: 'PUNCH', serverTime: '2026-12-08T10:00:00Z', updatedAt: 'x' };
+
+  it('changes when the shift timing changes, even with the same edit times', () => {
+    expect(policyVersion(base, edited)).not.toBe(policyVersion({ ...base, shiftStart: '11:00', shiftEnd: '20:00' }, edited));
+  });
+  it('ignores serverTime / updatedAt and key order, so it is stable between heartbeats', () => {
+    const v = policyVersion(base, edited);
+    expect(policyVersion({ ...base, serverTime: '2026-12-08T10:01:00Z', updatedAt: 'y' }, edited)).toBe(v);
+    expect(policyVersion({ mode: 'PUNCH', breakAllowanceMin: 60, shiftEnd: '12:00', shiftStart: '17:00' }, edited)).toBe(v);
+    expect(v.startsWith('2026-12-07T05:52:11.000Z#')).toBe(true);
   });
 });
