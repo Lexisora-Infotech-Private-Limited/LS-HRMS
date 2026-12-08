@@ -9,7 +9,7 @@ import { PrismaService } from '../../core/prisma/prisma.service';
 import { notFound } from '../../core/http/errors';
 import { AttendanceService } from '../time/services/attendance.service';
 import { PolicyService, toLocationRules } from '../time/services/policy.service';
-import { dbDate, hhmm, trackerPunchMode } from './tracker.rules';
+import { dbDate, hhmm, policyVersion, trackerPunchMode } from './tracker.rules';
 
 /** Defaults used when the time domain has not stored an AttendancePolicy row yet. */
 const POLICY_DEFAULTS = {
@@ -133,7 +133,7 @@ export class TrackerContextService {
     const p = await this.policyRow(audience);
     const shift = await this.shiftFor(e, trackerWorkDate(now));
     const intervalMin = e.screenshotIntervalOverrideMin ?? p.screenshotIntervalMinutes;
-    return {
+    const res: TrackerPolicyResponse = {
       idleThresholdMin: Math.min(60, Math.max(1, p.autoIdleMinutes)),
       screenshotIntervalMin: Math.min(60, Math.max(1, intervalMin)),
       screenshotsEnabled: p.screenshotsEnabled,
@@ -155,5 +155,9 @@ export class TrackerContextService {
       updatedAt: p.updatedAt.toISOString(),
       serverTime: new Date().toISOString(),
     };
+    // Trackers refetch the policy when this changes (heartbeat compares it). The policy row alone missed
+    // shift edits, shift allocations and per-employee overrides, so it carries a fingerprint of everything sent.
+    res.updatedAt = policyVersion(res, [p.updatedAt, shift?.updatedAt ?? null]);
+    return res;
   }
 }

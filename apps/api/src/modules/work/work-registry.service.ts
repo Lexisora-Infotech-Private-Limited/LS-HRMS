@@ -1,4 +1,5 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
 import { CLIENT_VAULT_PERMS } from '@lexisora/shared';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { LookupsService } from '../../core/lookups/lookups';
@@ -39,8 +40,11 @@ export class WorkRegistry implements OnModuleInit {
     this.lookups.register('projects', async () => {
       const v = await this.access.viewer();
       const scope = await this.access.projectScope(v);
+      // Prisma drops an empty `{}` inside OR, so `OR: [{}, { isSystem: true }]` matched only the system
+      // project: viewAll (admin / manager) users saw an empty Task board. viewAll needs no scope at all.
+      const visible: Prisma.ProjectWhereInput = Object.keys(scope).length ? { OR: [scope, { isSystem: true }] } : {};
       const rows = await this.prisma.project.findMany({
-        where: { status: { in: ['PLANNING', 'ACTIVE', 'ON_HOLD'] }, OR: [scope, { isSystem: true }] },
+        where: { status: { in: ['PLANNING', 'ACTIVE', 'ON_HOLD'] }, ...visible },
         orderBy: [{ isSystem: 'asc' }, { name: 'asc' }],
         select: { id: true, name: true, key: true },
       });
