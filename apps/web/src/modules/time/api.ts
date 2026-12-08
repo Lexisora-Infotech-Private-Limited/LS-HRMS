@@ -62,7 +62,17 @@ export const tk = {
 };
 
 export const useToday = (enabled = true) =>
-  useQuery({ queryKey: tk.today, queryFn: () => get<AttendanceToday>('/attendance/me/today'), enabled, refetchInterval: 120_000 });
+  useQuery({
+    queryKey: tk.today,
+    // Stamped with the round trip: the clock's server offset leaves out the network delay (punch.tsx).
+    queryFn: async () => {
+      const requestedAt = Date.now();
+      const t = await get<AttendanceToday>('/attendance/me/today');
+      return { ...t, requestedAt, receivedAt: Date.now() };
+    },
+    enabled,
+    refetchInterval: 120_000,
+  });
 
 export const useMonth = (employeeId: string | null, month: string) =>
   useQuery({

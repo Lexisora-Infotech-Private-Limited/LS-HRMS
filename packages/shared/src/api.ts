@@ -67,7 +67,7 @@ export type SessionUser = {
   permissions: string[];
   isPlatformAdmin: boolean;
   workMode: 'OFFICE' | 'REMOTE' | 'HYBRID' | null;
-  branding: { accent: string; accent2: string; logoUrl: string | null } | null;
+  branding: { accent: string; accent2: string; logoUrl: string | null; font?: string | null } | null;
   /** Country the tenant runs in: drives currency, time zone, payroll rules and wording. */
   region: RegionCode;
 };

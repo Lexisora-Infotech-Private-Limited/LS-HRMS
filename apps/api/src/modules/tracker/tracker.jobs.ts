@@ -1,6 +1,6 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
-import { TRACKER_SOCKET_EVENTS, trackerWorkDate, type TrackerSwitchCommand } from '@lexisora/shared';
+import { TRACKER_SOCKET_EVENTS, trackerWorkDate, type TrackerBreakCommand, type TrackerSwitchCommand } from '@lexisora/shared';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { EventsService } from '../../core/registry/events.service';
 import { ApprovalCountsService } from '../../core/registry/registries';
@@ -12,6 +12,7 @@ import { getContext, requireContext, runAsTenant } from '../../core/context/requ
 import { DevicesService } from './devices.service';
 import { IngestService } from './ingest.service';
 import { ReviewService } from './review.service';
+import { TrackerAlertsService } from './tracker-alerts.service';
 import { addDays } from './tracker.rules';
 import { tenantsForCron } from '../../core/region/region-cache';
 
@@ -32,6 +33,7 @@ export class TrackerJobs implements OnModuleInit {
     private readonly devices: DevicesService,
     private readonly ingest: IngestService,
     private readonly review: ReviewService,
+    private readonly alerts: TrackerAlertsService,
   ) {}
 
   onModuleInit() {
@@ -77,6 +79,17 @@ export class TrackerJobs implements OnModuleInit {
       const ids = await this.devices.activeDeviceIdsForEmployees([p.assigneeEmployeeId]);
       for (const id of ids) this.realtime.toRoom(`d:${id}`, TRACKER_SOCKET_EVENTS.tasksUpdated, {});
     });
+    // A tracker break started / ended: the web clock (header, Today card) pauses / resumes now.
+    this.events.on('tracker.breakChanged', async (p: { employeeId: string }) => {
+      const e = await this.prisma.employee.findUnique({ where: { id: p.employeeId }, select: { userId: true } });
+      if (e?.userId) this.realtime.toUser(e.userId, 'attendance.state', { state: 'IN', source: 'DESKTOP' });
+    });
+    // Signed out of the web while punched in / signed in again: the desktop tracker starts / ends its break.
+    this.events.on('attendance.awayBreak', async (p: { employeeId: string; action: 'START' | 'END' }) => {
+      const ids = await this.devices.activeDeviceIdsForEmployees([p.employeeId]);
+      const cmd: TrackerBreakCommand = { action: p.action, reason: 'SIGN_OUT' };
+      for (const id of ids) this.realtime.toRoom(`d:${id}`, TRACKER_SOCKET_EVENTS.breakCommand, cmd);
+    });
     // Task board moves drive the desktop timer: start on In progress, stop when the card leaves it.
     this.events.on('task.timerCommand', async (p: TrackerSwitchCommand & { employeeId: string }) => {
       const { employeeId, ...cmd } = p;
@@ -103,6 +116,12 @@ export class TrackerJobs implements OnModuleInit {
         this.log.error(`${name} failed for tenant ${t.id}: ${(e as Error).message}`);
       }
     }
+  }
+
+  /** Every 5 min: tracker offline / not running, long idle, break over the limit → the employee's head (in-app). */
+  @Cron('*/5 * * * *')
+  async headAlerts() {
+    await this.forEachTenant('head-alerts', () => this.alerts.scan());
   }
 
   /** Pairing codes expire after 10 min; AWAITING_HR requests after 72 h. */

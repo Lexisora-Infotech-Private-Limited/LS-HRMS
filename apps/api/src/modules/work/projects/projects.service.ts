@@ -323,7 +323,7 @@ export class ProjectsService {
   }
 
   async update(id: string, input: ProjectUpdateInput) {
-    const { p } = await this.requireManage(id);
+    const { v, p } = await this.requireManage(id);
     const data: Prisma.ProjectUpdateInput = {};
     if (input.name !== undefined && input.name !== p.name) {
       if (await this.prisma.project.count({ where: { id: { not: id }, name: { equals: input.name, mode: 'insensitive' } } })) throw conflict(`A project named ${input.name} already exists`, 'NAME_TAKEN');
@@ -386,6 +386,14 @@ export class ProjectsService {
     }
     await this.prisma.project.update({ where: { id }, data });
     await this.audit.record({ action: 'project.updated', entity: 'Project', entityId: id, meta: { changes: Object.keys(input) } as Prisma.InputJsonValue });
+    // New team boards: existing project members of that department (or whose role works there) get onto it automatically.
+    const added = input.boardDepartmentIds ? input.boardDepartmentIds.filter((d) => !p.boardDepartmentIds.includes(d)) : [];
+    if (added.length) {
+      const members = await this.prisma.projectMember.findMany({ where: { projectId: id }, select: { employeeId: true, role: true } });
+      const emps = await this.prisma.employee.findMany({ where: { id: { in: members.map((m) => m.employeeId) }, status: { not: 'EXITED' } }, select: { id: true, userId: true } });
+      const board = { id, name: p.name, boardDepartmentIds: added };
+      for (const e of emps) await this.grantRoleBoard(board, e.id, members.find((m) => m.employeeId === e.id)?.role ?? 'MEMBER', e.userId, v.name);
+    }
     if (repoChanged) await this.git.linkProject(id).catch((e) => this.log.warn(e.message));
     await this.metrics.recomputeProject(id);
     return this.detail(id);
@@ -476,27 +484,39 @@ export class ProjectsService {
   /** Project role → the department board that role works on (LEAD has no board of its own). */
   private static readonly ROLE_BOARD: Record<string, string> = { MEMBER: 'Development', QA: 'QA', DESIGN: 'Design' };
 
-  /** Project members get access to the board matching their role automatically (if the project has that board). */
+  /**
+   * Project members get access automatically (if the project has that board) to the board of their
+   * own department and to the board matching their role, so they can be assigned work there
+   * straight away (no ASSIGNEE_NOT_ON_BOARD / BOARD_PRIVATE dead end). Auto rows carry no
+   * `allocatedByEmployeeId`; leads can still revoke them by hand.
+   */
   private async grantRoleBoard(p: { id: string; boardDepartmentIds: string[]; name: string }, employeeId: string, role: string, userId: string | null, by: string | null) {
+    if (!p.boardDepartmentIds.length) return;
     const deptName = ProjectsService.ROLE_BOARD[role];
-    if (!deptName || !p.boardDepartmentIds.length) return;
-    const dept = await this.prisma.department.findFirst({ where: { id: { in: p.boardDepartmentIds }, name: deptName } });
-    if (!dept || dept.leadEmployeeId === employeeId) return;
-    if (await this.prisma.boardMember.count({ where: { projectId: p.id, departmentId: dept.id, employeeId } })) return;
-    await this.prisma.boardMember.create({ data: { tenantId: currentTenantId(), projectId: p.id, departmentId: dept.id, employeeId, allocatedByEmployeeId: null } });
-    if (userId) {
-      await this.notifications.notify({ userIds: [userId], type: 'board.allocated', title: `You now have access to the ${dept.name} board of ${p.name}`, link: `/board?project=${p.id}&board=${dept.id}`, from: by ?? undefined });
-      this.events.accessChanged([userId], p.id, dept.id);
+    const emp = await this.prisma.employee.findFirst({ where: { id: employeeId }, select: { departmentId: true } });
+    const depts = await this.prisma.department.findMany({
+      where: { id: { in: p.boardDepartmentIds }, OR: [...(deptName ? [{ name: deptName }] : []), ...(emp?.departmentId ? [{ id: emp.departmentId }] : [])] },
+    });
+    for (const dept of depts) {
+      if (dept.leadEmployeeId === employeeId) continue;
+      if (await this.prisma.boardMember.count({ where: { projectId: p.id, departmentId: dept.id, employeeId } })) continue;
+      await this.prisma.boardMember.create({ data: { tenantId: currentTenantId(), projectId: p.id, departmentId: dept.id, employeeId, allocatedByEmployeeId: null } });
+      if (userId) {
+        await this.notifications.notify({ userIds: [userId], type: 'board.allocated', title: `You now have access to the ${dept.name} board of ${p.name}`, link: `/board?project=${p.id}&board=${dept.id}`, from: by ?? undefined });
+        this.events.accessChanged([userId], p.id, dept.id);
+      }
+      this.events.boardChanged(p.id, dept.id);
     }
-    this.events.boardChanged(p.id, dept.id);
   }
 
-  /** Role changed: drop the board that role auto-granted (rows a department lead allocated by hand are kept). */
+  /** Role changed: drop the board that role auto-granted (rows a department lead allocated by hand, and the own-department board, are kept). */
   private async revokeRoleBoard(p: { id: string; boardDepartmentIds: string[] }, employeeId: string, oldRole: string, userId: string | null) {
     const deptName = ProjectsService.ROLE_BOARD[oldRole];
     if (!deptName || !p.boardDepartmentIds.length) return;
     const dept = await this.prisma.department.findFirst({ where: { id: { in: p.boardDepartmentIds }, name: deptName } });
     if (!dept) return;
+    const emp = await this.prisma.employee.findFirst({ where: { id: employeeId }, select: { departmentId: true } });
+    if (emp?.departmentId === dept.id) return;
     const row = await this.prisma.boardMember.findFirst({ where: { projectId: p.id, departmentId: dept.id, employeeId, allocatedByEmployeeId: null } });
     if (!row) return;
     await this.prisma.boardMember.delete({ where: { id: row.id } });

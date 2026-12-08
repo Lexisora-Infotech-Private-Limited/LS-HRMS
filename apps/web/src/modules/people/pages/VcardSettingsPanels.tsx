@@ -3,9 +3,12 @@ import { useQuery } from '@tanstack/react-query';
 import type { CompanyProfile, VCardAccessDto } from '@lexisora/shared';
 import { useAction } from '@/lib/query';
 import { FormModal, type FieldDef } from '@/components/form';
-import { Card, ErrorBlock, Loading, Tag } from '@/components/ui';
+import { Card, ErrorBlock, Loading } from '@/components/ui';
+import { Icon } from '@/components/icons';
 import { peopleApi, peopleKeys } from '../api';
+import { RC_DLG, RcDlgTitle } from '../recruit-ui';
 import '../people.css';
+import '../designer-premium.css';
 
 const MODE_LABELS = { EVERYONE: 'Everyone', ROLES: 'Selected roles', EMPLOYEES: 'Selected employees' } as const;
 
@@ -23,24 +26,33 @@ export function VisitingCardAccessPanel() {
 
   return (
     <>
-      <Card kicker="Visiting card access" title={MODE_LABELS[a.mode]} actions={<button className="btn btn-secondary btn-sm" onClick={() => setEditing(true)}>Change</button>}>
-        <div className="stack" style={{ gap: 10 }}>
-          {a.mode === 'EVERYONE' && <div className="faint" style={{ fontSize: 13 }}>Every employee has a visiting card.</div>}
+      <section className="hrd-access">
+        <div className="hrd-access-h">
+          <span className="hrd-access-ic" aria-hidden="true"><Icon name={a.mode === 'EVERYONE' ? 'users' : a.mode === 'ROLES' ? 'key' : 'user'} size={20} /></span>
+          <div className="hrd-access-t">
+            <small>Visiting card access</small>
+            <b>{MODE_LABELS[a.mode]}</b>
+          </div>
+          <button className="btn btn-secondary btn-sm" onClick={() => setEditing(true)}>Change</button>
+        </div>
+        <div className="hrd-access-body">
+          {a.mode === 'EVERYONE' && <div className="hrd-access-all"><Icon name="checkCircle" size={16} />Every employee has a visiting card.</div>}
           {a.mode === 'ROLES' && (
-            <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-              {a.roles.map((r) => <Tag key={r} tone="accent">{roleName(r)}</Tag>)}
+            <div className="hrd-chips">
+              {a.roles.map((r) => <span key={r} className="hrd-chip"><Icon name="key" size={13} />{roleName(r)}</span>)}
             </div>
           )}
           {a.mode === 'EMPLOYEES' && (
-            <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-              {a.employeeIds.map((id) => <Tag key={id} tone="accent">{empName(id)}</Tag>)}
+            <div className="hrd-chips">
+              {a.employeeIds.map((id) => <span key={id} className="hrd-chip"><Icon name="user" size={13} />{empName(id)}</span>)}
             </div>
           )}
-          <div className="faint" style={{ fontSize: 12.5, lineHeight: 1.5 }}>
-            People who are not covered no longer see the Visiting card menu entry, and the public link on any card they already made stops working. Their card settings are kept, so it all returns if you add them back. The menu updates for them within a few minutes, or when they sign in again.
+          <div className="hrd-access-note">
+            <Icon name="alert" size={15} />
+            <span>People who are not covered no longer see the Visiting card menu entry, and the public link on any card they already made stops working. Their card settings are kept, so it all returns if you add them back. The menu updates for them within a few minutes, or when they sign in again.</span>
           </div>
         </div>
-      </Card>
+      </section>
       {editing && <AccessModal access={a} employees={emps.data?.items.map((e) => ({ value: e.id, label: `${e.fullName} (${e.empCode})` })) ?? []} onClose={() => setEditing(false)} />}
     </>
   );
@@ -145,7 +157,8 @@ function AccessModal({ access, employees, onClose }: { access: VCardAccessDto; e
   ];
   return (
     <FormModal
-      title="Visiting card access"
+      className={RC_DLG}
+      title={<RcDlgTitle icon="key" sub="Choose who gets a digital visiting card">Visiting card access</RcDlgTitle>}
       fields={fields}
       initial={{ mode: access.mode, roles: access.roles, employeeIds: access.employeeIds }}
       submitLabel="Save"

@@ -58,6 +58,13 @@ export class WorkplaceRegistry implements OnModuleInit {
       return { key: 'helpdesk', label: 'Helpdesk escalations', count, link: '/helpdesk?tab=escalations' };
     });
 
+    // India: employee posts waiting for HR review.
+    this.approvals.register(async (ctx) => {
+      if (!hasPerm(ctx, 'feed.publish')) return null;
+      const count = await this.feed.pendingReviewCount();
+      return count ? { key: 'feed-review', label: 'Feed posts to review', count, link: '/feed?tab=review' } : null;
+    });
+
     this.search.register('Notices', async (q, ctx) => (hasPerm(ctx, 'notices.view') ? this.notices.search(q, ctx) : []));
     this.search.register('Feed', async (q, ctx) => (hasPerm(ctx, 'feed.view') ? this.feed.search(q) : []));
     this.search.register('Tickets', async (q, ctx) => (hasPerm(ctx, 'helpdesk.use') || hasPerm(ctx, 'helpdesk.agent') ? this.helpdesk.search(q) : []));
@@ -146,9 +153,16 @@ export class WorkplaceRegistry implements OnModuleInit {
       0,
     );
     const byId = new Map(people.map((p) => [p.id, p]));
+    // India: today's feed posts first, so the alerts open the post where people can wish them.
+    const posts = await this.feed.celebrationPosts().catch((e) => {
+      this.log.error(`celebration posts failed: ${(e as Error).message}`);
+      return new Map<string, string>();
+    });
     for (const c of today) {
       const p = byId.get(c.id.split(':')[1]!);
       if (!p) continue;
+      const postId = posts.get(`${c.kind}:${p.id}`);
+      const link = postId ? `/feed?post=${postId}` : '/dashboard';
       const projectIds = await this.spine.projectIdsOf(p.id);
       const projectMates = (await Promise.all(projectIds.map((id) => this.spine.projectEmployeeIds(id)))).flat();
       const mates = new Set([...people.filter((x) => x.departmentId && x.departmentId === p.departmentId).map((x) => x.id), ...projectMates]);
@@ -156,15 +170,24 @@ export class WorkplaceRegistry implements OnModuleInit {
       const mateUsers = await this.audience.userIds([...mates]);
       const dept = p.department?.name ? ` · ${p.department.name}` : '';
       if (c.kind === 'BIRTHDAY') {
-        await this.notifications.notify({ userIds: mateUsers, type: 'celebration.birthday', title: `Birthday: ${p.fullName}${dept}`, link: '/dashboard' });
-        if (p.userId) await this.notifications.notify({ userIds: [p.userId], type: 'celebration.birthday', title: `Happy birthday, ${p.firstName}!`, body: 'Wishing you a wonderful year ahead from all of us.', email: true });
+        await this.notifications.notify({ userIds: mateUsers, type: 'celebration.birthday', title: `Birthday: ${p.fullName}${dept}`, link });
+        if (p.userId) await this.notifications.notify({ userIds: [p.userId], type: 'celebration.birthday', title: `Happy birthday, ${p.firstName}!`, body: 'Wishing you a wonderful year ahead from all of us.', email: true, ...(postId ? { link } : {}) });
       } else {
         const years = c.what.split(' · ')[1] ?? '';
-        await this.notifications.notify({ userIds: mateUsers, type: 'celebration.anniversary', title: `Work anniversary: ${p.fullName} · ${years}`, link: '/dashboard' });
-        if (p.userId) await this.notifications.notify({ userIds: [p.userId], type: 'celebration.anniversary', title: `Happy work anniversary, ${p.firstName}! ${years} with us.`, body: 'Thank you for everything you bring to the team.', email: true });
+        await this.notifications.notify({ userIds: mateUsers, type: 'celebration.anniversary', title: `Work anniversary: ${p.fullName} · ${years}`, link });
+        if (p.userId) await this.notifications.notify({ userIds: [p.userId], type: 'celebration.anniversary', title: `Happy work anniversary, ${p.firstName}! ${years} with us.`, body: 'Thank you for everything you bring to the team.', email: true, ...(postId ? { link } : {}) });
       }
     }
     return today.length;
+  }
+
+  /**
+   * Hourly from 08:10 to 20:10 IST: catch-up for the 07:00 celebration posts (India), e.g. when the
+   * server was down at 07:00 or a birthday was added later in the day. Idempotent.
+   */
+  @Cron('10 8-20 * * *', { timeZone: 'Asia/Kolkata' })
+  async celebrationPostsCatchUp() {
+    await this.forEachTenant('celebrations.posts', () => this.feed.celebrationPosts());
   }
 
   /** Hourly: town-hall reminders 24 hours and 1 hour before the start. */

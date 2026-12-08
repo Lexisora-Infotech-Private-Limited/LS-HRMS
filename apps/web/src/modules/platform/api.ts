@@ -1,7 +1,6 @@
-import { useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import type {
-  BrandPaletteInput,
-  AlertDto,
+  AlertPage,
   AuditFacets,
   AuditQuery,
   AuditRowDto,
@@ -89,7 +88,14 @@ export function auditExportPath(q: Partial<AuditQuery>): string {
 
 // ── Alerts (core /notifications) ────────────────────────────────────────────
 
-export const useAlerts = () => useQuery({ queryKey: qk.alerts, queryFn: () => get<AlertDto[]>('/notifications') });
+/** Cursor-paged alerts: 50 at a time, `fetchNextPage()` loads older ones. */
+export const useAlerts = () =>
+  useInfiniteQuery({
+    queryKey: qk.alerts,
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam }) => get<AlertPage>('/notifications', pageParam ? { before: pageParam, limit: 50 } : { limit: 50 }),
+    getNextPageParam: (last) => last.nextCursor,
+  });
 export const alertsApi = {
   read: (id: string) => post<void>(`/notifications/${id}/read`),
   readAll: () => post<void>('/notifications/read-all'),
@@ -143,10 +149,6 @@ export const brandingApi = {
   publish: (b: PublishBrandingInput) => post<BrandingDto>('/branding/publish', b),
   restore: (versionId: string) => post<BrandingDto>(`/branding/versions/${versionId}/restore`),
   domainCheck: (domain: string) => get<DomainCheckDto>('/branding/domain-check', { domain }),
-  addPalette: (body: BrandPaletteInput) => post<BrandingDto>('/branding/palettes', body),
-  updatePalette: (id: string, body: Partial<BrandPaletteInput>) => patch<BrandingDto>(`/branding/palettes/${id}`, body),
-  deletePalette: (id: string) => del<BrandingDto>(`/branding/palettes/${id}`),
-  setDefaultPalette: (id: string) => post<BrandingDto>(`/branding/palettes/${id}/default`),
 };
 
 // ── Tenants (platform admins) ───────────────────────────────────────────────

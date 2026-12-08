@@ -10,6 +10,8 @@ export type NavItem = {
   permission: PermissionKey | PermissionKey[];
   /** Only shown for tenants in these regions (all regions when omitted). */
   regions?: RegionCode[];
+  /** Label in a region where the screen is named differently (else `label`, in the region's wording). */
+  regionLabels?: Partial<Record<RegionCode, string>>;
 };
 
 export function canSee(item: Pick<NavItem, 'permission'>, granted: ReadonlySet<string>): boolean {
@@ -27,7 +29,7 @@ export function inRegion(item: Pick<NavItem, 'regions'>, region: RegionCode): bo
 export function navFor(granted: ReadonlySet<string>, region: RegionCode): NavGroup[] {
   return NAV.map((g) => ({
     ...g,
-    items: g.items.filter((i) => canSee(i, granted) && inRegion(i, region)).map((i) => ({ ...i, label: regionText(i.label, region) })),
+    items: g.items.filter((i) => canSee(i, granted) && inRegion(i, region)).map((i) => ({ ...i, label: i.regionLabels?.[region] ?? regionText(i.label, region) })),
   })).filter((g) => g.items.length);
 }
 
@@ -102,7 +104,8 @@ export const NAV: NavGroup[] = [
       { id: 'policies', label: 'Policies & rulebook', path: '/policies', permission: 'policies.view' },
       { id: 'helpdesk', label: 'Helpdesk', path: '/helpdesk', permission: 'helpdesk.use' },
       { id: 'lms', label: 'Learning', path: '/learning', permission: 'lms.view' },
-      { id: 'kudos', label: 'Kudos & EOTM', path: '/kudos', permission: 'kudos.view' },
+      // India has Employee of the Month only (no kudos badges); the UK keeps kudos too.
+      { id: 'kudos', label: 'Employee of the Month', regionLabels: { GB: 'Kudos & EOTM' }, path: '/kudos', permission: 'kudos.view' },
       { id: 'facility', label: 'Rooms & visitors', path: '/facility', permission: 'facility.use' },
       { id: 'cctv', label: 'CCTV', path: '/cctv', permission: 'cctv.view' },
       { id: 'wellness', label: 'Wellness games', path: '/wellness', permission: 'wellness.play' },

@@ -315,6 +315,37 @@ export type TrackerToday = {
   confirmedAt?: string | null;
   /** True when this week's timesheet is already submitted (disables "Add to weekly timesheet"). */
   weekSubmitted?: boolean;
+  /**
+   * Punched-in time today in closed sessions that no tracker recorded (punched in and out on the web
+   * without the tracker). Attendance counts it as worked, so the tracker adds it to "worked today".
+   */
+  untrackedSeconds?: number;
+  /** Tracker device that opened the open session (desktop punches), so a device knows its own session. */
+  punchDeviceId?: string | null;
+  /**
+   * The attendance clock the web shows (AttendanceToday): worked = workedSecondsClosed − deductedSeconds
+   * + whole seconds since openSessionStart (until breakSince). While nothing local is unsynced the
+   * tracker shows this same number, so web and tracker show the same second.
+   */
+  clock?: TrackerAttendanceClock | null;
+  /**
+   * When today's work ends (IST "HH:MM") for the "Punch out before …?" prompt: mid-shift on a
+   * second-half leave, null on a full leave / holiday / weekly off (no prompt). Absent = shift end.
+   */
+  punchOutBy?: string | null;
+};
+
+export type TrackerAttendanceClock = {
+  workedSecondsClosed: number;
+  deductedSeconds: number;
+  openSessionStart: string | null;
+  breakSince: string | null;
+  serverNow: string;
+  /**
+   * End of the open session's latest break recorded on the web (signed out while punched in, or web
+   * idle saved as Break). A tracker continuing the session must not fill time before it as work.
+   */
+  lastBreakEnd?: string | null;
 };
 
 export type TrackerPunchResult = { ok: true; direction: 'IN' | 'OUT'; at: string; today: TrackerToday };
@@ -329,7 +360,11 @@ export const TRACKER_SOCKET_EVENTS = {
   syncNow: 'command.syncNow', // {}
   /** The task board moved a card: start timing `taskId`, or stop (taskId null) when `ifActive` is the active task. */
   switchTask: 'command.switchTask', // TrackerSwitchCommand
+  /** Signed out of the web while punched in (START) / back (END): the tracker starts / ends its break. */
+  breakCommand: 'command.break', // TrackerBreakCommand
 } as const;
+
+export type TrackerBreakCommand = { action: 'START' | 'END'; reason: 'SIGN_OUT' };
 
 export type TrackerSwitchCommand = { taskId: string | null; ifActive?: string | null; key?: string | null; by?: string | null };
 

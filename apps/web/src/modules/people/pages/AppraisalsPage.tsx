@@ -135,7 +135,6 @@ function CyclesTab({ manage }: { manage: boolean }) {
     { key: 's', header: 'Self review', render: (r) => <PctBar pct={r.selfPct} /> },
     { key: 'm', header: 'Manager review', render: (r) => <PctBar pct={r.managerPct} /> },
     { key: 'st', header: 'Status', render: (r) => <StatusTag status={r.statusLabel} label={r.statusLabel} /> },
-    { key: 'go', header: '', width: '40px', render: () => <span className="wk-row-go" aria-hidden="true"><Icon name="chevronRight" size={16} /></span> },
   ];
   if (q.error) return <ErrorBlock error={q.error} retry={() => void q.refetch()} />;
   const current = open ? (q.data?.find((c) => c.id === open.id) ?? open) : null;

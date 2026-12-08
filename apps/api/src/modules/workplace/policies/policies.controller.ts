@@ -1,7 +1,7 @@
-import { Body, Controller, Get, Headers, Param, ParseIntPipe, Post, Query, Res } from '@nestjs/common';
+import { Body, Controller, Get, Headers, Param, ParseIntPipe, Patch, Post, Query, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { z } from 'zod';
-import { policyAckSchema, policyComplianceQuery, policyCreateSchema, policyListQuery, policyVersionSchema, wpHolidaysQuery, type PolicyCreateInput } from '@lexisora/shared';
+import { policyAckSchema, policyAudienceSchema, policyComplianceQuery, policyCreateSchema, policyListQuery, policyVersionSchema, wpHolidaysQuery, type PolicyCreateInput } from '@lexisora/shared';
 import { RequirePerm } from '../../../core/auth/decorators';
 import { ZodPipe } from '../../../core/http/zod.pipe';
 import { sendFile } from '../common/http';
@@ -18,8 +18,9 @@ export class PoliciesController {
     return this.svc.list(q.tab);
   }
 
+  /** HR: everyone; people managers: their direct + indirect reports (scoped in the service). */
   @Get('compliance')
-  @RequirePerm('policies.manage')
+  @RequirePerm('policies.view')
   compliance() {
     return this.svc.compliance();
   }
@@ -35,6 +36,13 @@ export class PoliciesController {
   async holidaysPdf(@Param('year', ParseIntPipe) year: number, @Res() res: Response) {
     const f = await this.svc.holidaysPdf(year);
     sendFile(res, f.data, f.filename, 'application/pdf');
+  }
+
+  /** The reader was opened — starts the server-side minimum read time. */
+  @Post('versions/:versionId/open')
+  @RequirePerm('policies.view')
+  open(@Param('versionId') versionId: string) {
+    return this.svc.open(versionId);
   }
 
   @Post('versions/:versionId/ack')
@@ -61,6 +69,12 @@ export class PoliciesController {
     return this.svc.newVersion(id, dto);
   }
 
+  @Patch(':id/audience')
+  @RequirePerm('policies.manage')
+  audience(@Param('id') id: string, @Body(new ZodPipe(policyAudienceSchema)) dto: z.infer<typeof policyAudienceSchema>) {
+    return this.svc.setAudience(id, dto.audiences);
+  }
+
   @Post(':id/archive')
   @RequirePerm('policies.manage')
   archive(@Param('id') id: string) {
@@ -74,13 +88,13 @@ export class PoliciesController {
   }
 
   @Get(':id/compliance')
-  @RequirePerm('policies.manage')
+  @RequirePerm('policies.view')
   people(@Param('id') id: string, @Query(new ZodPipe(policyComplianceQuery)) q: z.infer<typeof policyComplianceQuery>) {
     return this.svc.compliancePeople(id, q.state);
   }
 
   @Get(':id/compliance/csv')
-  @RequirePerm('policies.manage')
+  @RequirePerm('policies.view')
   async csv(@Param('id') id: string, @Res() res: Response) {
     const f = await this.svc.complianceCsv(id);
     sendFile(res, String.fromCharCode(0xfeff) + f.csv, f.filename, 'text/csv; charset=utf-8');

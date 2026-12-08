@@ -467,7 +467,7 @@ export async function seed_platform(prisma: PrismaClient, ctx: SeedCtx): Promise
   for (const u of users) {
     alerts.push(
       { userId: u.id, type: 'birthday.reminder', title: 'Birthday: Rahul Desai', body: 'Wish Rahul on the company feed.', link: '/feed', fromLabel: 'System', createdAt: ist('2026-09-30T00:05:00') },
-      { userId: u.id, type: 'timesheet.reminder', title: 'Timesheet for 21–27 Sep awaiting your submission', body: 'Submit by Wednesday so your Project Lead can approve it before payroll.', link: '/timesheets', fromLabel: 'System', createdAt: ist('2026-09-29T09:30:00') },
+      { userId: u.id, type: 'timesheet.reminder', title: 'Timesheet for 21–27 Sep awaiting your submission', body: 'Submit by Wednesday so your Project Lead can approve it before payroll.', link: '/timesheet', fromLabel: 'System', createdAt: ist('2026-09-29T09:30:00') },
       { userId: u.id, type: 'policy.acknowledge', title: 'Acknowledge the updated leave & attendance policy', body: 'Version 3 · effective 1 Oct 2026.', link: '/policies', fromLabel: 'HR', createdAt: ist('2026-09-28T11:00:00') },
       { userId: u.id, type: 'helpdesk.resolved', title: 'Your ticket HD-1038 was resolved', body: 'Payslip correction for August has been processed.', link: '/helpdesk', fromLabel: 'Payroll', createdAt: ist('2026-09-26T16:20:00') },
       { userId: u.id, type: 'payslip.published', title: 'Your payslip for August 2026 is ready', link: '/payslips', fromLabel: 'Payroll', createdAt: ist('2026-09-01T10:00:00'), readAt: ist('2026-09-01T12:14:00') },

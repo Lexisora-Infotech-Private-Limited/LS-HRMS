@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   GST_STATE_NAMES,
@@ -12,7 +12,9 @@ import {
   type TenantRowDto,
   type TenantTab,
 } from '@lexisora/shared';
-import { ConfirmDialog, ErrorBlock, Kpis, Loading, Modal, PageHeader, Tabs, Tag } from '@/components/ui';
+import { ConfirmDialog, ErrorBlock, Loading, Modal, Tag } from '@/components/ui';
+import { Icon, type IconName } from '@/components/icons';
+import { RC_DLG, RcAvatar, RcDlgTitle, RcEmpty, RcFigure, RcHero, RcSeg } from '@/modules/people/recruit-ui';
 import { DataTable, Pager, type Column } from '@/components/table';
 import { FormModal, type FieldDef } from '@/components/form';
 import { download } from '@/lib/api';
@@ -21,6 +23,16 @@ import { useAction } from '@/lib/query';
 import { useToast } from '@/lib/toast';
 import { saasKeys, tenantsApi, useTenant, useTenants } from '../api';
 import '../platform.css';
+import '../tenants-premium.css';
+
+/** em-status colour for a tenant: suspended red, needs-attention amber, free grey, active green. */
+function statusClass(r: { status: string; statusTone: string }): string {
+  if (/suspend/i.test(r.status) || r.statusTone === 'danger') return 's-deleted';
+  if (/free/i.test(r.status)) return 's-exited';
+  if (r.statusTone === 'outline') return 's-notice';
+  if (r.statusTone === 'accent') return 's-active';
+  return 's-other';
+}
 
 const STATE_OPTIONS = Object.entries(GST_STATE_NAMES).map(([value, label]) => ({ value, label }));
 
@@ -70,9 +82,9 @@ const tenantFields: FieldDef[] = [
 
 function NotOperator() {
   return (
-    <div data-screen-label="Tenants" className="stack">
-      <PageHeader title="Tenants" sub="Client companies on the platform." />
-      <div className="note">Tenants is available to Lexisora platform administrators only. Your workspace’s plan, seats and invoices are under Subscription &amp; billing.</div>
+    <div data-screen-label="Tenants" className="stack rc-page tn-page" style={{ gap: 18 }}>
+      <RcHero icon="building" title="Tenants" sub="Client companies on the platform." />
+      <RcEmpty icon="lock" title="Platform administrators only">Your workspace’s plan, seats and invoices are under Subscription &amp; billing.</RcEmpty>
     </div>
   );
 }
@@ -89,90 +101,130 @@ function TenantDetail({ id, onClose }: { id: string; onClose: () => void }) {
   const grace = useAction(() => tenantsApi.extendGrace(id, 7), { success: 'Grace period extended by 7 days', invalidate: refresh });
   const invite = useAction(() => tenantsApi.resendInvite(id), { success: (r) => r.message, invalidate: refresh });
 
-  if (t.isLoading) return <Modal title="Tenant" onClose={onClose} wide><Loading /></Modal>;
-  if (t.error || !t.data) return <Modal title="Tenant" onClose={onClose} wide><ErrorBlock error={t.error} retry={() => void t.refetch()} /></Modal>;
+  const shell = (body: ReactNode) => (
+    <Modal className={`${RC_DLG} tn-dlg`} title={<RcDlgTitle icon="building">Tenant</RcDlgTitle>} onClose={onClose} wide>{body}</Modal>
+  );
+  if (t.isLoading) return shell(<Loading />);
+  if (t.error || !t.data) return shell(<ErrorBlock error={t.error} retry={() => void t.refetch()} />);
   const d = t.data;
   const suspended = d.status === 'Suspended';
   const pastDue = d.subscription && ['PAST_DUE', 'READ_ONLY'].includes(d.subscription.status);
   const invited = d.adminContacts.some((a) => a.status === 'INVITED');
+  const paid = d.planCode === 'GROWTH' || d.planCode === 'ENTERPRISE';
+  const pct = paid && d.quantity > 0 ? Math.min(100, Math.round((d.seatsUsed / d.quantity) * 100)) : 0;
+  const kv = (icon: IconName, label: string, value: ReactNode) => (
+    <div className="tn-kv">
+      <span className="tn-kv-l"><Icon name={icon} size={13} />{label}</span>
+      <span className="tn-kv-v">{value}</span>
+    </div>
+  );
 
   return (
     <Modal
       wide
+      className={`${RC_DLG} tn-dlg`}
       title={
-        <span className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
-          {d.company} <Tag tone={d.statusTone}>{d.status}</Tag>
-        </span>
+        <RcDlgTitle icon="building" sub={d.domain}>
+          <span className="tn-dlg-name">
+            {d.company} <span className={`em-status ${statusClass(d)}`}><i />{d.status}</span>
+          </span>
+        </RcDlgTitle>
       }
       onClose={onClose}
       actions={
         <>
-          {invited && <button className="btn btn-secondary" disabled={invite.isPending} onClick={() => invite.mutate(undefined)}>Resend admin invite</button>}
-          {pastDue && !suspended && <button className="btn btn-secondary" disabled={grace.isPending} onClick={() => grace.mutate(undefined)}>Extend grace +7 days</button>}
-          {!d.isOperator && (suspended || d.subscription?.status === 'READ_ONLY') && <button className="btn btn-primary" onClick={() => setConfirm('reactivate')}>Reactivate</button>}
-          {!d.isOperator && !suspended && <button className="btn btn-danger" onClick={() => setConfirm('suspend')}>Suspend</button>}
+          {invited && <button className="btn btn-secondary" disabled={invite.isPending} onClick={() => invite.mutate(undefined)}><Icon name="send" size={14} />Resend admin invite</button>}
+          {pastDue && !suspended && <button className="btn btn-secondary" disabled={grace.isPending} onClick={() => grace.mutate(undefined)}><Icon name="hourglass" size={14} />Extend grace +7 days</button>}
+          {!d.isOperator && (suspended || d.subscription?.status === 'READ_ONLY') && <button className="btn btn-primary" onClick={() => setConfirm('reactivate')}><Icon name="refresh" size={14} />Reactivate</button>}
+          {!d.isOperator && !suspended && <button className="btn btn-danger" onClick={() => setConfirm('suspend')}><Icon name="power" size={14} />Suspend</button>}
           <button className="btn btn-secondary" onClick={onClose}>Close</button>
         </>
       }
     >
-      <div className="dialog-body stack" style={{ gap: 14 }}>
-        <div className="grid-1-1">
-          <div>
-            <div className="kv-row"><span>Domain</span><span className="pf-mono">{d.domain}</span></div>
-            <div className="kv-row"><span>Plan</span><span>{d.planLabel}</span></div>
-            <div className="kv-row"><span>Seats</span><span>{d.seatsUsed} in use{d.planCode === 'GROWTH' || d.planCode === 'ENTERPRISE' ? ` of ${d.quantity} purchased` : ''}</span></div>
-            <div className="kv-row"><span>Active users</span><span>{d.activeUsers}</span></div>
-            <div className="kv-row"><span>Customer since</span><span>{formatDate(d.customerSince)}</span></div>
+      <div className="dialog-body tn-detail">
+        <div className="tn-strip">
+          <div className="tn-strip-cell">
+            <span className="tn-strip-l">Plan</span>
+            <span className={`tn-plan p-${d.isOperator ? 'internal' : d.planCode.toLowerCase()}`}>{d.planLabel}</span>
           </div>
-          <div>
-            <div className="kv-row"><span>Subscription</span><span>{d.isOperator ? 'Operator workspace · not billed' : d.subscription ? `${d.subscription.status.replace(/_/g, ' ').toLowerCase()} · ${d.subscription.collection === 'OFFLINE_INVOICE' ? 'offline invoice' : 'gateway'}` : '—'}</span></div>
-            <div className="kv-row"><span>Renewal</span><span>{d.renewal}</span></div>
-            {d.subscription?.graceEndsAt && <div className="kv-row"><span>Grace ends</span><span>{formatDate(d.subscription.graceEndsAt)}</span></div>}
-            <div className="kv-row"><span>State</span><span>{d.stateName ?? '—'}</span></div>
-            <div className="kv-row"><span>Admin</span><span>{d.adminContacts.map((a) => `${a.email}${a.status === 'INVITED' ? ' (invited)' : ''}`).join(', ') || '—'}</span></div>
+          <div className="tn-strip-cell">
+            <span className="tn-strip-l">Seats</span>
+            <b className="tnum">{d.seatsUsed}{paid && <small> / {d.quantity}</small>}</b>
+            {paid && <span className="tn-seatbar" aria-hidden="true"><span style={{ width: `${Math.max(pct, 3)}%` }} /></span>}
+          </div>
+          <div className="tn-strip-cell">
+            <span className="tn-strip-l">Active users</span>
+            <b className="tnum">{d.activeUsers}</b>
+          </div>
+          <div className="tn-strip-cell">
+            <span className="tn-strip-l">Renewal</span>
+            <b>{d.renewal}</b>
           </div>
         </div>
 
-        <div>
-          <div className="kicker" style={{ marginBottom: 6 }}>Invoices</div>
+        <div className="tn-grid">
+          <section className="tn-card">
+            <h4><Icon name="globe" size={14} />Workspace</h4>
+            {kv('link', 'Domain', <span className="tn-domain">{d.domain}</span>)}
+            {kv('users', 'Seats', `${d.seatsUsed} in use${paid ? ` of ${d.quantity} purchased` : ''}`)}
+            {kv('calendar', 'Customer since', formatDate(d.customerSince))}
+            {kv('mapPin', 'State', d.stateName ?? '—')}
+          </section>
+          <section className="tn-card">
+            <h4><Icon name="creditCard" size={14} />Subscription</h4>
+            {kv('wallet', 'Status', d.isOperator ? 'Operator workspace · not billed' : d.subscription ? `${d.subscription.status.replace(/_/g, ' ').toLowerCase()} · ${d.subscription.collection === 'OFFLINE_INVOICE' ? 'offline invoice' : 'gateway'}` : '—')}
+            {kv('calendarCheck', 'Renewal', d.renewal)}
+            {d.subscription?.graceEndsAt && kv('hourglass', 'Grace ends', formatDate(d.subscription.graceEndsAt))}
+            {kv('user', 'Admin', d.adminContacts.map((a) => `${a.email}${a.status === 'INVITED' ? ' (invited)' : ''}`).join(', ') || '—')}
+          </section>
+        </div>
+
+        <section className="tn-card">
+          <h4><Icon name="receipt" size={14} />Invoices<span className="tn-count tnum">{d.invoices.length}</span></h4>
           {d.invoices.length === 0 ? (
-            <div className="muted" style={{ fontSize: 13 }}>No invoices.</div>
+            <div className="tn-none">No invoices.</div>
           ) : (
             d.invoices.map((i) => (
-              <div key={i.id} className="list-row">
-                <span className="pf-mono">{i.number}</span>
-                <span className="grow">{i.description}<div className="muted" style={{ fontSize: 12 }}>{formatDate(i.issueDate)}</div></span>
-                <span className="tnum">{formatINR(i.totalPaise)}</span>
-                <Tag tone={i.status === 'PAID' ? 'accent' : i.status === 'OVERDUE' ? 'danger' : 'outline'}>{i.status === 'ISSUED' ? 'Due' : i.status.charAt(0) + i.status.slice(1).toLowerCase()}</Tag>
-                <button className="btn btn-ghost btn-sm" onClick={() => void download(`/tenants/${id}/invoices/${i.id}/pdf`, `${(i.number ?? i.id).replace(/\//g, '-')}.pdf`)}>PDF</button>
+              <div key={i.id} className="tn-row">
+                <span className="tn-code">{i.number}</span>
+                <span className="tn-row-main">{i.description}<small>{formatDate(i.issueDate)}</small></span>
+                <span className="tn-amt tnum">{formatINR(i.totalPaise)}</span>
+                <span className={`em-status ${i.status === 'PAID' ? 's-active' : i.status === 'OVERDUE' ? 's-deleted' : 's-notice'}`}><i />{i.status === 'ISSUED' ? 'Due' : i.status.charAt(0) + i.status.slice(1).toLowerCase()}</span>
+                <button className="tn-pdf" onClick={() => void download(`/tenants/${id}/invoices/${i.id}/pdf`, `${(i.number ?? i.id).replace(/\//g, '-')}.pdf`)}><Icon name="download" size={13} />PDF</button>
               </div>
             ))
           )}
-        </div>
+        </section>
 
-        <div className="grid-1-1">
-          <div>
-            <div className="kicker" style={{ marginBottom: 6 }}>Support requests</div>
-            {d.tickets.length === 0 && <div className="muted" style={{ fontSize: 13 }}>None.</div>}
+        <div className="tn-grid">
+          <section className="tn-card">
+            <h4><Icon name="lifebuoy" size={14} />Support requests<span className="tn-count tnum">{d.tickets.length}</span></h4>
+            {d.tickets.length === 0 && <div className="tn-none">None.</div>}
             {d.tickets.map((k) => (
-              <div key={k.id} className="list-row">
-                <span className="pf-mono">{k.code}</span>
-                <span className="grow">{k.subject}</span>
+              <div key={k.id} className="tn-row">
+                <span className="tn-code">{k.code}</span>
+                <span className="tn-row-main">{k.subject}</span>
                 <Tag tone={supportStatusTone(k.status)}>{SUPPORT_STATUS_LABELS_PLATFORM[k.status as SupportStatusKey] ?? k.status}</Tag>
               </div>
             ))}
-          </div>
-          <div>
-            <div className="kicker" style={{ marginBottom: 6 }}>Platform audit</div>
-            {d.platformAudit.length === 0 && <div className="muted" style={{ fontSize: 13 }}>No platform actions yet.</div>}
-            {d.platformAudit.slice(0, 8).map((a) => (
-              <div key={a.id} className="list-row" style={{ alignItems: 'flex-start' }}>
-                <span className="grow">{a.summary}<div className="muted" style={{ fontSize: 12 }}>{a.actorName} · {formatDate(a.createdAt)}</div></span>
-              </div>
-            ))}
-          </div>
+          </section>
+          <section className="tn-card">
+            <h4><Icon name="history" size={14} />Platform audit</h4>
+            {d.platformAudit.length === 0 && <div className="tn-none">No platform actions yet.</div>}
+            <ol className="tn-tl">
+              {d.platformAudit.slice(0, 8).map((a) => (
+                <li key={a.id}>
+                  <span>{a.summary}</span>
+                  <small>{a.actorName} · {formatDate(a.createdAt)}</small>
+                </li>
+              ))}
+            </ol>
+          </section>
         </div>
-        <div className="muted" style={{ fontSize: 12.5 }}>Lexisora sees metadata only: no employees, chats, salaries or documents of this workspace (enforced by the platform’s restricted reader).</div>
+        <div className="tn-guard">
+          <Icon name="lock" size={14} />
+          <span>Lexisora sees metadata only: no employees, chats, salaries or documents of this workspace (enforced by the platform’s restricted reader).</span>
+        </div>
       </div>
 
       {confirm === 'suspend' && (
@@ -229,48 +281,95 @@ function TenantsScreen() {
   const counts = list.data?.counts;
 
   const columns: Column<TenantRowDto>[] = [
-    { key: 'company', header: 'Company', render: (r) => <span>{r.company}{r.isOperator && <span className="muted" style={{ fontSize: 12 }}> · operator</span>}</span> },
-    { key: 'domain', header: 'Domain', render: (r) => <span className="pf-mono">{r.domain}</span> },
-    { key: 'plan', header: 'Plan', render: (r) => r.planLabel },
+    {
+      key: 'company',
+      header: 'Company',
+      render: (r) => (
+        <span className="tn-co">
+          <RcAvatar name={r.company} size={38} />
+          <span className="tn-co-text">
+            <b>{r.company}</b>
+            {r.isOperator ? <span className="tn-op"><Icon name="shield" size={11} />Operator</span> : <span className="tn-co-sub">Customer workspace</span>}
+          </span>
+        </span>
+      ),
+    },
+    { key: 'domain', header: 'Domain', render: (r) => <span className="tn-domain"><Icon name="globe" size={12} />{r.domain}</span> },
+    { key: 'plan', header: 'Plan', render: (r) => <span className={`tn-plan p-${r.isOperator ? 'internal' : r.planCode.toLowerCase()}`}>{r.planLabel}</span> },
     {
       key: 'seats',
       header: 'Seats',
       num: true,
-      render: (r) => (
-        <span title={r.planCode === 'GROWTH' || r.planCode === 'ENTERPRISE' ? `${r.seatsUsed} of ${r.quantity} seats in use` : `${r.seatsUsed} users`}>
-          {r.seats}
-          {(r.planCode === 'GROWTH' || r.planCode === 'ENTERPRISE') && <div className="muted" style={{ fontSize: 11.5 }}>{r.seatsUsed} in use</div>}
-        </span>
-      ),
+      render: (r) => {
+        const paid = r.planCode === 'GROWTH' || r.planCode === 'ENTERPRISE';
+        const pct = paid && r.quantity > 0 ? Math.min(100, Math.round((r.seatsUsed / r.quantity) * 100)) : 0;
+        return (
+          <span className="tn-seats" title={paid ? `${r.seatsUsed} of ${r.quantity} seats in use` : `${r.seatsUsed} users`}>
+            <b className="tnum">{r.seats}</b>
+            {paid && (
+              <>
+                <span className="tn-seatbar" aria-hidden="true"><span style={{ width: `${Math.max(pct, 3)}%` }} /></span>
+                <span className="tn-seat-sub tnum">{r.seatsUsed} in use</span>
+              </>
+            )}
+          </span>
+        );
+      },
     },
-    { key: 'renewal', header: 'Renewal', render: (r) => r.renewal },
-    { key: 'status', header: 'Status', render: (r) => <Tag tone={r.statusTone}>{r.status}</Tag> },
+    { key: 'renewal', header: 'Renewal', render: (r) => (r.renewal && r.renewal !== '—' ? <span className="tn-renew"><Icon name="calendar" size={12} />{r.renewal}</span> : <span className="tn-dash">—</span>) },
+    { key: 'status', header: 'Status', render: (r) => <span className={`em-status ${statusClass(r)}`}><i />{r.status}</span> },
+    { key: 'go', header: '', render: () => <span className="em-go tn-go" aria-hidden="true"><Icon name="chevronRight" size={15} /></span> },
   ];
+  const paidN = counts?.paid ?? 0;
+  const freeN = counts?.free ?? 0;
+  const attnN = counts?.attention ?? 0;
+  const delta = (n: number) => `${n >= 0 ? '+' : ''}${n}`;
 
   return (
-    <div data-screen-label="Tenants" className="stack" style={{ gap: 18 }}>
-      <PageHeader
+    <div data-screen-label="Tenants" className="stack rc-page tn-page" style={{ gap: 18 }}>
+      <RcHero
+        icon="building"
         title="Tenants"
         sub="Client companies on the platform. Each has isolated data and its own login domain (Enterprise: dedicated database)."
-        actions={<button className="btn btn-primary" onClick={() => setAdding(true)}>Add tenant</button>}
+        actions={
+          <button className="btn rc-btn-glow" onClick={() => setAdding(true)}>
+            <Icon name="plus" size={16} />
+            Add tenant
+          </button>
+        }
+        aside={
+          <div className="rc-pipe">
+            <div className="rc-figs">
+              <RcFigure value={k ? k.tenants : '—'} label="Tenants" icon="building" tone="blue" />
+              <RcFigure value={k ? k.seatsBilled.toLocaleString('en-IN') : '—'} label="Seats billed" icon="users" tone="violet" />
+              <RcFigure value={k ? formatINRCompact(k.mrrPaise) : '—'} label="MRR" icon="trendingUp" tone="green" />
+            </div>
+            {k && (
+              <div className="tn-deltas">
+                <span>{k.freeTier} on free tier</span>
+                <span className={k.seatsDelta >= 0 ? 'up' : 'down'}>{delta(k.seatsDelta)} seats this month</span>
+                <span className={k.mrrDeltaPct === null ? '' : k.mrrDeltaPct >= 0 ? 'up' : 'down'}>{k.mrrDeltaPct === null ? 'MRR excl. GST' : `${delta(k.mrrDeltaPct)}% MRR vs 30 days ago`}</span>
+              </div>
+            )}
+            {paidN + freeN + attnN > 0 && (
+              <div className="rc-funnel" aria-hidden="true">
+                {paidN > 0 && <span className="rc-funnel-seg t-green" style={{ flex: paidN }} />}
+                {freeN > 0 && <span className="rc-funnel-seg t-slate" style={{ flex: freeN }} />}
+                {attnN > 0 && <span className="rc-funnel-seg t-amber" style={{ flex: attnN }} />}
+              </div>
+            )}
+          </div>
+        }
       />
       {list.error && <ErrorBlock error={list.error} retry={() => void list.refetch()} />}
-      {k && (
-        <Kpis
-          items={[
-            { label: 'Tenants', value: k.tenants, sub: `${k.freeTier} on free tier` },
-            { label: 'Seats billed', value: k.seatsBilled.toLocaleString('en-IN'), sub: `${k.seatsDelta >= 0 ? '+' : ''}${k.seatsDelta} this month` },
-            { label: 'MRR', value: formatINRCompact(k.mrrPaise), sub: k.mrrDeltaPct === null ? 'excl. GST' : `${k.mrrDeltaPct >= 0 ? '+' : ''}${k.mrrDeltaPct}% vs 30 days ago` },
-          ]}
-        />
-      )}
-      <div className="row-between" style={{ flexWrap: 'wrap', gap: 10 }}>
-        <Tabs<TenantTab>
-          tabs={[
-            { value: 'all', label: `All · ${counts?.all ?? 0}` },
-            { value: 'paid', label: `Paid · ${counts?.paid ?? 0}` },
-            { value: 'free', label: `Free · ${counts?.free ?? 0}` },
-            { value: 'attention', label: `Attention · ${counts?.attention ?? 0}` },
+      <div className="tn-bar">
+        <RcSeg<TenantTab>
+          label="Tenant filter"
+          options={[
+            { value: 'all', label: 'All', icon: 'layers', count: counts?.all ?? 0 },
+            { value: 'paid', label: 'Paid', icon: 'creditCard', count: paidN },
+            { value: 'free', label: 'Free', icon: 'gift', count: freeN },
+            { value: 'attention', label: 'Attention', icon: 'alert', count: attnN },
           ]}
           value={tab}
           onChange={(v) => {
@@ -278,21 +377,32 @@ function TenantsScreen() {
             setPage(1);
           }}
         />
-        <input className="input" style={{ maxWidth: 240 }} placeholder="Search company or domain" aria-label="Search tenants" value={text} onChange={(e) => setText(e.target.value)} />
+        <label className="tn-search">
+          <Icon name="search" size={15} />
+          <input placeholder="Search company or domain" aria-label="Search tenants" value={text} onChange={(e) => setText(e.target.value)} />
+          {text && <button type="button" aria-label="Clear search" onClick={() => setText('')}><Icon name="x" size={13} /></button>}
+        </label>
       </div>
-      <DataTable
-        columns={columns}
-        rows={list.data?.items}
-        rowKey={(r) => r.id}
-        loading={list.isLoading}
-        onRowClick={(r) => setOpenId(r.id)}
-        empty="No tenants match."
-        footer={list.data && list.data.total > list.data.pageSize ? <Pager page={page} pageSize={list.data.pageSize} total={list.data.total} onPage={setPage} /> : undefined}
-      />
+      {list.data && !list.data.items.length && !list.isLoading ? (
+        <RcEmpty icon="building" title="No tenants match">{q ? 'Try a different company or domain.' : 'Nothing in this view yet.'}</RcEmpty>
+      ) : (
+        <div className={`rc-table em-table tn-table${list.isFetching && !list.isLoading ? ' busy' : ''}`}>
+          <DataTable
+            columns={columns}
+            rows={list.data?.items}
+            rowKey={(r) => r.id}
+            loading={list.isLoading}
+            onRowClick={(r) => setOpenId(r.id)}
+            empty="No tenants match."
+            footer={list.data && list.data.total > list.data.pageSize ? <Pager page={page} pageSize={list.data.pageSize} total={list.data.total} onPage={setPage} /> : undefined}
+          />
+        </div>
+      )}
 
       {adding && (
         <FormModal
-          title="Add tenant"
+          className={`${RC_DLG} tn-dlg`}
+          title={<RcDlgTitle icon="building" sub="New workspace, roles, subscription and admin login">Add tenant</RcDlgTitle>}
           fields={tenantFields}
           submitLabel="Create tenant"
           intro="Creates the workspace with the 5 standard roles, its subscription and an admin login. The admin gets an invite email to set a password."

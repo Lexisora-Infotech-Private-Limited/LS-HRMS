@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { PEOPLE_BLOOD_GROUPS, PEOPLE_EMPLOYMENT_TYPE_LABELS, PEOPLE_EMPLOYMENT_TYPES, aadhaarError, formatAadhaarInput, formatDate, formatPanInput, isUk, panError, type ProfileDocumentRow, type ProfileDto, type ProfileIdentity, type VaultRow, activeTimezone } from '@lexisora/shared';
+import { useQuery } from '@tanstack/react-query';
+import { EMP_CODE_HINT, EMP_CODE_PATTERN, PEOPLE_BLOOD_GROUPS, PEOPLE_EMPLOYMENT_TYPE_LABELS, PEOPLE_EMPLOYMENT_TYPES, aadhaarError, formatAadhaarInput, formatDate, formatPanInput, isUk, panError, type ProfileDocumentRow, type ProfileDto, type ProfileIdentity, type VaultRow, activeTimezone } from '@lexisora/shared';
 import { HttpError, authUrl } from '@/lib/api';
 import { useAction } from '@/lib/query';
 import { FormModal, type FieldDef, type FormValues } from '@/components/form';
@@ -63,12 +64,62 @@ function identityFields(onFile: ProfileIdentity | null): FieldDef[] {
   ];
 }
 
+const IFSC_RE = /^[A-Z]{4}0[A-Z0-9]{6}$/;
+const digitsOnly = (max: number) => (raw: string) => raw.replace(/\D/g, '').slice(0, max);
+
+/**
+ * Bank & statutory details (India) on HR's Edit employee: what is on file shows masked in the hint; a value typed here
+ * replaces it, a blank field keeps it. Employees cannot change these themselves.
+ */
+function bankFields(onFile: ProfileIdentity | null): FieldDef[] {
+  const keep = (v: string | null | undefined, fallback: string) => (v ? `On file: ${v} · leave blank to keep` : fallback);
+  return [
+    {
+      name: 'bankAccountNumber',
+      label: 'Bank account number',
+      type: 'text',
+      inputMode: 'numeric',
+      maxLength: 18,
+      format: digitsOnly(18),
+      validate: (v) => (v && !/^\d{9,18}$/.test(v) ? 'Account number must be 9 to 18 digits' : null),
+      hint: keep(onFile?.bankAccountMasked, '9 to 18 digits · saved encrypted, marked verified for payroll'),
+    },
+    {
+      name: 'bankAccountConfirm',
+      label: 'Confirm account number',
+      type: 'text',
+      inputMode: 'numeric',
+      maxLength: 18,
+      format: digitsOnly(18),
+      showIf: (v) => !!v.bankAccountNumber,
+      validate: (v, { values }) => (values.bankAccountNumber && v !== values.bankAccountNumber ? 'Account numbers do not match' : null),
+    },
+    {
+      name: 'bankIfsc',
+      label: 'IFSC',
+      type: 'text',
+      placeholder: 'HDFC0001234',
+      maxLength: 11,
+      format: (raw) => raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 11),
+      validate: (v, { values }) => (v && !IFSC_RE.test(v) ? 'Enter a valid IFSC (e.g. HDFC0001234)' : !v && values.bankAccountNumber && !onFile?.bankIfsc ? 'Enter the IFSC for this account' : null),
+      hint: keep(onFile?.bankIfsc, '11 characters, e.g. HDFC0001234'),
+    },
+    { name: 'bankName', label: 'Bank name', type: 'text', maxLength: 80, hint: keep(onFile?.bankName, 'Filled from the IFSC if left blank') },
+    { name: 'uan', label: 'UAN (PF)', type: 'text', inputMode: 'numeric', maxLength: 12, format: digitsOnly(12), validate: (v) => (v && !/^\d{12}$/.test(v) ? 'UAN must be exactly 12 digits' : null), hint: keep(onFile?.uan, '12 digits') },
+    { name: 'esicNumber', label: 'ESIC IP number', type: 'text', inputMode: 'numeric', maxLength: 17, format: digitsOnly(17), validate: (v) => (v && !/^(\d{10}|\d{17})$/.test(v) ? 'ESIC IP number is 10 (or 17) digits' : null), hint: keep(onFile?.esicNumber, '10 digits') },
+  ];
+}
+
 /** Add employee (FORMS.employee) or HR edit of an employee. */
 export function EmployeeFormModal({ profile, onClose, onCreated }: { profile?: ProfileDto | null; onClose: () => void; onCreated?: (id: string) => void }) {
   const lk = useLookups(['departments', 'designations', 'managers', 'shifts', 'branches', 'locations']);
-  const invalidate = [peopleKeys.employees, ['people', 'profile'], ['lookups']];
+  const editing = !!profile;
+  // Add employee: the next free Emp ID per employment type, fetched fresh each time the form opens.
+  const nextCodes = useQuery({ queryKey: ['people', 'next-emp-code'], queryFn: peopleApi.nextEmpCodes, enabled: !editing, gcTime: 0, staleTime: 0 });
+  const suggested = nextCodes.data as Record<string, string> | undefined;
+  const invalidate = [peopleKeys.employees, ['people', 'profile'], ['lookups'], ['people', 'next-emp-code']];
   const create = useAction((b: FormValues) => peopleApi.createEmployee(b as never), {
-    success: (r) => (r.inviteSent ? 'Invite sent · ID card queued' : 'Employee added · invite email could not be sent, use Resend invite'),
+    success: (r) => (r.inviteSent ? `${r.employee.empCode} added · invite sent · ID card queued` : `${r.employee.empCode} added · invite email could not be sent, use Resend invite`),
     invalidate,
     onSuccess: (r) => onCreated?.(r.employee.id),
   });
@@ -87,11 +138,22 @@ export function EmployeeFormModal({ profile, onClose, onCreated }: { profile?: P
       invalidate,
     },
   );
-  const editing = !!profile;
   const emailEditable = !editing || !!profile?.canChangeEmail;
   const d = (lk.data ?? {}) as Record<string, { value: string; label: string }[]>;
   const fields: FieldDef[] = [
     { name: 'fullName', label: 'Full name', type: 'text', required: true },
+    {
+      name: 'empCode',
+      label: 'Emp ID',
+      type: 'text',
+      // Editing: an ID is always kept. Adding: blank means "generate the next one".
+      required: editing,
+      maxLength: 20,
+      placeholder: suggested?.FULL_TIME ?? 'LX-0001',
+      format: (s) => s.toUpperCase().replace(/[^A-Z0-9-]/g, ''),
+      validate: (v) => (v && !EMP_CODE_PATTERN.test(v) ? EMP_CODE_HINT : null),
+      hint: editing ? 'Changing it updates the ID everywhere (lists, ID card, payslips). It must not belong to anyone else.' : 'Next free ID, filled in for you. Change it if needed; it must not belong to anyone else.',
+    },
     ...(emailEditable
       ? [{ name: 'officialEmail', label: 'Official email', type: 'email', required: true, placeholder: 'name@lexisora.com', hint: editing ? 'Also the sign-in email. Changing it moves sign-in and all HRMS emails to the new address.' : undefined } as FieldDef]
       : []),
@@ -118,6 +180,7 @@ export function EmployeeFormModal({ profile, onClose, onCreated }: { profile?: P
         ] as FieldDef[])
       : []),
     ...(isUk() ? [] : identityFields(profile?.identity ?? null)),
+    ...(editing && !isUk() && profile?.identity ? bankFields(profile.identity) : []),
     { name: 'photoFileId', label: 'Photo', type: 'file', category: 'avatar', accept: 'image/*', span: 2, crop: true, hint: 'Shown on the ID card and as the profile picture. You can move, zoom and rotate it after choosing.' },
   ];
   const initial: FormValues = editing
@@ -125,8 +188,8 @@ export function EmployeeFormModal({ profile, onClose, onCreated }: { profile?: P
         ...(profile!.editable as FormValues),
         ...(profile!.canChangeEmail ? { officialEmail: profile!.officialEmail } : {}),
       }
-    : { employmentType: 'FULL_TIME', workMode: 'OFFICE', joiningDate: todayKey(), departmentId: opts(d, 'departments')[0]?.value, designationId: opts(d, 'designations')[0]?.value };
-  if (lk.isLoading) return null;
+    : { employmentType: 'FULL_TIME', empCode: suggested?.FULL_TIME ?? '', workMode: 'OFFICE', joiningDate: todayKey(), departmentId: opts(d, 'departments')[0]?.value, designationId: opts(d, 'designations')[0]?.value };
+  if (lk.isLoading || (!editing && nextCodes.isLoading)) return null;
   return (
     <FormModal
       key={editing ? profile!.id : 'new'}
@@ -135,13 +198,25 @@ export function EmployeeFormModal({ profile, onClose, onCreated }: { profile?: P
       initial={initial}
       wide
       submitLabel={editing ? 'Save changes' : 'Add & send onboarding invite'}
-      intro={editing ? undefined : <span className="faint" style={{ fontSize: 12.5 }}>Emp ID is generated automatically (LX-0161 for full-time, LX-I-024 for interns). The joiner gets an email to set a password and start paperless onboarding.</span>}
+      intro={editing ? undefined : <span className="faint" style={{ fontSize: 12.5 }}>The next free Emp ID is filled in (full-time and interns have their own series); you can change it. The joiner gets an email to set a password and start paperless onboarding.</span>}
       onClose={onClose}
+      // Switching full-time ⇄ intern swaps in that series' next ID, unless HR typed their own.
+      onFieldChange={(name, value, values) => {
+        if (editing || name !== 'employmentType' || !suggested) return;
+        const untouched = !values.empCode || Object.values(suggested).includes(values.empCode);
+        if (untouched && suggested[value]) return { empCode: suggested[value] };
+      }}
       onSubmit={async (v) => {
         const body: FormValues = { ...v };
+        delete body.bankAccountConfirm; // checked in the form only
         for (const k of Object.keys(body)) if (body[k] === null && !editing) delete body[k];
         if (editing) await update.mutateAsync(body);
-        else await create.mutateAsync(body);
+        else {
+          // The suggested ID is left to the server (it allocates it safely); only a typed ID is sent as an override.
+          const { empCode, ...rest } = body;
+          const typed = typeof empCode === 'string' && empCode && empCode !== suggested?.[rest.employmentType as string];
+          await create.mutateAsync(typed ? { ...rest, empCodeOverride: empCode } : rest);
+        }
       }}
     />
   );

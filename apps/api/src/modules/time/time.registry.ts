@@ -129,9 +129,16 @@ export class TimeRegistry implements OnModuleInit, OnApplicationBootstrap {
     }
   }
 
-  /** Startup catch-up: finish days left "in progress" while the server was down (the night job missed them). */
+  /** Startup catch-up: finish days left "in progress" and materialise days of this month the night job missed. */
   onApplicationBootstrap() {
-    setTimeout(() => void this.forEachTenant(() => this.attendance.finalizeStale()), 15_000).unref?.();
+    setTimeout(
+      () =>
+        void this.forEachTenant(async () => {
+          await this.attendance.finalizeStale();
+          await this.attendance.backfillMissingDays();
+        }),
+      15_000,
+    ).unref?.();
   }
 
   /** Close sessions left open past shift end + policy.missedPunchAutoCloseHours (default 6 h), then finish stale days. */
@@ -167,13 +174,26 @@ export class TimeRegistry implements OnModuleInit, OnApplicationBootstrap {
     await this.forEachTenant(() => this.bio.offlineCheck());
   }
 
-  /** 00:30 IST: materialise yesterday's attendance days (absences, weekly offs) for everyone, and any older day still in progress. */
+  /**
+   * 00:30 IST: materialise yesterday's attendance days (absences, weekly offs) for everyone, any day
+   * of this month still missing (a night this job didn't run), and any older day still in progress.
+   */
   @Cron('30 0 * * *', { timeZone: 'Asia/Kolkata' })
   async closeYesterday() {
     const y = addDays(istKeyOf(new Date()), -1);
     await this.forEachTenant(async () => {
       await this.attendance.recomputeRange(null, y, y);
+      await this.attendance.backfillMissingDays();
       await this.attendance.finalizeStale();
     });
+  }
+
+  /**
+   * 09:00 IST: attendance corrections still pending after their date remind the approver; from 3 days
+   * past the date HR (attendance.manage) is told too. Never approves or rejects anything.
+   */
+  @Cron('0 9 * * *', { timeZone: 'Asia/Kolkata' })
+  async overdueCorrections() {
+    await this.forEachTenant(() => this.regs.remindOverdue());
   }
 }

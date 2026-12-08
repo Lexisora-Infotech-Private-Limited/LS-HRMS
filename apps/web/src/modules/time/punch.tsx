@@ -63,23 +63,51 @@ function askLate(prompt: LatePrompt): Promise<LateAnswer> {
 
 const newKey = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`);
 
-/** Seconds worked today (closed sessions + the open one), ticking every second. */
+/**
+ * Seconds worked today, ticking every second: closed sessions + the open one, minus the break and
+ * idle already recorded (as the day's worked time and the desktop tracker count it). Paused while
+ * a tracker break is running.
+ */
 function useElapsed(today: AttendanceToday | undefined): number {
   const [now, setNow] = useState(() => Date.now());
   const open = today?.openSessionStart;
+  const breakSince = today?.breakSince ?? null;
   const serverNow = today?.serverNow;
+  const ticking = !!open && !breakSince;
+  // Server-minus-client clock offset, captured once per response (half the round trip when the
+  // request time is known). Recomputing it on every render would cancel out `now` and freeze the timer.
+  const offset = useMemo(() => offsetOf(today), [serverNow]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Tick just after each whole second since the punch-in (server time), as the desktop tracker does,
+  // so both turn to the same second together.
   useEffect(() => {
-    if (!open) return;
-    setNow(Date.now());
-    const t = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(t);
-  }, [open]);
-  // Server-minus-client clock offset, captured once per response. Recomputing it on every
-  // render would cancel out `now` and freeze the timer.
-  const offset = useMemo(() => (serverNow ? Date.parse(serverNow) - Date.now() : 0), [serverNow]);
+    if (!ticking || !open) return;
+    const anchor = Date.parse(open) - offset;
+    let t = 0;
+    const tick = () => {
+      setNow(Date.now());
+      const into = (((Date.now() - anchor) % 1000) + 1000) % 1000;
+      t = window.setTimeout(tick, 1000 - into + 5);
+    };
+    tick();
+    return () => window.clearTimeout(t);
+  }, [ticking, open, offset]);
   if (!today) return 0;
-  const openSec = open ? Math.max(0, (now + offset - Date.parse(open)) / 1000) : 0;
-  return today.workedSecondsClosed + openSec;
+  const end = breakSince ? Math.min(now + offset, Date.parse(breakSince)) : now + offset;
+  const openSec = open ? Math.max(0, Math.floor((end - Date.parse(open)) / 1000)) : 0;
+  return Math.max(0, today.workedSecondsClosed + openSec - (today.deductedSeconds ?? 0));
+}
+
+/** Today with the request round trip, so the server clock offset excludes the network delay. */
+type TodayTimed = AttendanceToday & { requestedAt?: number; receivedAt?: number };
+function offsetOf(t: TodayTimed | undefined): number {
+  if (!t?.serverNow) return 0;
+  const s = Date.parse(t.serverNow);
+  const local = t.requestedAt && t.receivedAt ? (t.requestedAt + t.receivedAt) / 2 : Date.now();
+  return Math.round(s - local);
+}
+/** Stamp a fetched AttendanceToday with when it was requested / received (see offsetOf). */
+export function timedToday(t: AttendanceToday, requestedAt: number): TodayTimed {
+  return { ...t, requestedAt, receivedAt: Date.now() };
 }
 
 export function usePunch() {
@@ -127,16 +155,20 @@ export function usePunch() {
     setState({ busy: true });
     const direction = punchedIn ? 'OUT' : 'IN';
     const key = newKey();
+    /** When the last punch request went out (for the clock offset, see timedToday). */
+    let sentAt = Date.now();
     let geo: { lat: number; lng: number; accuracyM: number } | null = null;
     let lateReason: string | null = null;
     let lateAck = false;
     let lateAnswered = false;
-    const send = () =>
-      api<PunchResult>('/attendance/me/punch', {
+    const send = () => {
+      sentAt = Date.now();
+      return api<PunchResult>('/attendance/me/punch', {
         method: 'POST',
         headers: { 'Idempotency-Key': key },
         body: { direction, ...(geo ?? {}), ...(lateReason ? { lateReason } : {}), ...(lateAck ? { lateAck: true } : {}) },
       });
+    };
     try {
       let res: PunchResult | null = null;
       // At most: location retry, then late reason retry.
@@ -162,7 +194,7 @@ export function usePunch() {
         }
       }
       if (!res) return false;
-      qc.setQueryData(tk.today, res.today);
+      qc.setQueryData(tk.today, timedToday(res.today, sentAt));
       void qc.invalidateQueries({ queryKey: ['time', 'month'] });
       void qc.invalidateQueries({ queryKey: ['time', 'timeline'] });
       if (res.today.late.lateHalfDay && direction === 'IN') void qc.invalidateQueries({ queryKey: ['leavepay'] });
@@ -223,13 +255,23 @@ export function PunchButton() {
 
 /**
  * Shown when someone signs out while still punched in: signing out does not stop the working-hours
- * clock, so they are asked to punch out first (or, punched in on a biometric sensor, to punch out there).
+ * clock, so they are asked to punch out first (or, punched in on a biometric sensor, to punch out there),
+ * or to go on break: still punched in, timer paused until they sign in again (as the desktop tracker does).
  */
-export function PunchedInSignOutDialog({ onClose, onSignOut }: { onClose: () => void; onSignOut: () => void | Promise<void> }) {
+export function PunchedInSignOutDialog({ onClose, onSignOut }: { onClose: () => void; onSignOut: (onBreak?: boolean) => void | Promise<void> }) {
   const p = usePunch();
   const t = p.today;
   const since = t?.openSessionStart ? new Date(t.openSessionStart).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : null;
   const where = (t?.openSessionSource ?? 'device').toLowerCase();
+  const [leaving, setLeaving] = useState(false);
+  const goOnBreak = async () => {
+    setLeaving(true);
+    try {
+      await onSignOut(true);
+    } finally {
+      setLeaving(false);
+    }
+  };
   return (
     <Modal
       title={
@@ -241,7 +283,10 @@ export function PunchedInSignOutDialog({ onClose, onSignOut }: { onClose: () => 
       onClose={onClose}
       actions={
         <>
-          <button type="button" className="btn btn-secondary" onClick={onClose} disabled={p.busy}>Stay signed in</button>
+          <button type="button" className="btn btn-secondary" onClick={onClose} disabled={p.busy || leaving}>Stay signed in</button>
+          <button type="button" className="btn btn-secondary" onClick={() => void goOnBreak()} disabled={p.busy || leaving}>
+            {leaving ? regionText('Signing out…') : regionText('Go on break & sign out')}
+          </button>
           {p.outElsewhere ? (
             <button type="button" className="btn btn-danger" onClick={() => void onSignOut()}>Sign out anyway</button>
           ) : (
@@ -272,6 +317,7 @@ export function PunchedInSignOutDialog({ onClose, onSignOut }: { onClose: () => 
             <p className="faint">{regionText('Please punch out before you sign out. Otherwise your working hours keep counting and you will still show as online to your team.')}</p>
           </>
         )}
+        <p className="faint">{regionText('Coming back later? Go on break: you stay punched in, your timer pauses, and the time until you sign in again counts as break.')}</p>
       </div>
     </Modal>
   );

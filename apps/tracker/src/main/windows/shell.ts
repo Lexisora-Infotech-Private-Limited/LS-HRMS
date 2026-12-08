@@ -247,6 +247,10 @@ export class DesktopShell implements UiShell {
     if (this.alive(this.main)) this.main.hide();
   }
 
+  mainVisible() {
+    return this.alive(this.main) && this.main.isVisible() && !this.main.isMinimized();
+  }
+
   minimizeMain() {
     if (this.alive(this.main)) this.main.minimize();
   }

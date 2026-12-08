@@ -1,11 +1,15 @@
-import { activeTimezone, isUk, UK_NATION_LABELS, UK_NATIONS, regionText } from '@lexisora/shared';
+import { activeTimezone, isUk, POLICY_BOOL_FIELDS, UK_NATION_LABELS, UK_NATIONS, regionText } from '@lexisora/shared';
 import { useMe } from '@/lib/auth';
-import { useState } from 'react';
+import { useState, type CSSProperties } from 'react';
 import type { AttendancePolicyDto, LocationRow, PolicyUpdateResult, ShiftAllocationRow, ShiftRow } from '@lexisora/shared';
 import { FormModal, MultiSelect, type FieldDef } from '@/components/form';
 import { opts, useLookups } from '@/components/lookups';
 import { DataTable } from '@/components/table';
-import { Check, ConfirmDialog, ErrorBlock, Loading, Modal, PageHeader, Tabs, Tag } from '@/components/ui';
+import { ConfirmDialog, ErrorBlock, Loading, Modal } from '@/components/ui';
+import { Icon } from '@/components/icons';
+import { hueOf } from '@/components/premium';
+import { RC_DLG, RcAvatar, RcDlgTitle, RcFigure, RcHero } from '@/modules/people/recruit-ui';
+import { HrIc, HrPill, HrSwitch } from './HrKit';
 import { del, patch, post } from '@/lib/api';
 import { useAction } from '@/lib/query';
 import { istToday, tk, useAllocations, useLocation, useLocations, usePolicy, useShifts } from '../api';
@@ -37,73 +41,136 @@ export function ShiftsPage() {
   const removeAlloc = useAction((id: string) => del(`/shifts/allocations/${id}`), { success: 'Allocation removed', invalidate: [tk.all, ['lookups']] });
   const archiveShift = useAction((id: string) => del(`/shifts/${id}`), { success: 'Shift archived', invalidate: [tk.all, ['lookups']], onSuccess: () => setArchive(null) });
 
+  const onShifts = (shifts.data ?? []).reduce((s, r) => s + r.employees, 0);
+  const currentAllocs = (allocs.data ?? []).filter((r) => r.current).length;
+
   return (
-    <div data-screen-label="Shifts" className="stack" style={{ gap: 18 }}>
-      <PageHeader
+    <div data-screen-label="Shifts" className="stack rc-page em-page hr-page" style={{ gap: 18 }}>
+      <RcHero
+        icon="clock"
         title="Shifts"
         sub="Shift master and employee shift allocation."
         actions={
           <>
-            <button className="btn btn-secondary" onClick={() => setAllocOpen(true)}>Allocate shift</button>
-            <button className="btn btn-primary" onClick={() => setForm({ edit: null })}>Add shift</button>
+            <button className="btn rc-btn-ghost" onClick={() => setAllocOpen(true)}>
+              <Icon name="users" size={16} />
+              Allocate shift
+            </button>
+            <button className="btn rc-btn-glow" onClick={() => setForm({ edit: null })}>
+              <Icon name="plus" size={16} />
+              Add shift
+            </button>
           </>
         }
-      />
-      <Tabs
-        tabs={[
-          { value: 'master', label: 'Shift master' },
-          { value: 'alloc', label: 'Allocation' },
-        ]}
-        value={tab}
-        onChange={setTab}
+        aside={
+          <div className="rc-figs">
+            <RcFigure value={shifts.data ? shifts.data.length : '—'} label="Shift master" icon="layers" tone="blue" on={tab === 'master'} onClick={() => setTab('master')} />
+            <RcFigure value={allocs.data ? allocs.data.length : '—'} label="Allocation" icon="calendarCheck" tone="teal" on={tab === 'alloc'} onClick={() => setTab('alloc')} />
+            <RcFigure value={shifts.data ? onShifts : '—'} label="Employees on shifts" icon="users" tone="violet" />
+            <RcFigure value={allocs.data ? currentAllocs : '—'} label="Current allocations" icon="checkCircle" tone="green" />
+          </div>
+        }
       />
       {tab === 'master' &&
         (shifts.isError ? (
           <ErrorBlock error={shifts.error} retry={() => void shifts.refetch()} />
         ) : (
-          <DataTable<ShiftRow> mobileCards
-            loading={shifts.isLoading}
-            rows={shifts.data}
-            rowKey={(r) => r.id}
-            onRowClick={(r) => setForm({ edit: r })}
-            columns={[
-              { key: 'n', header: 'Shift', render: (r) => <span>{r.name} {r.isDefault && <Tag tone="outline">Default</Tag>}</span> },
-              { key: 't', header: 'Timing', render: (r) => r.timing },
-              { key: 'g', header: 'Late rules', render: (r) => <span>{r.graceMinutes} min grace<span className="faint" style={{ display: 'block', fontSize: 11.5 }}>{r.halfDayIfLateByMinutes ? `half day if ${r.halfDayIfLateByMinutes} min+ late` : 'no half-day rule'}{r.lateMarksAllowed > 0 && ` · ${r.lateMarksAllowed} late${r.lateMarksAllowed === 1 ? '' : 's'} allowed a month, then half day${r.lateMarksAllowedFrom ? ` (from ${r.lateMarksAllowedFrom.slice(8, 10)}/${r.lateMarksAllowedFrom.slice(5, 7)})` : ''}`}</span></span> },
-              { key: 'b', header: 'Break', render: (r) => `${r.breakMinutes} min` },
-              { key: 'w', header: 'Weekly off', render: (r) => r.weeklyOff },
-              { key: 'e', header: 'Employees', render: (r) => r.employees, num: true },
-              {
-                key: 'x',
-                header: '',
-                render: (r) =>
-                  !r.isDefault && (
-                    <button className="btn btn-ghost btn-sm" onClick={(e) => { e.stopPropagation(); setArchive(r); }}>Archive</button>
+          <div className="rc-table em-table hr-table">
+            <DataTable<ShiftRow> mobileCards
+              loading={shifts.isLoading}
+              rows={shifts.data}
+              rowKey={(r) => r.id}
+              onRowClick={(r) => setForm({ edit: r })}
+              columns={[
+                {
+                  key: 'n',
+                  header: 'Shift',
+                  render: (r) => (
+                    <span className="em-person">
+                      <HrIc icon={r.isDefault ? 'star' : 'clock'} tone={r.isDefault ? 'amber' : 'blue'} size={36} />
+                      <span className="em-person-text">
+                        <b>{r.name}</b>
+                        {r.isDefault && <span className="em-status s-active hr-mini"><i aria-hidden="true" />Default</span>}
+                      </span>
+                    </span>
                   ),
-              },
-            ]}
-          />
+                },
+                { key: 't', header: 'Timing', render: (r) => <span className="hr-chip"><Icon name="clock" size={13} />{r.timing}</span> },
+                {
+                  key: 'g',
+                  header: 'Late rules',
+                  render: (r) => (
+                    <span className="hr-rule">
+                      <HrPill tone="amber" icon="hourglass">{r.graceMinutes} min grace</HrPill>
+                      <span className="hr-rule-sub">{r.halfDayIfLateByMinutes ? `half day if ${r.halfDayIfLateByMinutes} min+ late` : 'no half-day rule'}{r.lateMarksAllowed > 0 && ` · ${r.lateMarksAllowed} late${r.lateMarksAllowed === 1 ? '' : 's'} allowed a month, then half day${r.lateMarksAllowedFrom ? ` (from ${r.lateMarksAllowedFrom.slice(8, 10)}/${r.lateMarksAllowedFrom.slice(5, 7)})` : ''}`}</span>
+                    </span>
+                  ),
+                },
+                { key: 'b', header: 'Break', render: (r) => <span className="hr-chip"><Icon name="coffee" size={13} />{`${r.breakMinutes} min`}</span> },
+                { key: 'w', header: 'Weekly off', render: (r) => <HrPill tone="violet" icon="calendar">{r.weeklyOff}</HrPill> },
+                { key: 'e', header: 'Employees', render: (r) => <span className="hr-count">{r.employees}</span>, num: true },
+                {
+                  key: 'x',
+                  header: '',
+                  render: (r) =>
+                    !r.isDefault && (
+                      <button className="btn btn-sm hr-row-btn danger" onClick={(e) => { e.stopPropagation(); setArchive(r); }}>
+                        <Icon name="archive" size={13} />
+                        Archive
+                      </button>
+                    ),
+                },
+              ]}
+            />
+          </div>
         ))}
       {tab === 'alloc' &&
         (allocs.isError ? (
           <ErrorBlock error={allocs.error} />
         ) : (
-          <DataTable<ShiftAllocationRow> mobileCards
-            loading={allocs.isLoading}
-            rows={allocs.data}
-            rowKey={(r) => r.id}
-            empty="No shift allocations yet. Employees without one follow the default shift."
-            columns={[
-              { key: 'e', header: 'Employee', render: (r) => r.employeeName },
-              { key: 'd', header: 'Department', render: (r) => r.department ?? '—' },
-              { key: 's', header: 'Shift', render: (r) => r.shiftName },
-              { key: 'f', header: 'From', render: (r) => r.from },
-              { key: 't', header: 'To', render: (r) => r.to ?? 'Ongoing' },
-              { key: 'b', header: 'Allocated by', render: (r) => r.allocatedBy ?? '—' },
-              { key: 'c', header: 'Status', render: (r) => <Tag tone={r.current ? 'accent' : 'neutral'}>{r.current ? 'Current' : r.from > istToday() ? 'Upcoming' : 'Past'}</Tag> },
-              { key: 'x', header: '', render: (r) => <button className="btn btn-ghost btn-sm" disabled={removeAlloc.isPending} onClick={() => removeAlloc.mutate(r.id)}>Remove</button> },
-            ]}
-          />
+          <div className="rc-table em-table hr-table">
+            <DataTable<ShiftAllocationRow> mobileCards
+              loading={allocs.isLoading}
+              rows={allocs.data}
+              rowKey={(r) => r.id}
+              empty="No shift allocations yet. Employees without one follow the default shift."
+              columns={[
+                {
+                  key: 'e',
+                  header: 'Employee',
+                  render: (r) => (
+                    <span className="em-person">
+                      <RcAvatar name={r.employeeName} size={34} />
+                      <span className="em-person-text"><b className="hr-name-sm">{r.employeeName}</b></span>
+                    </span>
+                  ),
+                },
+                { key: 'd', header: 'Department', render: (r) => (r.department ? <span className="em-dept" style={{ '--h': hueOf(r.department) } as CSSProperties}><i aria-hidden="true" />{r.department}</span> : '—') },
+                { key: 's', header: 'Shift', render: (r) => <span className="hr-chip strong"><Icon name="clock" size={13} />{r.shiftName}</span> },
+                { key: 'f', header: 'From', render: (r) => <span className="hr-date tnum">{r.from}</span> },
+                { key: 't', header: 'To', render: (r) => (r.to ? <span className="hr-date tnum">{r.to}</span> : <span className="hr-date open">Ongoing</span>) },
+                { key: 'b', header: 'Allocated by', render: (r) => r.allocatedBy ?? '—' },
+                {
+                  key: 'c',
+                  header: 'Status',
+                  render: (r) => {
+                    const label = r.current ? 'Current' : r.from > istToday() ? 'Upcoming' : 'Past';
+                    return <span className={`em-status ${r.current ? 's-active' : label === 'Upcoming' ? 's-other' : 's-exited'}`}><i aria-hidden="true" />{label}</span>;
+                  },
+                },
+                {
+                  key: 'x',
+                  header: '',
+                  render: (r) => (
+                    <button className="btn btn-sm hr-row-btn danger" disabled={removeAlloc.isPending} onClick={() => removeAlloc.mutate(r.id)}>
+                      <Icon name="trash" size={13} />
+                      Remove
+                    </button>
+                  ),
+                },
+              ]}
+            />
+          </div>
         ))}
       {form && <ShiftForm edit={form.edit} onClose={() => setForm(null)} />}
       {allocOpen && <AllocateForm onClose={() => setAllocOpen(false)} />}
@@ -142,7 +209,8 @@ function ShiftForm({ edit, onClose }: { edit: ShiftRow | null; onClose: () => vo
   ];
   return (
     <FormModal
-      title={edit ? `Edit shift · ${edit.name}` : 'Add shift'}
+      className={RC_DLG}
+      title={<RcDlgTitle icon="clock" sub={edit ? edit.timing : 'Timing, grace, late rules and weekly off'}>{edit ? `Edit shift · ${edit.name}` : 'Add shift'}</RcDlgTitle>}
       fields={fields}
       intro={edit && edit.employees > 0 ? <div className="note">Changes recompute this month's attendance of the {edit.employees} people on this shift.</div> : undefined}
       initial={
@@ -178,7 +246,7 @@ function AllocateForm({ onClose }: { onClose: () => void }) {
     { name: 'effectiveFrom', label: 'From date', type: 'date', required: true },
     { name: 'effectiveTo', label: 'To date (optional)', type: 'date' },
   ];
-  return <FormModal title="Allocate shift" fields={fields} submitLabel="Allocate" initial={{ effectiveFrom: istToday() }} onSubmit={(v) => save.mutateAsync(v)} onClose={onClose} />;
+  return <FormModal className={RC_DLG} title={<RcDlgTitle icon="users" sub="Put employees on a shift from a date">Allocate shift</RcDlgTitle>} fields={fields} submitLabel="Allocate" initial={{ effectiveFrom: istToday() }} onSubmit={(v) => save.mutateAsync(v)} onClose={onClose} />;
 }
 
 // ── Work locations ───────────────────────────────────────────────────────────
@@ -187,30 +255,63 @@ export function LocationsPage() {
   const uk = isUk(useMe().region);
   const [form, setForm] = useState<{ edit: LocationRow | null } | null>(null);
   const [detail, setDetail] = useState<string | null>(null);
+  const rows = q.data ?? [];
+  const bio = rows.filter((r) => r.punchMode === 'BIOMETRIC_ONLY').length;
+  const assigned = rows.reduce((s, r) => s + r.employees, 0);
+
   return (
-    <div data-screen-label="Work locations" className="stack" style={{ gap: 18 }}>
-      <PageHeader
+    <div data-screen-label="Work locations" className="stack rc-page em-page hr-page" style={{ gap: 18 }}>
+      <RcHero
+        icon="mapPin"
         title="Work locations"
         sub="Offices and their punch rules. Biometric-only locations block web punch for employees assigned there."
-        actions={<button className="btn btn-primary" onClick={() => setForm({ edit: null })}>Add location</button>}
+        actions={
+          <button className="btn rc-btn-glow" onClick={() => setForm({ edit: null })}>
+            <Icon name="plus" size={16} />
+            Add location
+          </button>
+        }
+        aside={
+          <div className="rc-figs">
+            <RcFigure value={q.data ? rows.length : '—'} label="Locations" icon="building" tone="blue" />
+            <RcFigure value={q.data ? bio : '—'} label="Biometric only" icon="shield" tone="violet" />
+            <RcFigure value={q.data ? rows.length - bio : '—'} label="Web / desktop allowed" icon="laptop" tone="teal" />
+            <RcFigure value={q.data ? assigned : '—'} label="Employees assigned" icon="users" tone="green" />
+          </div>
+        }
       />
       {q.isError ? (
         <ErrorBlock error={q.error} retry={() => void q.refetch()} />
       ) : (
-        <DataTable<LocationRow> mobileCards
-          loading={q.isLoading}
-          rows={q.data}
-          rowKey={(r) => r.id}
-          onRowClick={(r) => setDetail(r.id)}
-          columns={[
-            { key: 'n', header: 'Location', render: (r) => r.name },
-            { key: 'a', header: 'Address', render: (r) => r.address ?? '—' },
-            { key: 'g', header: 'Geo radius', render: (r) => r.geoRadius },
-            { key: 'p', header: 'Punch mode', render: (r) => <Tag tone={r.punchMode === 'BIOMETRIC_ONLY' ? 'accent' : 'outline'}>{r.punchModeLabel}</Tag> },
-            ...(uk ? [{ key: 'uk', header: 'UK nation', render: (r: LocationRow) => (r.ukNation ? UK_NATION_LABELS[r.ukNation as keyof typeof UK_NATION_LABELS] ?? r.ukNation : <span className="faint">Not set</span>) }] : []),
-            { key: 'e', header: 'Employees', render: (r) => r.employees, num: true },
-          ]}
-        />
+        <div className="rc-table em-table hr-table">
+          <DataTable<LocationRow> mobileCards
+            loading={q.isLoading}
+            rows={q.data}
+            rowKey={(r) => r.id}
+            onRowClick={(r) => setDetail(r.id)}
+            columns={[
+              {
+                key: 'n',
+                header: 'Location',
+                render: (r) => (
+                  <span className="em-person">
+                    <HrIc icon={r.isRemote ? 'globe' : 'building'} tone={r.isRemote ? 'teal' : 'blue'} size={36} />
+                    <span className="em-person-text"><b>{r.name}</b></span>
+                  </span>
+                ),
+              },
+              { key: 'a', header: 'Address', render: (r) => (r.address ? <span className="hr-addr"><Icon name="mapPin" size={13} />{r.address}</span> : '—') },
+              { key: 'g', header: 'Geo radius', render: (r) => <span className="hr-chip"><Icon name="target" size={13} />{r.geoRadius}</span> },
+              {
+                key: 'p',
+                header: 'Punch mode',
+                render: (r) => (r.punchMode === 'BIOMETRIC_ONLY' ? <HrPill tone="violet" icon="shield">{r.punchModeLabel}</HrPill> : <HrPill tone="teal" icon="laptop">{r.punchModeLabel}</HrPill>),
+              },
+              ...(uk ? [{ key: 'uk', header: 'UK nation', render: (r: LocationRow) => (r.ukNation ? <span className="hr-chip"><Icon name="flag" size={13} />{UK_NATION_LABELS[r.ukNation as keyof typeof UK_NATION_LABELS] ?? r.ukNation}</span> : <span className="faint">Not set</span>) }] : []),
+              { key: 'e', header: 'Employees', render: (r) => <span className="hr-count">{r.employees}</span>, num: true },
+            ]}
+          />
+        </div>
       )}
       {form && <LocationForm edit={form.edit} onClose={() => setForm(null)} />}
       {detail && (
@@ -257,7 +358,8 @@ function LocationForm({ edit, onClose }: { edit: LocationRow | null; onClose: ()
   ];
   return (
     <FormModal
-      title={edit ? `Edit location · ${edit.name}` : 'Add work location'}
+      className={RC_DLG}
+      title={<RcDlgTitle icon="mapPin" sub="Address, punch mode and geo radius">{edit ? `Edit location · ${edit.name}` : 'Add work location'}</RcDlgTitle>}
       fields={fields}
       initial={edit ? { ...edit, lat: edit.lat ?? '', lng: edit.lng ?? '' } : { punchMode: 'BIOMETRIC_ONLY', geoRadiusM: 150 }}
       onSubmit={(v) =>
@@ -288,7 +390,8 @@ function LocationDetailModal({ id, onClose, onEdit }: { id: string; onClose: () 
   return (
     <Modal
       wide
-      title={d?.name ?? 'Location'}
+      className={RC_DLG}
+      title={<RcDlgTitle icon="mapPin" sub={d ? d.punchModeLabel : undefined}>{d?.name ?? 'Location'}</RcDlgTitle>}
       onClose={onClose}
       actions={
         d && (
@@ -308,15 +411,20 @@ function LocationDetailModal({ id, onClose, onEdit }: { id: string; onClose: () 
         q.isError ? <ErrorBlock error={q.error} /> : <Loading />
       ) : (
         <div className="stack" style={{ gap: 14 }}>
-          <div className="kv-row"><span>Address</span><span>{d.address ?? '—'}</span></div>
-          <div className="kv-row"><span>Punch mode</span><span>{d.punchModeLabel}</span></div>
-          <div className="kv-row"><span>Geo radius</span><span>{d.geoRadius}{d.geoFenceWebPunch ? ' · checked on web punch' : ''}</span></div>
-          <div className="kv-row"><span>Biometric devices</span><span>{d.devices.length ? d.devices.map((x) => `${x.name} (${x.status})`).join(', ') : 'None'}</span></div>
-          <div className="time-label">Employees · {d.employeeList.length}</div>
-          <div style={{ maxHeight: 220, overflowY: 'auto', overflowX: 'hidden', scrollbarGutter: 'stable', paddingRight: 8 }}>
+          <div className="hr-facts">
+            <div className="hr-fact t-blue"><HrIc icon="mapPin" tone="blue" size={32} /><span><small>Address</small><b>{d.address ?? '—'}</b></span></div>
+            <div className="hr-fact"><HrIc icon={d.punchMode === 'BIOMETRIC_ONLY' ? 'shield' : 'laptop'} tone={d.punchMode === 'BIOMETRIC_ONLY' ? 'violet' : 'teal'} size={32} /><span><small>Punch mode</small><b>{d.punchModeLabel}</b></span></div>
+            <div className="hr-fact"><HrIc icon="target" tone="amber" size={32} /><span><small>Geo radius</small><b>{d.geoRadius}{d.geoFenceWebPunch ? ' · checked on web punch' : ''}</b></span></div>
+            <div className="hr-fact"><HrIc icon="monitor" tone="green" size={32} /><span><small>Biometric devices</small><b>{d.devices.length ? d.devices.map((x) => `${x.name} (${x.status})`).join(', ') : 'None'}</b></span></div>
+          </div>
+          <div className="hr-sub-h"><Icon name="users" size={14} />Employees · {d.employeeList.length}</div>
+          <div className="hr-emp-list" style={{ maxHeight: 220, overflowY: 'auto', overflowX: 'hidden', scrollbarGutter: 'stable', paddingRight: 8 }}>
             {d.employeeList.map((e) => (
-              <div key={e.id} className="kv-row" style={{ fontSize: 13 }}>
-                <span>{e.name} <span className="faint">{e.empCode}</span></span>
+              <div key={e.id} className="hr-emp">
+                <span className="em-person">
+                  <RcAvatar name={e.name} size={30} />
+                  <span className="hr-emp-name">{e.name} <span className="em-code tnum">{e.empCode}</span></span>
+                </span>
                 <span className="faint">{e.department ?? ''} · {e.workMode.toLowerCase()}</span>
               </div>
             ))}
@@ -327,7 +435,10 @@ function LocationDetailModal({ id, onClose, onEdit }: { id: string; onClose: () 
             <MultiSelect options={opts(lk.data, 'employees')} value={pick} onChange={setPick} />
           </div>
           <div>
-            <button className="btn btn-secondary btn-sm" disabled={!pick.length || assign.isPending} onClick={() => assign.mutate(pick)}>Assign {pick.length || ''}</button>
+            <button className="btn btn-primary btn-sm" disabled={!pick.length || assign.isPending} onClick={() => assign.mutate(pick)}>
+              <Icon name="userPlus" size={14} />
+              Assign {pick.length || ''}
+            </button>
           </div>
         </div>
       )}
@@ -403,24 +514,24 @@ export function PolicyPage() {
 
   const bool = (label: string, key: BoolKey) => (
     <div className="rw" key={key}>
-      <span>{regionText(label)}</span>
-      <span><Check checked={office[key] as boolean} disabled={save.isPending} onChange={(v) => void set('office', key, v)} /></span>
-      <span><Check checked={remote[key] as boolean} disabled={save.isPending} onChange={(v) => void set('remote', key, v)} /></span>
+      <span className="hr-rule-name"><i className="hr-dot t-blue" aria-hidden="true" />{regionText(label)}</span>
+      <span data-aud="Office"><HrSwitch checked={office[key] as boolean} label={`${regionText(label)} · office`} disabled={save.isPending} onChange={(v) => void set('office', key, v)} /></span>
+      <span data-aud="Remote / WFH"><HrSwitch checked={remote[key] as boolean} label={`${regionText(label)} · remote`} disabled={save.isPending} onChange={(v) => void set('remote', key, v)} /></span>
     </div>
   );
   const num = (label: string, key: NumKey, unit: string) => (
     <div className="rw" key={key}>
-      <span>{label}</span>
-      <span><NumInput value={office[key]} unit={unit} range={NUM_RANGE[key]} disabled={save.isPending} onSave={(v) => set('office', key, v)} /></span>
-      <span><NumInput value={remote[key]} unit={unit} range={NUM_RANGE[key]} disabled={save.isPending} onSave={(v) => set('remote', key, v)} /></span>
+      <span className="hr-rule-name"><i className="hr-dot t-amber" aria-hidden="true" />{label}</span>
+      <span data-aud="Office"><NumInput value={office[key]} unit={unit} range={NUM_RANGE[key]} disabled={save.isPending} onSave={(v) => set('office', key, v)} /></span>
+      <span data-aud="Remote / WFH"><NumInput value={remote[key]} unit={unit} range={NUM_RANGE[key]} disabled={save.isPending} onSave={(v) => set('remote', key, v)} /></span>
     </div>
   );
   const select = (label: string, key: SelectKey) => (
     <div className="rw" key={key}>
-      <span>{label}</span>
+      <span className="hr-rule-name"><i className="hr-dot t-violet" aria-hidden="true" />{label}</span>
       {(['office', 'remote'] as const).map((aud) => (
-        <span key={aud}>
-          <select className="input" style={{ width: 'auto' }} value={(aud === 'office' ? office : remote)[key]} disabled={save.isPending} onChange={(e) => void set(aud, key, e.target.value)}>
+        <span key={aud} data-aud={aud === 'office' ? 'Office' : 'Remote / WFH'}>
+          <select className="input hr-select" style={{ width: 'auto' }} value={(aud === 'office' ? office : remote)[key]} disabled={save.isPending} onChange={(e) => void set(aud, key, e.target.value)}>
             {SELECT_OPTIONS[key].map((o) => (
               <option key={o.value} value={o.value}>{o.label}</option>
             ))}
@@ -429,53 +540,102 @@ export function PolicyPage() {
       ))}
     </div>
   );
+  const head = (first: string) => (
+    <div className="hd">
+      <span>{first}</span>
+      <span><Icon name="building" size={14} />Office employees</span>
+      <span><Icon name="globe" size={14} />Remote / WFH employees</span>
+    </div>
+  );
+  const onCount = (p: AttendancePolicyDto) => POLICY_BOOL_FIELDS.filter((k) => p[k as BoolKey] === true).length;
 
   return (
-    <div data-screen-label="Attendance policy" className="stack" style={{ gap: 18 }}>
-      <PageHeader title="Attendance policy" sub="Controls how and where employees can punch in, late arrival rules, plus desktop tracker rules." />
-      <div className="time-matrix">
-        <div className="hd"><span>Rule</span><span>Office employees</span><span>Remote / WFH employees</span></div>
-        {bool('Biometric punch mandatory', 'biometricMandatory')}
-        {bool('Allow web punch-in', 'allowWebPunch')}
-        {bool('Allow desktop app punch-in', 'allowDesktopPunch')}
-        {bool('Auto-idle when there is no input', 'autoIdleEnabled')}
-        {bool('Take screenshots', 'screenshotsEnabled')}
-        {bool('Blur screenshots', 'blurScreenshots')}
-        {bool('Deduct idle time from payroll', 'deductIdleFromPayroll')}
-      </div>
-      <h4 style={{ margin: '8px 0 0' }}>Late arrival</h4>
-      <div className="faint" style={{ fontSize: 12.5, marginTop: -10 }}>
-        Grace minutes, “half day if late by” and late arrivals allowed per month are set per shift on the Shifts page. With an allowed number (e.g. 3), lates 1–3 cost nothing and from the 4th the first half of that day is a half day (booked as half-day leave when the switch below is on). The penalty rows below apply only to shifts without an allowed number. A late half day is never also charged as a late-mark penalty.
-      </div>
-      <div className="time-matrix">
-        <div className="hd"><span>Rule</span><span>Office employees</span><span>Remote / WFH employees</span></div>
-        {bool('Ask why on a late web punch-in (popup with reason)', 'lateReasonRequired')}
-        {num('Late marks per penalty', 'lateMarksPerPenalty', 'marks')}
-        {num('Penalty for those late marks', 'latePenaltyDays', 'day')}
-        {select('Penalty taken from', 'latePenaltySource')}
-        {bool('Book a half-day leave for a late half day (half-day limit or over the allowed lates)', 'lateHalfDayAsLeave')}
-        {bool('Early punch-out counts as late mark', 'earlyOutCountsAsLate')}
-        {bool('Punch-in reminder after shift start + grace', 'punchInReminder')}
-      </div>
-      <h4 style={{ margin: '8px 0 0' }}>Limits &amp; tracker settings</h4>
-      <div className="time-matrix">
-        <div className="hd"><span>Setting</span><span>Office employees</span><span>Remote / WFH employees</span></div>
-        {num('Auto-idle threshold', 'autoIdleMinutes', 'min')}
-        {num('Screenshot interval', 'screenshotIntervalMinutes', 'min')}
-        {num('Monthly idle allowance before deduction', 'monthlyIdleAllowanceMinutes', 'min')}
-        {select('Idle deducted from payroll', 'idleDeductionMode')}
-        {num('Break reminder after continuous work', 'breakReminderMinutes', 'min')}
-        {num('Screenshot retention', 'screenshotRetentionDays', 'days')}
-        {num('Offline data retention on device', 'offlineRetentionDays', 'days')}
-        {num('Auto-close open session after shift end', 'missedPunchAutoCloseHours', 'h')}
-        {num('Correction requests per month', 'maxRegularizationsPerMonth', '')}
-        {num('Correction window', 'regularizationWindowDays', 'days')}
-        {bool('Weekly timesheet required', 'timesheetRequired')}
-        {bool('Desktop tracker required while punched in', 'trackerRequired')}
-      </div>
-      <div className="faint" style={{ fontSize: 12 }}>
-        Last changed {new Date(remote.updatedAt > office.updatedAt ? remote.updatedAt : office.updatedAt).toLocaleString('en-IN', { timeZone: activeTimezone(), day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
-        {(remote.updatedAt > office.updatedAt ? remote.updatedByName : office.updatedByName) ? ` by ${remote.updatedAt > office.updatedAt ? remote.updatedByName : office.updatedByName}` : ''}. Changes reach desktop trackers immediately.
+    <div data-screen-label="Attendance policy" className="stack rc-page em-page hr-page" style={{ gap: 18 }}>
+      <RcHero
+        icon="shield"
+        title="Attendance policy"
+        sub="Controls how and where employees can punch in, late arrival rules, plus desktop tracker rules."
+        aside={
+          <div className="rc-figs">
+            <RcFigure value={`${onCount(office)}/${POLICY_BOOL_FIELDS.length}`} label="Office rules on" icon="building" tone="blue" />
+            <RcFigure value={`${onCount(remote)}/${POLICY_BOOL_FIELDS.length}`} label="Remote / WFH rules on" icon="globe" tone="teal" />
+            <RcFigure value={`${office.autoIdleMinutes} · ${remote.autoIdleMinutes}`} label="Auto-idle (min)" icon="hourglass" tone="amber" />
+            <RcFigure value={`${office.screenshotIntervalMinutes} · ${remote.screenshotIntervalMinutes}`} label="Screenshot every (min)" icon="camera" tone="violet" />
+          </div>
+        }
+      />
+      <section className="hr-pol-card t-blue">
+        <div className="hr-pol-h">
+          <HrIc icon="login" tone="blue" size={40} solid />
+          <div>
+            <h3>Punching &amp; tracking</h3>
+            <p>Where people can punch in, and what the desktop tracker records.</p>
+          </div>
+        </div>
+        <div className="time-matrix hr-matrix">
+          {head('Rule')}
+          {bool('Biometric punch mandatory', 'biometricMandatory')}
+          {bool('Allow web punch-in', 'allowWebPunch')}
+          {bool('Allow desktop app punch-in', 'allowDesktopPunch')}
+          {bool('Auto-idle when there is no input', 'autoIdleEnabled')}
+          {bool('Take screenshots', 'screenshotsEnabled')}
+          {bool('Blur screenshots', 'blurScreenshots')}
+          {bool('Deduct idle time from payroll', 'deductIdleFromPayroll')}
+        </div>
+      </section>
+      <section className="hr-pol-card t-amber">
+        <div className="hr-pol-h">
+          <HrIc icon="hourglass" tone="amber" size={40} solid />
+          <div>
+            <h3>Late arrival</h3>
+          </div>
+        </div>
+        <div className="hr-pol-note">
+          <Icon name="alert" size={15} />
+          <span>
+            Grace minutes, “half day if late by” and late arrivals allowed per month are set per shift on the Shifts page. With an allowed number (e.g. 3), lates 1–3 cost nothing and from the 4th the first half of that day is a half day (booked as half-day leave when the switch below is on). The penalty rows below apply only to shifts without an allowed number. A late half day is never also charged as a late-mark penalty.
+          </span>
+        </div>
+        <div className="time-matrix hr-matrix">
+          {head('Rule')}
+          {bool('Ask why on a late web punch-in (popup with reason)', 'lateReasonRequired')}
+          {num('Late marks per penalty', 'lateMarksPerPenalty', 'marks')}
+          {num('Penalty for those late marks', 'latePenaltyDays', 'day')}
+          {select('Penalty taken from', 'latePenaltySource')}
+          {bool('Book a half-day leave for a late half day (half-day limit or over the allowed lates)', 'lateHalfDayAsLeave')}
+          {bool('Early punch-out counts as late mark', 'earlyOutCountsAsLate')}
+          {bool('Punch-in reminder after shift start + grace', 'punchInReminder')}
+        </div>
+      </section>
+      <section className="hr-pol-card t-violet">
+        <div className="hr-pol-h">
+          <HrIc icon="settings" tone="violet" size={40} solid />
+          <div>
+            <h3>Limits &amp; tracker settings</h3>
+          </div>
+        </div>
+        <div className="time-matrix hr-matrix">
+          {head('Setting')}
+          {num('Auto-idle threshold', 'autoIdleMinutes', 'min')}
+          {num('Screenshot interval', 'screenshotIntervalMinutes', 'min')}
+          {num('Monthly idle allowance before deduction', 'monthlyIdleAllowanceMinutes', 'min')}
+          {select('Idle deducted from payroll', 'idleDeductionMode')}
+          {num('Break reminder after continuous work', 'breakReminderMinutes', 'min')}
+          {num('Screenshot retention', 'screenshotRetentionDays', 'days')}
+          {num('Offline data retention on device', 'offlineRetentionDays', 'days')}
+          {num('Auto-close open session after shift end', 'missedPunchAutoCloseHours', 'h')}
+          {num('Correction requests per month', 'maxRegularizationsPerMonth', '')}
+          {num('Correction window', 'regularizationWindowDays', 'days')}
+          {bool('Weekly timesheet required', 'timesheetRequired')}
+          {bool('Desktop tracker required while punched in', 'trackerRequired')}
+        </div>
+      </section>
+      <div className="hr-pol-foot">
+        <Icon name="history" size={14} />
+        <span>
+          Last changed {new Date(remote.updatedAt > office.updatedAt ? remote.updatedAt : office.updatedAt).toLocaleString('en-IN', { timeZone: activeTimezone(), day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
+          {(remote.updatedAt > office.updatedAt ? remote.updatedByName : office.updatedByName) ? ` by ${remote.updatedAt > office.updatedAt ? remote.updatedByName : office.updatedByName}` : ''}. Changes reach desktop trackers immediately.
+        </span>
       </div>
     </div>
   );
@@ -497,7 +657,7 @@ function NumInput({ value, unit, range, disabled, onSave }: { value: number; uni
     if (n !== value) void onSave(n).then((saved) => !saved && setV(String(value)));
   };
   return (
-    <span className="row" style={{ gap: 6 }}>
+    <span className="row hr-num" style={{ gap: 6 }}>
       <input
         className="input time-num-input"
         inputMode={step < 1 ? 'decimal' : 'numeric'}
@@ -508,7 +668,7 @@ function NumInput({ value, unit, range, disabled, onSave }: { value: number; uni
         onBlur={commit}
         onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
       />
-      <span className="faint" style={{ fontSize: 12 }}>{unit}</span>
+      {unit && <span className="hr-unit">{unit}</span>}
     </span>
   );
 }

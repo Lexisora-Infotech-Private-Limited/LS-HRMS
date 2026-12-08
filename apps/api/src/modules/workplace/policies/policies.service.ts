@@ -10,6 +10,7 @@ import {
   type PolicyCreateInput,
   type PolicyDetail,
   type PolicyListResponse,
+  type PolicyOpenResult,
   type PolicyRow,
   type WpAudienceRule,
   type WpHolidayList,
@@ -31,7 +32,7 @@ import { AppError, badRequest, conflict, forbidden, notFound } from '../../../co
 import { AudienceService } from '../common/audience';
 import { SpineReader } from '../common/spine';
 import { dateOnly, keyOf, todayKey } from '../common/dates';
-import { ackDueAt, complianceCounts, isOverdue, lowerTitle, pdfPageCount, reminderDue, requirementsForVersion } from './policies.rules';
+import { ackDueAt, complianceCounts, isOverdue, lowerTitle, pdfPageCount, readSecondsRemaining, reminderDue, requirementsForVersion } from './policies.rules';
 
 type VersionInput = z.infer<typeof policyVersionSchema>;
 type PolicyWithVersions = HrPolicy & { versions: HrPolicyVersion[] };
@@ -90,7 +91,8 @@ export class PoliciesService {
     const pending = rows.filter((r) => r.myState === 'PENDING').length;
     const archived = v.manager ? await this.prisma.hrPolicy.count({ where: { status: 'ARCHIVED' } }) : 0;
     const all = tab === 'archived' ? await this.prisma.hrPolicy.count({ where: { status: 'PUBLISHED' } }) : rows.length;
-    return { items: tab === 'pending' ? rows.filter((r) => r.myState === 'PENDING') : rows, counts: { all, pending, archived }, canManage: v.manager };
+    const teamCompliance = !v.manager && !!v.me && (await this.prisma.employee.count({ where: { managerId: v.me, status: { notIn: EXCLUDED as any } } })) > 0;
+    return { items: tab === 'pending' ? rows.filter((r) => r.myState === 'PENDING') : rows, counts: { all, pending, archived }, canManage: v.manager, complianceScope: v.manager ? 'all' : teamCompliance ? 'team' : null };
   }
 
   private async rows(policies: PolicyWithVersions[], me: string | null, manager: boolean): Promise<PolicyRow[]> {
@@ -156,6 +158,8 @@ export class PoliciesService {
       ackDueDays: p.ackDueDays,
       changeSummary: cur?.changeSummary ?? null,
       effectiveFrom: cur ? keyOf(cur.effectiveFrom) : null,
+      audiences: (p.audiences ?? []) as WpAudienceRule[],
+      audienceLabel: this.audience.label((p.audiences ?? []) as WpAudienceRule[]),
     };
   }
 
@@ -190,7 +194,7 @@ export class PoliciesService {
         ackDueDays: dto.ackDueDays,
         status: 'PUBLISHED',
         holidayYear: isHoliday ? Number(effectiveKey.slice(0, 4)) : null,
-        audiences: [] as WpAudienceRule[],
+        audiences: await this.audience.withLabels(dto.audiences ?? []),
         sortOrder,
         tenantId: currentTenantId(),
       },
@@ -213,6 +217,7 @@ export class PoliciesService {
     const pages = await this.pdfFile(dto.fileId);
     const prev = p.versions[0] ?? null;
     const now = new Date();
+    if (dto.audiences) p.audiences = await this.audience.withLabels(dto.audiences);
     const version = await this.prisma.hrPolicyVersion.create({
       data: {
         policyId: p.id,
@@ -226,17 +231,17 @@ export class PoliciesService {
         publishedByEmployeeId: v.me,
       } as Prisma.HrPolicyVersionUncheckedCreateInput,
     });
-    await this.prisma.hrPolicy.update({ where: { id: p.id }, data: { currentVersionId: version.id, status: 'PUBLISHED' } });
-    await this.audit.record({ action: 'policy.version.publish', entity: 'HrPolicy', entityId: p.id, meta: { version: version.version, requiresReack: dto.requiresReack } });
+    await this.prisma.hrPolicy.update({ where: { id: p.id }, data: { currentVersionId: version.id, status: 'PUBLISHED', ...(dto.audiences ? { audiences: p.audiences as Prisma.InputJsonValue } : {}) } });
+    await this.audit.record({ action: 'policy.version.publish', entity: 'HrPolicy', entityId: p.id, meta: { version: version.version, requiresReack: dto.requiresReack, ...(dto.audiences ? { audience: this.audience.label(p.audiences as WpAudienceRule[]) } : {}) } });
     const n = await this.materialize({ ...p, currentVersionId: version.id }, version, prev?.id ?? null);
     this.events.emit('policy.published', { policyId: p.id, versionId: version.id, version: version.version, requirements: n });
     return this.detail(p.id);
   }
 
   /** Creates acknowledgement requirements for the resolved audience and alerts them. */
-  private async materialize(policy: HrPolicy, version: HrPolicyVersion, previousVersionId: string | null): Promise<number> {
+  private async materialize(policy: HrPolicy, version: HrPolicyVersion, previousVersionId: string | null, skip?: Set<string>): Promise<number> {
     if (!policy.requiresAck || policy.category === 'HOLIDAY_LIST') return 0;
-    const audience = await this.audience.resolve((policy.audiences ?? []) as WpAudienceRule[]);
+    const audience = (await this.audience.resolve((policy.audiences ?? []) as WpAudienceRule[])).filter((id) => !skip?.has(id));
     const previous = previousVersionId ? await this.prisma.policyAck.findMany({ where: { policyVersionId: previousVersionId } }) : [];
     const now = new Date();
     const reqs = requirementsForVersion({
@@ -272,6 +277,30 @@ export class PoliciesService {
     return reqs.length;
   }
 
+  /**
+   * Changes who the policy applies to, in place: newcomers to the audience get a requirement for
+   * the current version (and the usual alert), pending requirements of people no longer in it are
+   * dropped. Acknowledgements already given are kept as the record.
+   */
+  async setAudience(id: string, rules: WpAudienceRule[]): Promise<PolicyDetail> {
+    const p = await this.prisma.hrPolicy.findUnique({ where: { id }, include: { versions: true } });
+    if (!p) throw notFound('Policy');
+    const audiences = await this.audience.withLabels(rules);
+    const policy = await this.prisma.hrPolicy.update({ where: { id }, data: { audiences: audiences as Prisma.InputJsonValue } });
+    const cur = p.versions.find((x) => x.id === p.currentVersionId);
+    let added = 0;
+    let dropped = 0;
+    if (cur && p.status === 'PUBLISHED') {
+      const inAudience = new Set(await this.audience.resolve(audiences));
+      const existing = await this.prisma.policyAck.findMany({ where: { policyVersionId: cur.id }, select: { id: true, employeeId: true, acknowledgedAt: true } });
+      const stale = existing.filter((a) => !a.acknowledgedAt && !inAudience.has(a.employeeId)).map((a) => a.id);
+      if (stale.length) dropped = (await this.prisma.policyAck.deleteMany({ where: { id: { in: stale } } })).count;
+      added = await this.materialize(policy, cur, null, new Set(existing.map((a) => a.employeeId)));
+    }
+    await this.audit.record({ action: 'policy.audience.update', entity: 'HrPolicy', entityId: id, meta: { audience: this.audience.label(audiences), added, dropped } });
+    return this.detail(id);
+  }
+
   async archive(id: string) {
     const p = await this.prisma.hrPolicy.findUnique({ where: { id } });
     if (!p) throw notFound('Policy');
@@ -292,6 +321,36 @@ export class PoliciesService {
 
   // ── Acknowledge ──────────────────────────────────────────────────────────
 
+  /** The employee's requirement for a version; late joiners without a materialised one get it now. */
+  private async requirement(ver: HrPolicyVersion & { policy: HrPolicy }, employeeId: string): Promise<PolicyAck> {
+    const req = await this.prisma.policyAck.findFirst({ where: { policyVersionId: ver.id, employeeId } });
+    if (req) return req;
+    await this.prisma.policyAck.createMany({
+      data: [{ tenantId: currentTenantId(), policyId: ver.policyId, policyVersionId: ver.id, employeeId, dueAt: ackDueAt(keyOf(ver.effectiveFrom), new Date(), ver.policy.ackDueDays) }],
+      skipDuplicates: true,
+    });
+    return (await this.prisma.policyAck.findFirst({ where: { policyVersionId: ver.id, employeeId } }))!;
+  }
+
+  /**
+   * The reader was opened: note the first open on the employee's requirement (server clock). The
+   * acknowledgement is accepted only once minReadSeconds have passed since then.
+   */
+  async open(versionId: string): Promise<PolicyOpenResult> {
+    const v = this.viewer();
+    const ver = await this.prisma.hrPolicyVersion.findUnique({ where: { id: versionId }, include: { policy: true } });
+    if (!ver || (ver.policy.status !== 'PUBLISHED' && !v.manager) || !(await this.visibleTo(ver.policy, v.me, v.manager))) throw notFound('Policy');
+    const minReadSeconds = minReadSecondsFor(ver.pageCount);
+    const ackable = ver.policy.status === 'PUBLISHED' && ver.policy.requiresAck && ver.policy.category !== 'HOLIDAY_LIST' && ver.policy.currentVersionId === ver.id;
+    if (!v.me || !ackable || !(await this.visibleTo(ver.policy, v.me, false))) return { openedAt: null, minReadSeconds, remainingSeconds: 0 };
+    let req = await this.requirement(ver, v.me);
+    if (!req.openedAt && !req.acknowledgedAt) {
+      await this.prisma.policyAck.updateMany({ where: { id: req.id, openedAt: null }, data: { openedAt: new Date() } });
+      req = (await this.prisma.policyAck.findUnique({ where: { id: req.id } }))!;
+    }
+    return { openedAt: iso(req.openedAt), minReadSeconds, remainingSeconds: req.acknowledgedAt ? 0 : readSecondsRemaining(req.openedAt, new Date(), minReadSeconds) };
+  }
+
   async acknowledge(versionId: string, readSeconds: number, userAgent: string | null): Promise<PolicyDetail> {
     const v = this.viewer();
     if (!v.me) throw forbidden('Only employees acknowledge policies');
@@ -300,15 +359,14 @@ export class PoliciesService {
     if (ver.policy.status !== 'PUBLISHED') throw conflict('This policy is no longer in force', 'POLICY_ARCHIVED');
     if (ver.policy.currentVersionId !== ver.id) throw new AppError(409, 'VERSION_SUPERSEDED', 'A newer version of this policy was published — read the latest version');
     if (!ver.policy.requiresAck || ver.policy.category === 'HOLIDAY_LIST') throw badRequest('This document does not need an acknowledgement', 'POLICY_NO_ACK');
-    let req = await this.prisma.policyAck.findFirst({ where: { policyVersionId: ver.id, employeeId: v.me } });
-    if (!req) {
-      // Late joiner without a materialised requirement: create it now.
-      req = await this.prisma.policyAck.create({
-        data: { policyId: ver.policyId, policyVersionId: ver.id, employeeId: v.me, dueAt: ackDueAt(keyOf(ver.effectiveFrom), new Date(), ver.policy.ackDueDays) } as Prisma.PolicyAckUncheckedCreateInput,
-      });
-    }
+    const req = await this.requirement(ver, v.me);
     if (!req.acknowledgedAt) {
       const at = new Date();
+      // The minimum read time is enforced here from the server-recorded first open, not the client's number.
+      const remaining = readSecondsRemaining(req.openedAt, at, minReadSecondsFor(ver.pageCount));
+      if (remaining > 0)
+        throw badRequest(req.openedAt ? `Please read the policy — you can acknowledge it in ${remaining} s` : 'Open and read the policy before acknowledging it', 'POLICY_READ_TIME', { remainingSeconds: remaining });
+      readSeconds = Math.min(readSeconds, Math.round((at.getTime() - req.openedAt!.getTime()) / 1000)); // never more than the server saw
       await this.prisma.policyAck.update({ where: { id: req.id }, data: { acknowledgedAt: at, ackIp: v.ctx.ip ?? null, ackUserAgent: userAgent?.slice(0, 300) ?? null, readSeconds } });
       await this.audit.record({ action: 'policy.ack', entity: 'HrPolicyVersion', entityId: ver.id, meta: { policy: ver.policy.title, version: ver.version, ip: v.ctx.ip ?? null, readSeconds } });
       this.events.emit('policy.acknowledged', { policyId: ver.policyId, versionId: ver.id, employeeId: v.me });
@@ -317,25 +375,41 @@ export class PoliciesService {
     return this.detail(ver.policyId);
   }
 
-  // ── Compliance (policies.manage) ─────────────────────────────────────────
+  // ── Compliance (policies.manage: everyone; people managers: their direct + indirect reports) ──
+
+  /** null = the whole organisation (HR); otherwise the employee ids this manager may see. */
+  private async complianceScope(): Promise<Set<string> | null> {
+    const v = this.viewer();
+    if (v.manager) return null;
+    const team = v.me ? await this.org.reportTree(v.me) : [];
+    if (!team.length) throw forbidden('Policy compliance is available to HR and to managers for their team');
+    return new Set(team);
+  }
 
   async compliance(): Promise<PolicyComplianceRow[]> {
+    const scope = await this.complianceScope();
     const policies = await this.prisma.hrPolicy.findMany({ where: { status: 'PUBLISHED', requiresAck: true, category: { not: 'HOLIDAY_LIST' } }, include: { versions: true }, orderBy: { sortOrder: 'asc' } });
     const ids = policies.map((p) => p.currentVersionId).filter((x): x is string => !!x);
-    const [acks, exited] = await Promise.all([this.prisma.policyAck.findMany({ where: { policyVersionId: { in: ids } }, select: { policyVersionId: true, employeeId: true, dueAt: true, acknowledgedAt: true } }), this.exitedIds()]);
+    const [acks, exited] = await Promise.all([
+      this.prisma.policyAck.findMany({ where: { policyVersionId: { in: ids }, ...(scope ? { employeeId: { in: [...scope] } } : {}) }, select: { policyVersionId: true, employeeId: true, dueAt: true, acknowledgedAt: true } }),
+      this.exitedIds(),
+    ]);
     const now = new Date();
-    return policies.map((p) => {
-      const c = complianceCounts(acks.filter((a) => a.policyVersionId === p.currentVersionId && !exited.has(a.employeeId)), now);
-      return { id: p.id, title: p.title, category: p.category, version: p.versions.find((x) => x.id === p.currentVersionId)?.version ?? 1, ...c };
-    });
+    return policies
+      .map((p) => {
+        const c = complianceCounts(acks.filter((a) => a.policyVersionId === p.currentVersionId && !exited.has(a.employeeId)), now);
+        return { id: p.id, title: p.title, category: p.category, version: p.versions.find((x) => x.id === p.currentVersionId)?.version ?? 1, ...c };
+      })
+      .filter((r) => !scope || r.required > 0); // a manager only sees policies that apply to someone in their team
   }
 
   async compliancePeople(id: string, state: 'pending' | 'done' | 'overdue' | 'all'): Promise<PolicyCompliancePerson[]> {
+    const scope = await this.complianceScope();
     const p = await this.prisma.hrPolicy.findUnique({ where: { id } });
     if (!p || !p.currentVersionId) throw notFound('Policy');
     const exited = await this.exitedIds();
     const now = new Date();
-    const acks = (await this.prisma.policyAck.findMany({ where: { policyVersionId: p.currentVersionId } })).filter((a) => !exited.has(a.employeeId));
+    const acks = (await this.prisma.policyAck.findMany({ where: { policyVersionId: p.currentVersionId, ...(scope ? { employeeId: { in: [...scope] } } : {}) } })).filter((a) => !exited.has(a.employeeId));
     const pick = acks.filter((a) => (state === 'all' ? true : state === 'done' ? !!a.acknowledgedAt : state === 'overdue' ? isOverdue(a, now) : !a.acknowledgedAt));
     const people = await this.audience.briefs(pick.map((a) => a.employeeId));
     return pick

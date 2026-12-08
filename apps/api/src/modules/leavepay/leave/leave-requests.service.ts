@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import type { Prisma } from '@prisma/client';
+import type { LeaveRequestStatus, Prisma } from '@prisma/client';
 import type {
   LeaveApplyInput,
   LeaveBalanceView,
@@ -13,7 +13,7 @@ import type {
   TeamRequestRow,
   UpcomingItem,
 } from '@lexisora/shared';
-import { LEAVE_ATTACHMENT_ACCEPT, LEAVE_ATTACHMENT_MAX_BYTES } from '@lexisora/shared';
+import { HALF_DAY_SINGLE_ONLY, LEAVE_ATTACHMENT_ACCEPT, LEAVE_ATTACHMENT_MAX_BYTES, LEAVE_REQUEST_STATUSES } from '@lexisora/shared';
 import { PrismaService } from '../../../core/prisma/prisma.service';
 import { requireContext } from '../../../core/context/request-context';
 import { hasPerm } from '../../../core/auth/decorators';
@@ -27,7 +27,8 @@ import { OrgService } from '../../../core/org/org.service';
 import { addDays, dayMonth, dd, diffDays, dk, eachDay, periodOf, rangeLabel, todayKey, yearOf, type DateKey } from '../common/dates';
 import { WorkCalendarService } from '../common/calendar.service';
 import { PeriodLockService } from '../../time/services/period-lock.service';
-import { consumeCompOff, expandLeaveDays, fmtDays, markLop, mergeSessions, round2, sessionsConflict, splitPaid, type Session } from './leave-calc';
+import { istInstant, overdueReminder } from '../../time/lib/time-utils';
+import { consumeCompOff, creditDaysFor, cyclePeriodKeys, expandLeaveDays, fmtDays, markLop, mergeSessions, nextCycleAvailable, periodInfo, remainingAccrual, round2, sessionsConflict, splitPaid, unitsByYear, type Session } from './leave-calc';
 import { LeaveLedgerService } from './leave-ledger.service';
 import {
   ACTIVE_STATUSES,
@@ -47,6 +48,19 @@ export type ApplyCore = Omit<LeaveApplyInput, 'notifyEmployeeIds'> & { notifyEmp
 
 /** Permissions that let someone decide a time-off request routed to them. */
 export const LEAVE_DECIDER_PERMS = ['leave.approve', 'leave.manage'] as const;
+
+/** `?status=` (already checked by leaveListQuery): ALL / empty → no filter, else the listed statuses. */
+export function statusFilter(status: string | undefined): LeaveRequestStatus[] | null {
+  if (!status || status.trim().toUpperCase() === 'ALL') return null;
+  const known = new Set<string>(LEAVE_REQUEST_STATUSES);
+  const list = [...new Set(status.split(',').map((x) => x.trim().toUpperCase()))];
+  const bad = list.find((x) => !known.has(x));
+  if (bad) throw badRequest(`Unknown status ${bad} · use ALL or ${LEAVE_REQUEST_STATUSES.join(', ')}`, 'INVALID_QUERY');
+  return list as LeaveRequestStatus[];
+}
+
+/** " in 2027" when a request spans leave years (so the message says which year ran short). */
+const byYearLabel = (year: number, thisYear: number) => (year !== thisYear ? ` in ${year}` : '');
 
 const LATE_HALF_DAY_LOCKED = 'This half day was booked for a late arrival · ask your manager to excuse the late mark (My attendance → Fix) and it is removed automatically';
 
@@ -181,12 +195,74 @@ export class LeaveRequestsService {
     return moved;
   }
 
+  /**
+   * Daily (IST morning): a request still PENDING whose first day has passed reminds its approver;
+   * from 3 days past the start, HR (leave.manage) is told too (with no approver, HR straight away).
+   * Non-destructive (nothing is approved or rejected) and idempotent per day: a user already sent
+   * this reminder for this request today is skipped. Returns the number of requests reminded.
+   */
+  async remindOverdue(today = todayKey()): Promise<number> {
+    const pending = await this.prisma.leaveRequest.findMany({
+      where: { status: 'PENDING', fromDate: { lt: dd(today) }, autoReason: null },
+      select: { id: true, requestNo: true, employeeId: true, approverEmployeeId: true, fromDate: true, toDate: true, halfDay: true, employee: { select: { fullName: true, userId: true } }, leaveType: { select: { name: true } } },
+      orderBy: { fromDate: 'asc' },
+    });
+    if (!pending.length) return 0;
+    const sent = await this.prisma.notification.findMany({ where: { type: { in: ['leave.overdue', 'leave.overdue.hr'] }, createdAt: { gte: istInstant(today, 0) } }, select: { type: true, userId: true, link: true } });
+    const done = new Set(sent.map((n) => `${n.type}|${n.userId}|${n.link}`));
+    let hr: string[] | null = null;
+    let n = 0;
+    for (const r of pending) {
+      const due = overdueReminder(dk(r.fromDate), today);
+      if (!due.due) continue;
+      const link = `/leave?tab=team&request=${r.id}`;
+      const what = `${r.leaveType.name} · ${requestDatesLabel(r.fromDate, r.toDate, r.halfDay)} (${r.requestNo})`;
+      const fresh = (type: string, users: string[]) => users.filter((u) => u !== r.employee.userId && !done.has(`${type}|${u}|${link}`));
+      const approverUsers = fresh('leave.overdue', r.approverEmployeeId ? await this.notifications.usersForEmployees([r.approverEmployeeId]) : []);
+      if (approverUsers.length) {
+        await this.notifications.notify({ userIds: approverUsers, type: 'leave.overdue', title: `${r.employee.fullName}'s time off started ${due.daysPast === 1 ? 'yesterday' : `${due.daysPast} days ago`} and is still waiting for you`, body: `${what} · approve or reject it so attendance and payroll are right`, link, from: 'Time off' });
+      }
+      let hrUsers: string[] = [];
+      if (due.notifyHr || !r.approverEmployeeId) {
+        hr ??= await this.notifications.usersWithPermission('leave.manage');
+        hrUsers = fresh('leave.overdue.hr', hr);
+        if (hrUsers.length) await this.notifications.notify({ userIds: hrUsers, type: 'leave.overdue.hr', title: `Time-off request pending ${due.daysPast} ${due.daysPast === 1 ? 'day' : 'days'} past its start: ${r.employee.fullName}`, body: `${what}${r.approverEmployeeId ? '' : ' · no approver is set'}`, link, from: 'Time off' });
+      }
+      if (approverUsers.length || hrUsers.length) n++;
+    }
+    return n;
+  }
+
   /** Available comp-off units usable on `onDate` (approved grants not yet expired) minus pending CO requests. */
   private async compOffAvailable(employeeId: string, onDate: DateKey, coTypeId: string, excludeRequestId?: string): Promise<{ available: number; grants: { id: string; remaining: number; expiresOn: string }[] }> {
     const grants = await this.prisma.compOffGrant.findMany({ where: { employeeId, status: { in: ['APPROVED', 'PARTIALLY_USED'] }, remaining: { gt: 0 }, expiresOn: { gte: dd(onDate) } }, orderBy: { expiresOn: 'asc' } });
     const pending = await this.prisma.leaveRequest.findMany({ where: { employeeId, leaveTypeId: coTypeId, status: 'PENDING', ...(excludeRequestId ? { id: { not: excludeRequestId } } : {}) }, select: { paidDays: true } });
     const total = grants.reduce((s, g) => s + g.remaining, 0) - pending.reduce((s, p) => s + p.paidDays, 0);
     return { available: round2(total), grants: grants.map((g) => ({ id: g.id, remaining: g.remaining, expiresOn: dk(g.expiresOn) })) };
+  }
+
+  /**
+   * Next leave cycle before it opens (see nextCycleAvailable): its ledger balance + the scheduled
+   * credits of that cycle due by `upTo` that have not been posted yet (no completed batch) + the carry
+   * forward the year-end will bring from this year (`paidThisYear` = this request's days in this year,
+   * which lower the closing balance). Nothing is written: the credits and carry forward are posted by
+   * the scheduler / year-end as usual, and the booking then simply sits in that year's ledger.
+   */
+  private async nextCycleAvailable(employeeId: string, type: { id: string; carryForwardMax: number | null }, year: number, upTo: DateKey, ledgerAvailable: number, paidThisYear: number): Promise<number> {
+    const emp = await this.prisma.employee.findUniqueOrThrow({ where: { id: employeeId }, select: { joiningDate: true, employmentType: true } });
+    const join = emp.joiningDate ? dk(emp.joiningDate) : null;
+    const rules = await this.prisma.leaveCreditRule.findMany({ where: { leaveTypeId: type.id, employmentType: emp.employmentType, active: true } });
+    let unposted = 0;
+    for (const r of rules) {
+      const keys = cyclePeriodKeys(r.frequency, year, { from: dk(r.effectiveFrom), to: r.effectiveTo ? dk(r.effectiveTo) : null }).filter((k) => periodInfo(r.frequency, k).start <= upTo);
+      if (!keys.length) continue;
+      const batchType = r.frequency === 'YEARLY' ? 'ANNUAL' : r.frequency === 'QUARTERLY' ? 'QUARTERLY' : 'MONTHLY';
+      const ran = new Set((await this.prisma.leaveCreditBatch.findMany({ where: { type: batchType, leaveTypeId: type.id, status: 'COMPLETED', periodKey: { in: keys.map((k) => `${k}:${r.employmentType}`) } }, select: { periodKey: true } })).map((b) => b.periodKey.slice(0, b.periodKey.lastIndexOf(':'))));
+      for (const k of keys) if (!ran.has(k)) unposted += creditDaysFor(r, k, join);
+    }
+    const yearEndDone = !!(await this.prisma.leaveCreditBatch.findFirst({ where: { type: 'YEAR_END', periodKey: `ye:${year - 1}`, status: 'COMPLETED' }, select: { id: true } }));
+    const closing = yearEndDone ? 0 : round2((await this.balanceAvailable(employeeId, type.id, year - 1)) - paidThisYear);
+    return nextCycleAvailable({ ledgerAvailable, unpostedCredits: round2(unposted), yearEndDone, closing, carryForwardMax: type.carryForwardMax });
   }
 
   private async balanceAvailable(employeeId: string, leaveTypeId: string, year: number): Promise<number> {
@@ -203,10 +279,11 @@ export class LeaveRequestsService {
   // ── balances / history / upcoming ─────────────────────────────────────
 
   async balances(employeeId: string, year = yearOf(todayKey())): Promise<LeaveBalanceView[]> {
-    const emp = await this.prisma.employee.findUnique({ where: { id: employeeId }, select: { employmentType: true } });
+    const emp = await this.prisma.employee.findUnique({ where: { id: employeeId }, select: { employmentType: true, joiningDate: true } });
     if (!emp) throw notFound('Employee');
     const types = await this.prisma.leaveType.findMany({ where: { active: true, hidden: false, appliesTo: { has: emp.employmentType } }, orderBy: [{ displayOrder: 'asc' }, { name: 'asc' }] });
     const today = todayKey();
+    const rules = await this.prisma.leaveCreditRule.findMany({ where: { active: true, employmentType: emp.employmentType, frequency: { in: ['MONTHLY', 'QUARTERLY'] } } });
     const out: LeaveBalanceView[] = [];
     for (const t of types) {
       let b = await this.prisma.leaveBalance.findUnique({ where: { employeeId_leaveTypeId_year: { employeeId, leaveTypeId: t.id, year } } });
@@ -222,9 +299,10 @@ export class LeaveRequestsService {
         if (next) metas.push(`${fmtDays(next.remaining)} expires ${dayMonth(next.expiresOn)}`);
       } else {
         if (b.opening > 0) metas.push(`incl. ${fmtDays(b.opening)} carried forward`);
-        // entitlement = scheduled accrual + positive credits (opening is not part of it).
-        const more = round2(b.entitlement - b.accrued - Math.max(0, b.credited));
-        if (t.accrualFrequency === 'MONTHLY' && more > 0 && year === yearOf(today)) metas.push(`${fmtDays(more)} more accruing by Dec`);
+        // Credits still to come after the current period (none in December, so no text then).
+        const rule = rules.find((r) => r.leaveTypeId === t.id);
+        const more = rule && year === yearOf(today) ? remainingAccrual(rule, today, emp.joiningDate ? dk(emp.joiningDate) : null) : 0;
+        if (more > 0) metas.push(`${fmtDays(more)} more accruing by Dec`);
       }
       if (b.pending > 0) metas.push(`${fmtDays(b.pending)} pending approval`);
       // Late-mark penalties booked by payroll (see PayrollService.bookLatePenalties).
@@ -241,7 +319,8 @@ export class LeaveRequestsService {
   async myRequests(employeeId: string, q: LeaveListQuery): Promise<Paginated<LeaveRequestRow>> {
     const where: Prisma.LeaveRequestWhereInput = { employeeId };
     if (q.year) where.fromDate = { gte: dd(`${q.year}-01-01`), lte: dd(`${q.year}-12-31`) };
-    if (q.status) where.status = { in: q.status.split(',') as any };
+    const statuses = statusFilter(q.status);
+    if (statuses) where.status = { in: statuses };
     const [total, reqs] = await Promise.all([
       this.prisma.leaveRequest.count({ where }),
       this.prisma.leaveRequest.findMany({ where, include: requestInclude, orderBy: [{ fromDate: 'desc' }, { createdAt: 'desc' }], skip: (q.page - 1) * q.pageSize, take: q.pageSize }),
@@ -286,6 +365,8 @@ export class LeaveRequestsService {
     const from = input.fromDate;
     const to = input.toDate;
     const single = from === to;
+    // Never drop a half-day flag silently: on several days it is the fromSession / toSession instead.
+    if (!single && input.halfDay && input.halfDay !== 'NONE') throw badRequest(HALF_DAY_SINGLE_ONLY, 'HALF_DAY_SINGLE_ONLY');
     const halfDay = single ? input.halfDay : 'NONE';
     const fromSession = single ? 'FULL' : input.fromSession;
     const toSession = single ? 'FULL' : input.toSession;
@@ -332,18 +413,24 @@ export class LeaveRequestsService {
     const lockedMsg = await this.lockedMessage(ex.days.filter((d) => d.units > 0).map((d) => d.date), 'added');
     if (lockedMsg) blocks.push(lockedMsg);
 
-    // Balance per leave year.
+    // Balance per leave year (cycle): each day is charged to its own year's balance. Days in the next
+    // cycle (e.g. January leave applied in December) are checked against what that cycle will hold.
     const settings = await this.leaveSettings();
-    const byYear = new Map<number, number>();
-    for (const d of ex.days) if (d.units > 0) byYear.set(yearOf(d.date), (byYear.get(yearOf(d.date)) ?? 0) + d.units);
+    const thisYear = yearOf(today);
+    const paidByYear = new Map<number, number>();
     let paid = 0;
     let lop = 0;
     let available = 0;
-    for (const [year, units] of byYear) {
-      const avail = type.isCompOff ? (await this.compOffAvailable(employeeId, from, type.id, opts.excludeRequestId)).available : await this.balanceAvailable(employeeId, type.id, year);
+    for (const [year, units] of unitsByYear(ex.days)) {
+      let avail = type.isCompOff ? (await this.compOffAvailable(employeeId, from, type.id, opts.excludeRequestId)).available : await this.balanceAvailable(employeeId, type.id, year);
+      if (!type.isCompOff && type.isPaid && year === thisYear + 1) {
+        const lastDay = ex.days.filter((d) => d.units > 0 && yearOf(d.date) === year).at(-1)!.date;
+        avail = await this.nextCycleAvailable(employeeId, type, year, lastDay, avail, paidByYear.get(thisYear) ?? 0);
+      }
       available += avail;
       const s = splitPaid(units, avail, { isPaidType: type.isPaid, allowNegative: type.allowNegative, negativeLimit: type.negativeLimit, excessAction: type.isCompOff ? 'REJECT' : settings.excessBalanceAction });
-      if (s.blocked) blocks.push(`Only ${fmtDays(Math.max(0, avail))} ${fmtDays(Math.max(0, avail)) === '1' ? 'day' : 'days'} of ${type.name.toLowerCase()} available`);
+      if (s.blocked) blocks.push(`Only ${fmtDays(Math.max(0, avail))} ${fmtDays(Math.max(0, avail)) === '1' ? 'day' : 'days'} of ${type.name.toLowerCase()} available${byYearLabel(year, thisYear)}`);
+      paidByYear.set(year, s.paid);
       paid += s.paid;
       lop += s.lop;
     }
@@ -853,7 +940,8 @@ export class LeaveRequestsService {
     if (q.from) base.toDate = { gte: dd(q.from) };
     if (q.to) base.fromDate = { lte: dd(q.to) };
     if (q.year) base.AND = [{ fromDate: { gte: dd(`${q.year}-01-01`), lte: dd(`${q.year}-12-31`) } }];
-    const where: Prisma.LeaveRequestWhereInput = { ...base, ...(q.status ? { status: { in: q.status.split(',') as any } } : {}) };
+    const statuses = statusFilter(q.status);
+    const where: Prisma.LeaveRequestWhereInput = { ...base, ...(statuses ? { status: { in: statuses } } : {}) };
     const [total, reqs, grouped] = await Promise.all([
       this.prisma.leaveRequest.count({ where }),
       this.prisma.leaveRequest.findMany({ where, include: requestInclude, orderBy: [{ fromDate: 'desc' }], skip: (q.page - 1) * q.pageSize, take: q.pageSize }),

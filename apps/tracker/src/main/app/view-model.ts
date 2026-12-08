@@ -1,6 +1,6 @@
 import type { TrackerPolicyResponse, TrackerTask, TrackerToday } from '@lexisora/shared';
 import { clock, hm, istMinuteOfDay, parseHHMM, relativeInput, shortDate } from '@tracker-shared/format';
-import type { EngineStatus, IdleCauseView, IdleDialogView, Prefs, SettingsRow, TaskRow, Tone, TrackingMode } from '@tracker-shared/ipc';
+import type { EngineStatus, IdleCauseView, IdleDialogView, Prefs, SettingsRow, StartPromptView, TaskRow, Tone, TrackingMode } from '@tracker-shared/ipc';
 
 /**
  * Pure copy + view-model helpers (wireframe docs/wireframes/desktop-tracker.html and
@@ -28,6 +28,47 @@ export function statusView(status: EngineStatus, idle: boolean): { label: string
 export function shiftLabel(policy: Pick<TrackerPolicyResponse, 'shiftStart' | 'shiftEnd'> | null): string {
   if (!policy || parseHHMM(policy.shiftStart) === null || parseHHMM(policy.shiftEnd) === null) return 'No shift assigned';
   return `Shift ${policy.shiftStart} – ${policy.shiftEnd}`;
+}
+
+/** "Not now" on the start pop-up keeps it away this long after a wake / unlock. */
+export const START_PROMPT_SNOOZE_MS = 30 * 60_000;
+
+/**
+ * Whether to show the "Start your day?" pop-up. At PC start-up: whenever not punched in. On wake /
+ * unlock: only for punch-mode staff who haven't worked yet today, and not within 30 min of "Not now".
+ */
+export function shouldOfferStart(p: {
+  reason: 'BOOT' | 'WAKE';
+  status: EngineStatus;
+  mode: TrackingMode;
+  prompting: boolean;
+  punchQueued: boolean;
+  workedTodaySec: number;
+  dismissedAt: number | null;
+  now: number;
+}): boolean {
+  if (p.status !== 'OUT' || p.prompting || p.punchQueued) return false;
+  if (p.reason === 'BOOT') return true;
+  if (p.mode !== 'PUNCH' || p.workedTodaySec >= 60) return false;
+  return p.dismissedAt === null || p.now - p.dismissedAt >= START_PROMPT_SNOOZE_MS;
+}
+
+export function startPromptView(p: { mode: TrackingMode; shiftLabel: string; blocked: string | null; workedTodaySec: number }): StartPromptView {
+  if (p.mode !== 'PUNCH') {
+    return {
+      title: 'Lexisora Tracker is running',
+      body: `${p.shiftLabel}. Punch in on the biometric device when you reach the office; tracking starts on its own.`,
+      canPunch: false,
+      blocked: null,
+    };
+  }
+  const again = p.workedTodaySec >= 60;
+  return {
+    title: again ? 'Back at work?' : 'Start your day?',
+    body: `${p.shiftLabel}. ${again ? `You've worked ${hm(p.workedTodaySec)} today. Punch in again to continue tracking.` : 'Punch in to start tracking your work time.'}`,
+    canPunch: true,
+    blocked: p.blocked,
+  };
 }
 
 export function punchHelper(policy: Pick<TrackerPolicyResponse, 'screenshotsEnabled' | 'screenshotIntervalMin'> | null): string {
@@ -66,14 +107,65 @@ export function idleDialog(
   return { cause, title, body, since: from, until: to, claimsAllowed };
 }
 
-/** "Punch out before shift end (18:30)?" when now < shiftEnd − 30 min (day shifts only). */
-export function earlyPunchOutPrompt(now: number, policy: Pick<TrackerPolicyResponse, 'shiftStart' | 'shiftEnd'> | null): string | null {
-  if (!policy) return null;
-  const end = parseHHMM(policy.shiftEnd);
+/**
+ * The web's worked clock (AttendanceToday / TrackerToday.clock) at local time `now`:
+ * workedSecondsClosed − deductedSeconds + whole seconds since the open punch-in (until breakSince).
+ * `offsetMs` = server − local clock. Both apps use this formula, so they show the same second.
+ */
+export function attendanceClockSeconds(
+  c: { workedSecondsClosed: number; deductedSeconds: number; openSessionStart: string | null; breakSince: string | null },
+  now: number,
+  offsetMs: number,
+): number | null {
+  const open = c.openSessionStart ? Date.parse(c.openSessionStart) : NaN;
+  if (!Number.isFinite(open)) return null;
+  const serverNow = now + offsetMs;
+  const brk = c.breakSince ? Date.parse(c.breakSince) : NaN;
+  const end = Number.isFinite(brk) ? Math.min(serverNow, brk) : serverNow;
+  return Math.max(0, c.workedSecondsClosed - c.deductedSeconds + Math.max(0, Math.floor((end - open) / 1000)));
+}
+
+/** Server − local clock from a reply's server time and when it was requested / received (half the round trip). */
+export function serverOffsetMs(serverNowIso: string, requestedAt: number, receivedAt: number): number {
+  const s = Date.parse(serverNowIso);
+  return Number.isFinite(s) ? Math.round(s - (requestedAt + receivedAt) / 2) : 0;
+}
+
+/**
+ * Where tracking starts when this device continues an open session (`since`: from the punch-in or the
+ * last tracked segment, local ms). A break the server has (signed out while punched in, a web break)
+ * is not filled in as work: on break now → from now; a break that ended → not before its end.
+ * `offsetMs` = server − local clock.
+ */
+export function attachFrom(since: number, now: number, clock: { breakSince: string | null; lastBreakEnd?: string | null } | null | undefined, offsetMs = 0): number {
+  if (!clock) return since;
+  if (clock.breakSince) return now;
+  const end = clock.lastBreakEnd ? Date.parse(clock.lastBreakEnd) - offsetMs : NaN;
+  return Number.isFinite(end) ? Math.min(now, Math.max(since, end)) : since;
+}
+
+/** Delay until just after the next whole second since `anchor` (local ms), so the timer turns with the web's. */
+export function msToNextSecond(now: number, anchor: number): number {
+  const into = (((now - anchor) % 1000) + 1000) % 1000;
+  return 1000 - into + 5;
+}
+
+/**
+ * "Punch out before shift end (18:30)?" when now < shiftEnd − 30 min (day shifts only).
+ * `workEnd` (server, today): mid-shift on a second-half leave, null = no prompt (leave / holiday /
+ * weekly off), undefined = the policy's shift end.
+ */
+export function earlyPunchOutPrompt(now: number, policy: Pick<TrackerPolicyResponse, 'shiftStart' | 'shiftEnd'> | null, workEnd?: string | null): string | null {
+  if (!policy || workEnd === null) return null;
+  const endLabel = workEnd ?? policy.shiftEnd;
+  const end = parseHHMM(endLabel);
   const start = parseHHMM(policy.shiftStart);
   if (end === null) return null;
-  if (start !== null && end <= start) return null; // overnight shift — can't tell reliably
-  return istMinuteOfDay(now) < end - 30 ? `Punch out before shift end (${policy.shiftEnd})?` : null;
+  const shiftEnd = parseHHMM(policy.shiftEnd);
+  if (start !== null && shiftEnd !== null && shiftEnd <= start) return null; // overnight shift — can't tell reliably
+  if (start !== null && end <= start) return null;
+  const what = workEnd && workEnd !== policy.shiftEnd ? 'your half day ends' : 'shift end';
+  return istMinuteOfDay(now) < end - 30 ? `Punch out before ${what} (${endLabel})?` : null;
 }
 
 export function nextShotLabel(opts: { enabled: boolean; status: EngineStatus; paused: boolean; seconds: number | null }): string | null {

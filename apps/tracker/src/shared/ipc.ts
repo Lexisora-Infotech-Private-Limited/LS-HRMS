@@ -41,6 +41,8 @@ export const commandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('pair.newCode') }),
   z.object({ type: z.literal('pair.cancel') }),
   z.object({ type: z.literal('punchIn') }),
+  /** The "Start your day?" pop-up shown at PC start-up / wake: punch in, or not now. */
+  z.object({ type: z.literal('startPrompt'), action: z.enum(['punchIn', 'dismiss']) }),
   z.object({ type: z.literal('punchOut'), confirmed: z.boolean().optional() }),
   z.object({ type: z.literal('attach') }),
   z.object({ type: z.literal('break.toggle') }),
@@ -110,6 +112,15 @@ export type IdleDialogView = {
   claimsAllowed: boolean;
 };
 
+export type StartPromptView = {
+  title: string;
+  body: string;
+  /** false for biometric (monitor-only) staff: they punch in at the sensor, so only "OK" is offered. */
+  canPunch: boolean;
+  /** Punch in can't go through right now (offline too long / update required). */
+  blocked: string | null;
+};
+
 export type ViewState = {
   view: View;
   tab: TrackerTab;
@@ -147,6 +158,8 @@ export type ViewState = {
   shiftLabel: string;
   workedSec: number;
   worked: string;
+  /** "00:14:07": the big live clock, same format and value as the web portal's punch clock. */
+  workedClock: string;
   breakTime: string;
   /** Deducted idle + an open idle dialog + "I was working" claims waiting for review. */
   idleTime: string;
@@ -156,6 +169,8 @@ export type ViewState = {
   showTaskSearch: boolean;
   activeTask: { id: string; key: string; title: string } | null;
   idle: IdleDialogView | null;
+  /** "Start your day?" pop-up (PC start-up / wake while not punched in). */
+  startPrompt: StartPromptView | null;
   punch: {
     /** Punch in blocked (offline too long / update required / not allowed). */
     blocked: string | null;

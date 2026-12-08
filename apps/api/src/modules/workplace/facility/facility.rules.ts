@@ -48,6 +48,21 @@ export function bookingProblem(
   return null;
 }
 
+/** Weekly offs when the attendance setup has no default shift: Mon–Sat working, Sunday off. */
+export const DEFAULT_WEEKLY_OFF = [0];
+const WEEKDAY = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+/**
+ * Rooms are bookable on working days only: not on the office's weekly off (0 = Sun … 6 = Sat, from
+ * the default shift) and not on a company-wide mandatory holiday. Returns the problem or null.
+ */
+export function closedDayProblem(dateKey: string, weeklyOffDays: number[], holidayName: string | null): string | null {
+  if (holidayName) return `The office is closed on ${dateKey.split('-').reverse().join('-')} (${holidayName})`;
+  const dow = new Date(`${dateKey}T00:00:00Z`).getUTCDay();
+  if (weeklyOffDays.includes(dow)) return `Rooms can’t be booked on ${WEEKDAY[dow]}s — the office is closed`;
+  return null;
+}
+
 /** "11:00 – 12:00" */
 export function timeRange(from: string, to: string): string {
   return `${from} – ${to}`;

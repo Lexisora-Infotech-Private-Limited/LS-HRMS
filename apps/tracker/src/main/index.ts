@@ -12,8 +12,8 @@ import { DesktopShell } from './windows/shell';
  *   single-instance lock → app ready → DesktopShell (windows, tray, notifications)
  *   → TrackerController (engine, encrypted outbox, sync, realtime, powerMonitor, screenshots)
  *
- * `--hidden` (used by the Windows start-up entry) keeps the window in the tray when a device
- * is already paired. Server URL: LEXISORA_SERVER_URL at run time, else (packaged) the live server
+ * `--hidden` (used by the Windows start-up entry): on a paired device the window waits for the first
+ * sync, then opens with the "Start your day?" pop-up (or just the tracker when already punched in). Server URL: LEXISORA_SERVER_URL at run time, else (packaged) the live server
  * from tracker.config.json baked in at build time, else http://localhost:4000; it can also be
  * changed on the sign-in screen.
  */
@@ -119,7 +119,9 @@ function start() {
     registerIpc(c);
     ui.createMain();
     c.init();
+    // Windows start-up on a paired PC: show the tracker once synced ("Start your day?" when not punched in).
     if (!startHidden || !c.paired) c.openMain();
+    else void c.startupLaunch();
     setTimeout(() => ui.warmUp(), 1500);
   });
 }

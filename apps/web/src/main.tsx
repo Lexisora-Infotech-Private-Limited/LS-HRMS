@@ -13,6 +13,11 @@ import { queryClient } from './lib/query';
 import { AuthProvider } from './lib/auth';
 import { ToastProvider } from './lib/toast';
 import { App } from './App';
+import { reloadForNewBuild } from './lib/chunkReload';
+
+window.addEventListener('vite:preloadError', (e) => {
+  if (reloadForNewBuild()) e.preventDefault();
+});
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

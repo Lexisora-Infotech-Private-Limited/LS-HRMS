@@ -1,6 +1,9 @@
-import { useState } from 'react';
+import { useState, type CSSProperties } from 'react';
 import { dayMonthYear, type RoleDto, type RoleMemberDto } from '@lexisora/shared';
-import { Avatar, ConfirmDialog, Pills, StatusTag } from '@/components/ui';
+import { ConfirmDialog, StatusTag } from '@/components/ui';
+import { Icon } from '@/components/icons';
+import { hueOf } from '@/components/premium';
+import { RC_DLG, RcAvatar, RcDlgTitle, RcEmpty } from '@/modules/people/recruit-ui';
 import { DataTable, type Column } from '@/components/table';
 import { FormModal } from '@/components/form';
 import { useAction } from '@/lib/query';
@@ -31,26 +34,27 @@ export function RoleMembers({ roles, roleId, onRoleId }: { roles: RoleDto[]; rol
       key: 'name',
       header: 'Name',
       render: (m) => (
-        <span className="row" style={{ gap: 10, flexWrap: 'nowrap' }}>
-          <Avatar name={m.name} size={28} />
-          <span style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.25 }}>
-            <span>{m.name}</span>
-            <span className="faint" style={{ fontSize: 12 }}>{m.email}</span>
+        <span className="ro-person">
+          <RcAvatar name={m.name} size={34} />
+          <span className="ro-person-text">
+            <b>{m.name}</b>
+            <small>{m.email}</small>
           </span>
         </span>
       ),
     },
-    { key: 'emp', header: 'Emp ID', render: (m) => m.empCode ?? <span className="faint">—</span> },
-    { key: 'dept', header: 'Department', render: (m) => m.department ?? <span className="faint">—</span> },
-    { key: 'since', header: 'Assigned on', render: (m) => <span className="pf-when">{dayMonthYear(m.since)}</span> },
-    { key: 'by', header: 'Assigned by', render: (m) => m.assignedBy ?? <span className="faint">At setup</span> },
+    { key: 'emp', header: 'Emp ID', render: (m) => (m.empCode ? <span className="em-code tnum">{m.empCode}</span> : <span className="faint">—</span>) },
+    { key: 'dept', header: 'Department', render: (m) => (m.department ? <span className="ro-dept" style={{ '--h': hueOf(m.department) } as CSSProperties}><i aria-hidden="true" />{m.department}</span> : <span className="faint">—</span>) },
+    { key: 'since', header: 'Assigned on', render: (m) => <span className="pf-when ro-date"><Icon name="calendar" size={12} />{dayMonthYear(m.since)}</span> },
+    { key: 'by', header: 'Assigned by', render: (m) => (m.assignedBy ? <span className="ro-by"><RcAvatar name={m.assignedBy} size={22} />{m.assignedBy}</span> : <span className="ro-setup"><Icon name="settings" size={12} />At setup</span>) },
     { key: 'status', header: 'Status', render: (m) => <StatusTag status={m.status} /> },
     {
       key: 'act',
       header: '',
       render: (m) =>
         canRemove ? (
-          <button className="btn btn-ghost btn-sm" onClick={() => setRemoving(m)}>
+          <button className="btn btn-ghost btn-sm ro-act ro-act-danger" onClick={() => setRemoving(m)}>
+            <Icon name="logout" size={14} />
             Remove
           </button>
         ) : null,
@@ -60,23 +64,54 @@ export function RoleMembers({ roles, roleId, onRoleId }: { roles: RoleDto[]; rol
   const options = (assignable.data ?? []).filter((u) => u.roleName !== role.name).map((u) => ({ value: u.value, label: u.label }));
 
   return (
-    <div className="stack">
-      <Pills options={roles.map((r) => ({ value: r.id, label: `${r.shortName} · ${r.memberCount}` }))} value={role.id} onChange={onRoleId} />
-      <div className="row-between">
-        <div>
-          <div className="serif" style={{ fontSize: 18 }}>{role.name}</div>
-          <div className="muted" style={{ fontSize: 13 }}>
-            {role.description ?? (role.isSystem ? 'System role' : 'Custom role')} · {role.permissions.length} permissions · {role.memberCount} {role.memberCount === 1 ? 'member' : 'members'}
+    <div className="stack" style={{ gap: 14 }}>
+      <div className="ro-rolepick" role="tablist" aria-label="Role">
+        {roles.map((r) => (
+          <button
+            key={r.id}
+            type="button"
+            role="tab"
+            aria-selected={r.id === role.id}
+            className={`ro-rolechip${r.id === role.id ? ' on' : ''}`}
+            style={{ '--h': hueOf(r.name) } as CSSProperties}
+            onClick={() => onRoleId(r.id)}
+          >
+            <span className="ro-role-tile sm" aria-hidden="true">{r.shortName.slice(0, 1).toUpperCase()}</span>
+            {r.shortName}
+            <span className="ro-rolechip-n tnum">{r.memberCount}</span>
+          </button>
+        ))}
+      </div>
+      <div className="ro-editor-head" style={{ '--h': hueOf(role.name) } as CSSProperties}>
+        <span className="ro-role-tile lg" aria-hidden="true">{role.shortName.split(/[\s/&·]+/).filter(Boolean).map((p) => p[0]).slice(0, 2).join('').toUpperCase()}</span>
+        <div className="ro-editor-text">
+          <div className="ro-editor-name">
+            {role.name}
+            {role.isSystem ? <span className="ro-kind sys"><Icon name="shield" size={12} />System role</span> : <span className="ro-kind"><Icon name="sparkle" size={12} />Custom role</span>}
+          </div>
+          {role.description && <div className="ro-editor-desc">{role.description}</div>}
+          <div className="ro-editor-stats">
+            <span><Icon name="listChecks" size={13} /><b className="tnum">{role.permissions.length}</b> permissions</span>
+            <span><Icon name="users" size={13} /><b className="tnum">{role.memberCount}</b> {role.memberCount === 1 ? 'member' : 'members'}</span>
           </div>
         </div>
-        <button className="btn btn-secondary" onClick={() => setAdding(true)}>Add members</button>
+        <div className="ro-editor-acts">
+          <button className="btn btn-primary ro-add" onClick={() => setAdding(true)}><Icon name="userPlus" size={15} />Add members</button>
+        </div>
       </div>
-      <DataTable columns={columns} rows={members.data} rowKey={(m) => m.userId} loading={members.isLoading} empty={`No one has the ${role.name} role yet.`} />
-      {!canRemove && <div className="faint" style={{ fontSize: 12 }}>Everyone needs a role. To change someone’s role, add them to another role.</div>}
+      {!members.isLoading && members.data && members.data.length === 0 ? (
+        <RcEmpty icon="users" title="No members yet">{`No one has the ${role.name} role yet.`}</RcEmpty>
+      ) : (
+        <div className="rc-table em-table ro-table">
+          <DataTable columns={columns} rows={members.data} rowKey={(m) => m.userId} loading={members.isLoading} empty={`No one has the ${role.name} role yet.`} />
+        </div>
+      )}
+      {!canRemove && <div className="ro-foot"><Icon name="alert" size={14} />Everyone needs a role. To change someone’s role, add them to another role.</div>}
 
       {adding && (
         <FormModal
-          title={`Add members · ${role.name}`}
+          title={<RcDlgTitle icon="userPlus" sub="Each person has one role; adding them here moves them out of their current role">{`Add members · ${role.name}`}</RcDlgTitle>}
+          className={RC_DLG}
           fields={[
             {
               name: 'userIds',

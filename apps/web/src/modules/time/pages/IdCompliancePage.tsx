@@ -1,9 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { IdCheckRow, IdComplianceSummary, IdPendingRow } from '@lexisora/shared';
 import { opts, useLookups } from '@/components/lookups';
 import { DataTable } from '@/components/table';
-import { Check, ErrorBlock, Kpis, Modal, PageHeader, Pills, Seg, Tag } from '@/components/ui';
+import { ErrorBlock, Modal, Seg } from '@/components/ui';
+import { Icon, type IconName } from '@/components/icons';
+import { hueOf } from '@/components/premium';
+import { RC_DLG, RcAvatar, RcDlgTitle, RcHero, RcSeg, type RcTone } from '@/modules/people/recruit-ui';
+import { HrPill, HrSwitch } from './HrKit';
 import { fileUrl, HttpError, patch, post, uploadFile } from '@/lib/api';
 import { useAction } from '@/lib/query';
 import { onRealtime } from '@/lib/socket';
@@ -38,56 +42,63 @@ export default function IdCompliancePage() {
   const rows = (checks.data ?? []).filter((r) => !dept || r.department === dept);
 
   return (
-    <div data-screen-label="ID card compliance" className="stack" style={{ gap: 18 }}>
-      <PageHeader
+    <div data-screen-label="ID card compliance" className="stack rc-page em-page hr-page" style={{ gap: 18 }}>
+      <RcHero
+        icon="idCard"
         title="ID card compliance"
         sub="Security logs whether each employee in the office is wearing their ID card. Photo verification is optional."
         actions={
           <button
-            className="btn btn-primary"
+            className="btn rc-btn-glow"
             onClick={() => {
               setDate(today);
               setChecking(true);
             }}
           >
+            <Icon name="play" size={16} />
             Start today's check
           </button>
         }
+        aside={summary.isError ? undefined : <SummaryKpis s={s} date={date} today={today} onRemind={() => remind.mutate(undefined)} reminding={remind.isPending} />}
       />
+      {summary.isError && <ErrorBlock error={summary.error} retry={() => void summary.refetch()} />}
 
-      <div className="row" style={{ gap: 10 }}>
-        <label htmlFor="idc-date" style={{ fontSize: 13 }}>Day</label>
-        <input id="idc-date" className="input" type="date" value={date} max={today} onChange={(e) => e.target.value && setDate(e.target.value)} style={{ width: 170 }} />
-        {date !== today && <button className="btn btn-ghost btn-sm" onClick={() => setDate(today)}>Today</button>}
+      <div className="rc-toolbar hr-idc-bar">
+        <label className="hr-datebox" htmlFor="idc-date">
+          <Icon name="calendar" size={15} />
+          <span>Day</span>
+          <input id="idc-date" className="input" type="date" value={date} max={today} onChange={(e) => e.target.value && setDate(e.target.value)} />
+        </label>
+        {date !== today && <button className="btn btn-sm hr-row-btn" onClick={() => setDate(today)}>Today</button>}
         {s && !s.checked && s.lastCheckDate && (
-          <span className="faint" style={{ fontSize: 13 }}>
+          <span className="hr-hint">
             No checks logged on {dayKeyLabel(date)} yet ·{' '}
             <button className="btn btn-ghost btn-sm" onClick={() => setDate(s.lastCheckDate!)}>View {dayKeyLabel(s.lastCheckDate)}</button>
           </span>
         )}
       </div>
 
-      {summary.isError ? <ErrorBlock error={summary.error} retry={() => void summary.refetch()} /> : <SummaryKpis s={s} date={date} today={today} onRemind={() => remind.mutate(undefined)} reminding={remind.isPending} />}
-
-      <div className="row-between" style={{ gap: 10 }}>
-        <Pills<Wearing>
+      <div className="rc-toolbar">
+        <RcSeg<Wearing>
+          label="Wearing ID"
           options={[
-            { value: '', label: 'All' },
-            { value: 'yes', label: 'Wearing' },
-            { value: 'no', label: 'Missing' },
+            { value: '', label: 'All', icon: 'users' },
+            { value: 'yes', label: 'Wearing', icon: 'checkCircle' },
+            { value: 'no', label: 'Missing', icon: 'xCircle' },
           ]}
           value={wearing}
           onChange={setWearing}
         />
-        <div className="row" style={{ gap: 8 }}>
+        <div className="row hr-idc-tools" style={{ gap: 8 }}>
           {departments.length > 1 && (
-            <select className="input" aria-label="Department" value={dept} onChange={(e) => setDept(e.target.value)} style={{ width: 180 }}>
+            <select className="input hr-select" aria-label="Department" value={dept} onChange={(e) => setDept(e.target.value)} style={{ width: 180 }}>
               <option value="">All departments</option>
               {departments.map((d) => <option key={d} value={d}>{d}</option>)}
             </select>
           )}
           {!!s?.missing && (
-            <button className="btn btn-secondary btn-sm" disabled={remind.isPending} onClick={() => remind.mutate(undefined)}>
+            <button className="btn btn-sm hr-btn-remind" disabled={remind.isPending} onClick={() => remind.mutate(undefined)}>
+              <Icon name="bell" size={14} />
               {s.remindersSent ? 'Remind again' : 'Send reminders'}
             </button>
           )}
@@ -97,40 +108,58 @@ export default function IdCompliancePage() {
       {checks.isError ? (
         <ErrorBlock error={checks.error} retry={() => void checks.refetch()} />
       ) : (
-        <DataTable
-          loading={checks.isLoading}
-          rows={rows}
-          rowKey={(r) => r.id}
-          empty={date === today ? "No checks logged today. Use “Start today's check” at the entrance." : `No checks logged on ${dayKeyLabel(date)}.`}
-          columns={[
-            { key: 'e', header: 'Employee', render: (r) => r.employeeName },
-            { key: 'd', header: 'Department', render: (r) => r.department ?? '—' },
-            { key: 't', header: 'Checked at', render: (r) => r.checkedAt },
-            {
-              key: 'w',
-              header: 'Wearing ID',
-              render: (r) => <Check checked={r.wearing} label={`${r.employeeName} wearing ID`} onChange={(v) => toggle.mutate({ id: r.id, wearing: v })} disabled={toggle.isPending} />,
-            },
-            {
-              key: 'p',
-              header: 'Photo',
-              render: (r) =>
-                r.photoFileId ? (
-                  <button className="btn btn-ghost btn-sm" style={{ padding: 0 }} onClick={() => setPhoto(r)} title="Open photo">
-                    <Tag>Taken</Tag>
-                  </button>
-                ) : (
-                  <Tag>Skipped</Tag>
+        <div className="rc-table em-table hr-table">
+          <DataTable
+            mobileCards
+            loading={checks.isLoading}
+            rows={rows}
+            rowKey={(r) => r.id}
+            empty={date === today ? "No checks logged today. Use “Start today's check” at the entrance." : `No checks logged on ${dayKeyLabel(date)}.`}
+            columns={[
+              {
+                key: 'e',
+                header: 'Employee',
+                render: (r) => (
+                  <span className="em-person">
+                    <RcAvatar name={r.employeeName} size={36} />
+                    <span className="em-person-text"><b className="hr-name-sm">{r.employeeName}</b></span>
+                  </span>
                 ),
-            },
-            { key: 'l', header: 'Logged by', render: (r) => r.loggedBy },
-          ]}
-        />
+              },
+              { key: 'd', header: 'Department', render: (r) => (r.department ? <span className="em-dept" style={{ '--h': hueOf(r.department) } as CSSProperties}><i aria-hidden="true" />{r.department}</span> : '—') },
+              { key: 't', header: 'Checked at', render: (r) => <span className="hr-chip"><Icon name="clock" size={13} />{r.checkedAt}</span> },
+              {
+                key: 'w',
+                header: 'Wearing ID',
+                render: (r) => (
+                  <span className="hr-wear">
+                    <HrSwitch checked={r.wearing} label={`${r.employeeName} wearing ID`} onChange={(v) => toggle.mutate({ id: r.id, wearing: v })} disabled={toggle.isPending} />
+                    <span className={`em-status ${r.wearing ? 's-active' : 's-deleted'}`}><i aria-hidden="true" />{r.wearing ? 'Wearing' : 'Missing'}</span>
+                  </span>
+                ),
+              },
+              {
+                key: 'p',
+                header: 'Photo',
+                render: (r) =>
+                  r.photoFileId ? (
+                    <button className="hr-photo-btn" onClick={() => setPhoto(r)} title="Open photo">
+                      <Icon name="camera" size={13} />
+                      Taken
+                    </button>
+                  ) : (
+                    <HrPill tone="slate">Skipped</HrPill>
+                  ),
+              },
+              { key: 'l', header: 'Logged by', render: (r) => <span className="em-mgr"><RcAvatar name={r.loggedBy} size={24} />{r.loggedBy}</span> },
+            ]}
+          />
+        </div>
       )}
 
       {checking && <CheckMode onClose={() => setChecking(false)} />}
       {photo && (
-        <Modal title={`${photo.employeeName} · ${photo.checkedAt}`} onClose={() => setPhoto(null)}>
+        <Modal className={RC_DLG} title={<RcDlgTitle icon="camera" sub={photo.wearing ? 'wearing ID' : 'ID missing'}>{`${photo.employeeName} · ${photo.checkedAt}`}</RcDlgTitle>} onClose={() => setPhoto(null)}>
           <img src={fileUrl(photo.photoFileId)} alt={`ID check photo of ${photo.employeeName}`} style={{ width: '100%', maxHeight: 420, objectFit: 'contain', background: 'var(--color-neutral-100)' }} />
           <div className="faint" style={{ fontSize: 12.5, marginTop: 8 }}>Logged by {photo.loggedBy} · {photo.wearing ? 'wearing ID' : 'ID missing'}</div>
         </Modal>
@@ -144,35 +173,47 @@ function SummaryKpis({ s, date, today, onRemind, reminding }: { s: IdComplianceS
   const month = date.slice(0, 7);
   const prev = monthLabel(shiftMonth(month, -1)).split(' ')[0]!.slice(0, 3);
   const delta = s?.deltaPct;
+  const items: { label: string; value: ReactNode; sub?: ReactNode; icon: IconName; tone: RcTone }[] = [
+    { label: isToday ? 'In office today' : `In office · ${dayKeyLabel(date)}`, value: s ? s.inOffice : '—', sub: s ? `of ${s.headcount} employees` : undefined, icon: 'building', tone: 'blue' },
+    { label: 'Wearing ID', value: s ? s.wearing : '—', sub: s ? (s.checked ? `${s.wearingPct}%` : 'No checks yet') : undefined, icon: 'idCard', tone: 'green' },
+    {
+      label: 'Missing',
+      value: s ? s.missing : '—',
+      icon: 'xCircle',
+      tone: 'red',
+      sub: s ? (
+        s.missing ? (
+          s.remindersSent ? (
+            'Reminder sent'
+          ) : (
+            <button className="hr-fig-link" disabled={reminding} onClick={onRemind}>Send reminder</button>
+          )
+        ) : s.unchecked ? (
+          `${s.unchecked} not checked yet`
+        ) : (
+          '—'
+        )
+      ) : undefined,
+    },
+    {
+      label: 'Month compliance',
+      value: s && (s.monthCompliancePct || s.checked) ? `${s.monthCompliancePct}%` : '—',
+      sub: delta != null ? `${delta >= 0 ? '+' : ''}${delta}% vs ${prev}` : s?.prevMonthCompliancePct == null ? `No checks in ${prev}` : undefined,
+      icon: 'trendingUp',
+      tone: 'violet',
+    },
+  ];
   return (
-    <Kpis
-      items={[
-        { label: isToday ? 'In office today' : `In office · ${dayKeyLabel(date)}`, value: s ? s.inOffice : '—', sub: s ? `of ${s.headcount} employees` : undefined },
-        { label: 'Wearing ID', value: s ? s.wearing : '—', sub: s ? (s.checked ? `${s.wearingPct}%` : 'No checks yet') : undefined },
-        {
-          label: 'Missing',
-          value: s ? s.missing : '—',
-          sub: s ? (
-            s.missing ? (
-              s.remindersSent ? (
-                'Reminder sent'
-              ) : (
-                <button className="btn btn-ghost btn-sm" style={{ padding: 0 }} disabled={reminding} onClick={onRemind}>Send reminder</button>
-              )
-            ) : s.unchecked ? (
-              `${s.unchecked} not checked yet`
-            ) : (
-              '—'
-            )
-          ) : undefined,
-        },
-        {
-          label: 'Month compliance',
-          value: s && (s.monthCompliancePct || s.checked) ? `${s.monthCompliancePct}%` : '—',
-          sub: delta != null ? `${delta >= 0 ? '+' : ''}${delta}% vs ${prev}` : s?.prevMonthCompliancePct == null ? `No checks in ${prev}` : undefined,
-        },
-      ]}
-    />
+    <div className="rc-figs">
+      {items.map((k) => (
+        <div key={k.label} className={`rc-fig t-${k.tone}`}>
+          <span className="rc-fig-ic" aria-hidden="true"><Icon name={k.icon} size={15} /></span>
+          <span className="rc-fig-n tnum">{k.value}</span>
+          <span className="rc-fig-l">{k.label}</span>
+          {k.sub != null && <span className="hr-fig-sub">{k.sub}</span>}
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -236,7 +277,8 @@ function CheckMode({ onClose }: { onClose: () => void }) {
 
   return (
     <Modal
-      title="ID card check"
+      className={RC_DLG}
+      title={<RcDlgTitle icon="idCard" sub="Scan or pick an employee, mark the ID, log and move to the next">ID card check</RcDlgTitle>}
       wide
       onClose={onClose}
       actions={
@@ -327,9 +369,9 @@ function CheckMode({ onClose }: { onClose: () => void }) {
           </div>
           {error && <div className="note" role="alert" style={{ borderColor: 'var(--color-danger, #b42318)' }}>{error}</div>}
           {logged.length > 0 && (
-            <div>
+            <div className="hr-logged">
               <div className="time-label">Logged this session</div>
-              {logged.map((l, i) => <div key={i} className="faint" style={{ fontSize: 12.5 }}>{l}</div>)}
+              {logged.map((l, i) => <div key={i} className="hr-logged-it"><Icon name="checkCircle" size={13} />{l}</div>)}
             </div>
           )}
         </div>
@@ -341,21 +383,22 @@ function CheckMode({ onClose }: { onClose: () => void }) {
 
 function PendingList({ rows, loading, busy, onQuick, onPick }: { rows: IdPendingRow[] | undefined; loading: boolean; busy: boolean; onQuick: (r: IdPendingRow, wearing: boolean) => void; onPick: (r: IdPendingRow) => void }) {
   return (
-    <div className="time-idc-pending">
-      <div className="time-label">In office, not yet checked · {rows?.length ?? 0}</div>
+    <div className="time-idc-pending hr-idc-pending">
+      <div className="hr-sub-h"><Icon name="users" size={14} />In office, not yet checked · {rows?.length ?? 0}</div>
       {loading && <div className="faint" style={{ fontSize: 13 }}>Loading…</div>}
       {rows && !rows.length && <div className="faint" style={{ fontSize: 13, padding: '8px 0' }}>Everyone who punched in by biometric has been checked.</div>}
       {rows?.map((r) => (
-        <div key={r.employeeId} className="time-item" style={{ alignItems: 'center' }}>
-          <button className="btn btn-ghost btn-sm" style={{ justifyContent: 'flex-start', textAlign: 'left', padding: 0 }} onClick={() => onPick(r)} title="Open in the form (to add a photo)">
+        <div key={r.employeeId} className="hr-pend">
+          <button className="hr-pend-who" onClick={() => onPick(r)} title="Open in the form (to add a photo)">
+            <RcAvatar name={r.name} size={32} />
             <span>
-              <span style={{ display: 'block' }}>{r.name}</span>
-              <span className="faint" style={{ fontSize: 11.5 }}>{r.department ?? '—'}{r.firstIn ? ` · in ${r.firstIn}` : ''}</span>
+              <span className="hr-pend-name">{r.name}</span>
+              <span className="hr-pend-sub">{r.department ?? '—'}{r.firstIn ? ` · in ${r.firstIn}` : ''}</span>
             </span>
           </button>
           <span className="row" style={{ gap: 4 }}>
-            <button className="btn btn-secondary btn-sm" disabled={busy} onClick={() => onQuick(r, true)} aria-label={`${r.name} wearing ID`}>✓ Wearing</button>
-            <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => onQuick(r, false)} aria-label={`${r.name} ID missing`}>✗ Missing</button>
+            <button className="btn btn-sm hr-btn-approve" disabled={busy} onClick={() => onQuick(r, true)} aria-label={`${r.name} wearing ID`}><Icon name="check" size={13} />Wearing</button>
+            <button className="btn btn-sm hr-btn-reject" disabled={busy} onClick={() => onQuick(r, false)} aria-label={`${r.name} ID missing`}><Icon name="x" size={13} />Missing</button>
           </span>
         </div>
       ))}

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   bookingIcs,
   bookingProblem,
+  closedDayProblem,
   findConflict,
   hostOverlapProblem,
   isPassValidAt,
@@ -119,5 +120,15 @@ describe('booking invite', () => {
     expect(ics).toContain('DTEND:20260930T063000Z');
     expect(ics).toContain('ATTENDEE;CN=Neha Kapoor;ROLE=REQ-PARTICIPANT;RSVP=TRUE:mailto:neha@lexisora.in');
     expect(bookingIcs({ uid: 'b1@lx', method: 'CANCEL', ...iv('11:00', '12:00'), summary: 'x', location: 'y', organizer: { name: 'a', email: 'a@x' }, attendees: [] })).toContain('STATUS:CANCELLED');
+  });
+});
+
+describe('room bookings on non-working days', () => {
+  it('rejects the weekly off and company holidays', () => {
+    expect(closedDayProblem('2026-12-13', [0], null)).toMatch(/Sundays/); // 13 Dec 2026 is a Sunday
+    expect(closedDayProblem('2026-12-12', [0], null)).toBeNull(); // Saturday is a working day by default
+    expect(closedDayProblem('2026-12-12', [0, 6], null)).toMatch(/Saturdays/);
+    expect(closedDayProblem('2026-12-25', [0], 'Christmas')).toMatch(/Christmas/);
+    expect(closedDayProblem('2026-12-14', [0], null)).toBeNull();
   });
 });

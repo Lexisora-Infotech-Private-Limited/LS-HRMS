@@ -52,6 +52,15 @@
   --color-sidebar-rail-strong: #2f74ff;
   --color-sidebar-group: #6fa3ff;
 
+  /* Brand ink: the deep colour of heroes, active chips, table heads and strong text. Derived from the
+     tenant's secondary (sidebar) colour, so a published palette recolours every page; branding.ts sets
+     --brand-ink-base to a darkened secondary when the secondary is too light for white text. */
+  --brand-ink-base: var(--color-sidebar-bg);
+  --brand-ink: color-mix(in srgb, var(--brand-ink-base) 82%, var(--color-accent));
+  --brand-ink-2: var(--brand-ink-base);
+  --brand-ink-3: color-mix(in srgb, var(--brand-ink-base) 80%, #000);
+  --brand-ink-hi: color-mix(in srgb, var(--brand-ink-base) 70%, var(--color-accent));
+
   --font-heading: 'Cormorant Garamond', Georgia, serif;
   --font-heading-weight: 600;
   --font-body: 'Lora', Georgia, serif;
@@ -247,37 +256,63 @@ textarea.input { min-height: 90px; resize: vertical; }
   padding: var(--space-4);
   background: color-mix(in srgb, #0b1530 45%, transparent); backdrop-filter: blur(3px);
 }
+/* Premium dialog (every Modal / FormModal / ConfirmDialog): navy gradient header band with white title,
+   soft body, blue primary button in a tinted footer. Header and footer stick while the body scrolls. */
 .dialog {
   width: min(560px, 100%); max-height: 90vh; overflow: auto;
   display: flex; flex-direction: column; gap: var(--space-3);
-  padding: 0 22px; border-radius: 16px; scrollbar-width: thin;
-  background: var(--color-bg); border: 1px solid var(--color-neutral-200);
-  box-shadow: 0 24px 60px color-mix(in srgb, #0b1530 28%, transparent), 0 2px 6px rgba(15, 23, 42, 0.06);
+  padding: 0 26px; border-radius: 22px; scrollbar-width: thin;
+  background: var(--color-bg); border: 0;
+  box-shadow: 0 40px 90px -20px color-mix(in srgb, var(--brand-ink-3) 55%, transparent), 0 0 0 1px color-mix(in srgb, var(--brand-ink) 8%, transparent);
+  animation: dialog-in .18s ease-out;
 }
+@keyframes dialog-in { from { opacity: 0; transform: translateY(10px) scale(.985); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .dialog { animation: none; } }
 .dialog-wide { width: min(880px, 100%); }
-/* Header sticks to the top while the body scrolls, with a fine rule under it. */
+/* flex-shrink: 0 — the dialog is a scrolling flex column; without it a long form squeezes the header and clips the title. */
 .dialog-head {
-  display: flex; align-items: center; justify-content: space-between; gap: var(--space-3);
-  position: sticky; top: 0; z-index: 2; margin: 0 -22px; padding: 16px 22px 14px;
-  background: linear-gradient(180deg, var(--color-bg), color-mix(in srgb, var(--color-accent) 3%, var(--color-bg)));
-  border-bottom: 1px solid var(--color-neutral-200);
+  display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-shrink: 0;
+  position: sticky; top: 0; z-index: 2; margin: 0 -26px; padding: 18px 26px 16px; border-radius: 22px 22px 0 0;
+  color: #fff;
+  background:
+    radial-gradient(70% 140% at 100% 0, color-mix(in srgb, var(--color-accent-500) 46%, transparent), transparent 60%),
+    radial-gradient(50% 120% at 0 100%, rgba(45, 212, 191, .18), transparent 60%),
+    linear-gradient(135deg, var(--brand-ink), var(--brand-ink-2) 65%, var(--brand-ink-3));
 }
-.dialog-title { font-family: var(--font-heading); font-weight: var(--font-heading-weight); font-size: 22px; display: flex; align-items: center; gap: 10px; }
+.dialog-head + * { margin-top: 8px; }
+.dialog-title { font-family: var(--font-heading); font-weight: var(--font-heading-weight); font-size: 23px; line-height: 1.15; display: flex; align-items: center; gap: 12px; min-width: 0; overflow-wrap: anywhere; }
+/* Whatever a page puts in its title reads on the navy band: icon tiles turn to glass, quiet text turns light.
+   (Scoped to .dialog-head: a few side panels reuse .dialog-title on a light ground.) */
+.dialog-head .dialog-title { color: #fff; }
+.dialog-head .ic-tile, .dialog-head .wk-dlg-ic {
+  flex: none; color: #fff; background: linear-gradient(135deg, rgba(255, 255, 255, .24), rgba(255, 255, 255, .06));
+  border: 1px solid rgba(255, 255, 255, .28); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .3);
+}
+.dialog-head .ic-tile .icon, .dialog-head .wk-dlg-ic .icon { color: #fff; }
+.dialog-head .faint, .dialog-head .muted, .dialog-head small, .dialog-head .kicker { color: rgba(226, 234, 246, .8); }
 .dialog-close {
-  flex: none; width: 32px; height: 32px; display: grid; place-items: center; font-size: 20px; line-height: 1;
-  border: 1px solid var(--color-neutral-200); background: var(--color-bg); cursor: pointer; color: var(--color-neutral-600); border-radius: 50%;
+  flex: none; width: 34px; height: 34px; display: grid; place-items: center; font-size: 20px; line-height: 1;
+  border: 1px solid rgba(255, 255, 255, .28); background: rgba(255, 255, 255, .1); cursor: pointer; color: #fff; border-radius: 50%;
   transition: background-color .15s ease, color .15s ease, transform .15s ease;
 }
-.dialog-close:hover { background: var(--color-danger-100); color: var(--color-danger); border-color: color-mix(in srgb, var(--color-danger) 25%, transparent); transform: rotate(90deg); }
-.dialog-body { font-size: 14px; opacity: 0.85; }
+.dialog-close:hover { background: rgba(239, 68, 68, .85); color: #fff; border-color: transparent; transform: rotate(90deg); }
+.dialog-close:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.dialog-body { font-size: 14px; opacity: 0.9; }
 /* Footer stays in view at the bottom while a long form scrolls. */
 .dialog-actions {
-  display: flex; justify-content: flex-end; gap: var(--space-2); flex-wrap: wrap;
-  position: sticky; bottom: 0; z-index: 2; margin: var(--space-2) -22px 0; padding: 14px 22px 16px;
-  background: color-mix(in srgb, var(--color-neutral-100) 70%, var(--color-bg)); border-top: 1px solid var(--color-neutral-200);
+  display: flex; justify-content: flex-end; gap: var(--space-2); flex-wrap: wrap; flex-shrink: 0;
+  position: sticky; bottom: 0; z-index: 2; margin: 10px -26px 0; padding: 16px 26px 18px;
+  background: linear-gradient(180deg, #f7f9fd, #eef3fb); border-top: 1px solid #e3e9f3;
 }
+.dialog-actions .btn { min-height: 42px; padding: 0 20px; border-radius: 12px; font-weight: 700; }
+.dialog-actions .btn-primary {
+  border: 0; color: #fff; background: linear-gradient(135deg, var(--color-accent-500), var(--color-accent-800));
+  box-shadow: 0 3px 0 var(--color-accent-900), 0 12px 24px -10px color-mix(in srgb, var(--color-accent-600) 80%, transparent);
+}
+.dialog-actions .btn-primary:hover:not(:disabled) { filter: brightness(1.07); transform: translateY(-1px); }
+.dialog-actions .btn-secondary { background: #fff; border: 1px solid #d5deec; }
 /* A dialog without a footer still ends with breathing room. */
-.dialog > :last-child:not(.dialog-actions) { margin-bottom: 20px; }
+.dialog > :last-child:not(.dialog-actions) { margin-bottom: 22px; }
 /* Scrollbars app-wide: thin thumb in the accent blue (scrollbar-color inherits; the sidebar sets its own). */
 :root { scrollbar-color: var(--color-accent-400) transparent; }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
@@ -286,6 +321,10 @@ textarea.input { min-height: 90px; resize: vertical; }
 ::-webkit-scrollbar-thumb:hover { background-color: var(--color-accent-600); }
 @media (max-width: 560px) {
   /* Phones: the buttons stack at full width, the main action on top, so none runs off the dialog. */
+  .dialog { padding: 0 16px; }
+  .dialog-head { margin: 0 -16px; padding: 16px; }
+  .dialog-actions { margin: 10px -16px 0; padding: 14px 16px; }
+  .dialog-title { font-size: 20px; }
   .dialog-actions { flex-direction: column-reverse; align-items: stretch; }
   .dialog-actions .btn { width: 100%; white-space: normal; text-align: center; }
 }

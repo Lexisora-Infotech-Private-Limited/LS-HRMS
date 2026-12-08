@@ -20,6 +20,7 @@ import { FormModal, type FieldDef, type FormValues } from '@/components/form';
 import { Modal } from '@/components/ui';
 import { lookupsFor, peopleApi, peopleKeys } from './api';
 import { WORK_MODE_OPTIONS, todayKey } from './components';
+import { RC_DLG, RcDlgTitle } from './recruit-ui';
 
 /** Days after `d` (YYYY-MM-DD). */
 export const plusDays = (d: string, n: number) => {
@@ -78,7 +79,8 @@ export function ScheduleInterviewModal({ applicationId, onClose }: { application
   ];
   return (
     <FormModal
-      title="Schedule interview"
+      className={RC_DLG}
+      title={<RcDlgTitle icon="calendarPlus" sub="The candidate and the panel get a calendar invite by email">Schedule interview</RcDlgTitle>}
       fields={fields}
       submitLabel="Schedule & email"
       initial={{ applicationId: applicationId ?? d.candidates?.[0]?.value, roundName: nextRound(applicationId ?? d.candidates?.[0]?.value ?? ''), date: plusDays(todayKey(), 1), time: '11:00', mode: 'VIDEO', durationMin: 60, panelistIds: [] }}
@@ -110,7 +112,8 @@ export function OfferModal({ app, onClose }: { app: App; onClose: () => void }) 
   ];
   return (
     <FormModal
-      title={`Offer · ${app.jobTitle}`}
+      className={RC_DLG}
+      title={<RcDlgTitle icon="gift" sub={app.jobTitle}>{app.offer ? 'Edit offer' : 'Make offer'}</RcDlgTitle>}
       fields={fields}
       submitLabel="Save offer"
       initial={{
@@ -154,7 +157,8 @@ export function HireModal({ candidate, app, onClose, onHired }: { candidate: Can
   ];
   return (
     <FormModal
-      title={`Convert ${candidate.fullName} to employee`}
+      className={RC_DLG}
+      title={<RcDlgTitle icon="userPlus" sub={`${candidate.fullName} · ${app.jobTitle}`}>Convert to employee</RcDlgTitle>}
       fields={fields}
       submitLabel="Create employee & send invite"
       initial={{ officialEmail: suggested, workMode: 'OFFICE', joiningDate: app.offer?.joiningDate ?? '' }}
@@ -176,7 +180,8 @@ export function RejectModal({ app, onClose }: { app: App; onClose: () => void })
   const save = useAction(() => peopleApi.moveStage(app.id, 'REJECTED', note.trim() ? `${reason} · ${note.trim()}` : reason), { success: 'Candidate rejected', invalidate: recruitmentInvalidate, onSuccess: onClose });
   return (
     <Modal
-      title={`Reject for ${app.jobTitle}`}
+      className={RC_DLG}
+      title={<RcDlgTitle icon="xCircle" sub={app.jobTitle}>Reject candidate</RcDlgTitle>}
       onClose={onClose}
       actions={
         <>
@@ -206,5 +211,5 @@ export function RejectModal({ app, onClose }: { app: App; onClose: () => void })
 /** Small helper: one-field form modal. */
 export function PromptModal({ title, label, submitLabel, onSubmit, onClose, area, initial }: { title: string; label: string; submitLabel: string; onSubmit: (v: string) => Promise<unknown>; onClose: () => void; area?: boolean; initial?: string }) {
   const fields: FieldDef[] = [{ name: 'v', label, type: area ? 'area' : 'text', span: 2, required: true }];
-  return <FormModal title={title} fields={fields} submitLabel={submitLabel} initial={{ v: initial ?? '' }} onClose={onClose} onSubmit={(v: FormValues) => onSubmit(String(v.v ?? ''))} />;
+  return <FormModal className={RC_DLG} title={<RcDlgTitle icon="pen">{title}</RcDlgTitle>} fields={fields} submitLabel={submitLabel} initial={{ v: initial ?? '' }} onClose={onClose} onSubmit={(v: FormValues) => onSubmit(String(v.v ?? ''))} />;
 }

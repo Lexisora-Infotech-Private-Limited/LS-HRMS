@@ -8,15 +8,16 @@ import {
   GAME_MAX_HINTS,
   GAME_REVEAL_AFTER_SEC,
   isLadderWord,
-  ladderPath,
   oneLetterApart,
+  type GameAnswer,
+  type GameHint,
   type GameKey,
   type GameResult,
   type GameStart,
-  type LadderPuzzle,
+  type LadderBoardView,
   type LeaderboardResponse,
-  type QueensPuzzle,
-  type SudokuPuzzle,
+  type QueensBoardView,
+  type SudokuBoardView,
   type WellnessTile,
 } from '@lexisora/shared';
 import { useToast } from '@/lib/toast';
@@ -30,7 +31,8 @@ import { GAME_THEME, GameArt, GameGlyph, themeVars, type ArtKey } from './gameAr
 import './wellness.css';
 
 type Solve = (solution: unknown, moves: number) => void;
-type Controls = { hintsLeft: number; takeHint: () => boolean; locked: boolean; showSolution: boolean; onSolve: Solve };
+/** Hints come from the server (it holds the solution and counts them); `answer` arrives only once the game is over. */
+type Controls = { hintsLeft: number; requestHint: (state: unknown, selected?: [number, number]) => Promise<GameHint | null>; locked: boolean; answer: GameAnswer | null; onSolve: Solve };
 
 /** Escape key → callback (skipped while `enabled` is false, e.g. when a dialog owns Escape). */
 function useEscape(onEscape: () => void, enabled = true) {
@@ -231,8 +233,8 @@ function GameScreen({ game, onBack, onLeaderboard }: { game: GameKey; onBack: ()
   const info = GAME_INFO[game];
   const start = useQuery({ queryKey: [...hubKeys.wellness, 'start', game], queryFn: () => hubApi.startGame(game), staleTime: Infinity, gcTime: 0, retry: false });
   const [result, setResult] = useState<GameResult | null>(null);
-  const [hintsUsed, setHintsUsed] = useState(0);
-  const hintsRef = useRef(0);
+  const [hintsTaken, setHintsTaken] = useState<number | null>(null);
+  const hintsUsed = hintsTaken ?? start.data?.hintsUsed ?? 0;
   const [busy, setBusy] = useState(false);
   const [confirmReveal, setConfirmReveal] = useState(false);
   const done = result ?? start.data?.result ?? null;
@@ -244,8 +246,9 @@ function GameScreen({ game, onBack, onLeaderboard }: { game: GameKey; onBack: ()
     if (!start.data || busy) return;
     setBusy(true);
     try {
-      const r = await hubApi.completeGame(game, { startToken: start.data.startToken, solution: revealed ? null : solution, hintsUsed: hintsRef.current, moves, revealed });
+      const r = await hubApi.completeGame(game, { startToken: start.data.startToken, solution: revealed ? null : solution, moves, revealed });
       setResult(r);
+      void start.refetch(); // the finished session now carries the answer
       toast(revealed ? 'Solution revealed · 0 pts' : `Solved in ${formatGameClock(r.elapsedSec)} · +${r.points} pts`);
       void qc.invalidateQueries({ queryKey: hubKeys.wellnessToday });
       void qc.invalidateQueries({ queryKey: [...hubKeys.wellness, 'board'] });
@@ -258,14 +261,22 @@ function GameScreen({ game, onBack, onLeaderboard }: { game: GameKey; onBack: ()
 
   const controls: Controls = {
     hintsLeft: GAME_MAX_HINTS - hintsUsed,
-    takeHint: () => {
-      if (hintsRef.current >= GAME_MAX_HINTS || done) return false;
-      hintsRef.current += 1;
-      setHintsUsed(hintsRef.current);
-      return true;
+    requestHint: async (state, selected) => {
+      if (!start.data || hintsUsed >= GAME_MAX_HINTS || done || busy) return null;
+      setBusy(true);
+      try {
+        const h = await hubApi.gameHint(game, { startToken: start.data.startToken, state, selected });
+        setHintsTaken(h.hintsUsed);
+        return h;
+      } catch (e) {
+        toastError(e);
+        return null;
+      } finally {
+        setBusy(false);
+      }
     },
     locked: !!done || busy,
-    showSolution: !!done,
+    answer: done ? (start.data?.answer ?? null) : null,
     onSolve: (solution, moves) => void submit(solution, moves, false),
   };
   const revealIn = GAME_REVEAL_AFTER_SEC - elapsed;
@@ -421,14 +432,15 @@ function RuleNote({ children }: { children: ReactNode }) {
 
 const REGION_COLORS = ['#f4c7a1', '#b9d7f0', '#c9e4b4', '#f2b8c6', '#e0cdf3', '#f7e19c', '#b6e3dd', '#d9d4c7', '#f0a9a0', '#a9c1f0', '#d6eaa0', '#f5cba7'];
 
-function QueensBoard({ p, c }: { p: QueensPuzzle; c: Controls }) {
+function QueensBoard({ p, c }: { p: QueensBoardView; c: Controls }) {
   const n = p.n;
   const empty = () => Array.from({ length: n }, () => Array<number>(n).fill(0));
   const [cells, setCells] = useState<number[][]>(empty);
   const [history, setHistory] = useState<number[][][]>([]);
   const [hinted, setHinted] = useState<Set<string>>(new Set());
   const lastSent = useRef('');
-  const board = c.showSolution ? Array.from({ length: n }, (_, r) => Array.from({ length: n }, (_, col) => (p.solution[r] === col ? 2 : 0))) : cells;
+  const solution = c.answer?.queens;
+  const board = solution ? Array.from({ length: n }, (_, r) => Array.from({ length: n }, (_, col) => (solution[r] === col ? 2 : 0))) : cells;
 
   const conflicts = useMemo(() => {
     const qs: [number, number][] = [];
@@ -465,10 +477,10 @@ function QueensBoard({ p, c }: { p: QueensPuzzle; c: Controls }) {
     next[r]![col] = (next[r]![col]! + 1) % 3; // empty → × → queen → empty
     commit(next);
   };
-  const hint = () => {
-    const r = p.solution.findIndex((col, row) => cells[row]![col] !== 2 || cells[row]!.some((v, x) => v === 2 && x !== col));
-    if (r < 0 || !c.takeHint()) return;
-    const col = p.solution[r]!;
+  const hint = async () => {
+    const h = await c.requestHint(cells);
+    if (h?.game !== 'queens') return;
+    const { row: r, col } = h;
     const next = cells.map((row) => row.map((v) => v));
     for (let x = 0; x < n; x++) if (next[r]![x] === 2) next[r]![x] = 0;
     for (let y = 0; y < n; y++) if (next[y]![col] === 2) next[y]![col] = 0;
@@ -511,20 +523,21 @@ function QueensBoard({ p, c }: { p: QueensPuzzle; c: Controls }) {
         )}
       </div>
       <RuleNote>Tap once to mark ×, twice for a queen. Queens may not touch, even diagonally.</RuleNote>
-      {!c.showSolution && <Toolbar c={c} canUndo={history.length > 0} onUndo={() => { setCells(history[history.length - 1] ?? empty()); setHistory((h) => h.slice(0, -1)); }} onClear={() => commit(empty().map((row, r) => row.map((_, col) => (hinted.has(`${r}:${col}`) ? 2 : 0))))} onHint={hint} />}
+      {!solution && <Toolbar c={c} canUndo={history.length > 0} onUndo={() => { setCells(history[history.length - 1] ?? empty()); setHistory((h) => h.slice(0, -1)); }} onClear={() => commit(empty().map((row, r) => row.map((_, col) => (hinted.has(`${r}:${col}`) ? 2 : 0))))} onHint={() => void hint()} />}
     </div>
   );
 }
 
 // ── Mini Sudoku 6×6 ──────────────────────────────────────────────────────
 
-function SudokuBoard({ p, c }: { p: SudokuPuzzle; c: Controls }) {
+function SudokuBoard({ p, c }: { p: SudokuBoardView; c: Controls }) {
   const [grid, setGrid] = useState<number[][]>(() => p.givens.map((r) => [...r]));
   const [history, setHistory] = useState<number[][][]>([]);
   const [sel, setSel] = useState<[number, number] | null>(null);
   const [hinted, setHinted] = useState<Set<string>>(new Set());
   const lastSent = useRef('');
-  const board = c.showSolution ? p.solution : grid;
+  const solution = c.answer?.sudoku;
+  const board = solution ?? grid;
   const fixed = (r: number, col: number) => p.givens[r]![col] !== 0 || hinted.has(`${r}:${col}`);
 
   const conflicts = useMemo(() => {
@@ -559,16 +572,14 @@ function SudokuBoard({ p, c }: { p: SudokuPuzzle; c: Controls }) {
     setHistory((h) => [...h, grid]);
     setGrid((g) => g.map((row, y) => row.map((x, xi) => (y === r && xi === col ? v : x))));
   };
-  const hint = () => {
-    const wrong = (r: number, col: number) => grid[r]![col] !== p.solution[r]![col];
-    let target: [number, number] | null = sel && !fixed(...sel) && wrong(...sel) ? sel : null;
-    for (let r = 0; r < 6 && !target; r++) for (let col = 0; col < 6 && !target; col++) if (wrong(r, col)) target = [r, col];
-    if (!target || !c.takeHint()) return;
-    const [r, col] = target;
-    setHinted((h) => new Set(h).add(`${r}:${col}`));
-    setHistory((h) => [...h, grid]);
-    setGrid((g) => g.map((row, y) => row.map((x, xi) => (y === r && xi === col ? p.solution[r]![col]! : x))));
-    setSel(target);
+  const hint = async () => {
+    const h = await c.requestHint(grid, sel && !fixed(...sel) ? sel : undefined);
+    if (h?.game !== 'sudoku6') return;
+    const { row: r, col, value } = h;
+    setHinted((s) => new Set(s).add(`${r}:${col}`));
+    setHistory((hs) => [...hs, grid]);
+    setGrid((g) => g.map((row, y) => row.map((x, xi) => (y === r && xi === col ? value : x))));
+    setSel([r, col]);
   };
   const onKey = (e: React.KeyboardEvent) => {
     if (/^[1-6]$/.test(e.key)) put(Number(e.key));
@@ -608,7 +619,7 @@ function SudokuBoard({ p, c }: { p: SudokuPuzzle; c: Controls }) {
           }),
         )}
       </div>
-      {!c.showSolution && (
+      {!solution && (
         <>
           <div className="wp-keypad wg2-keypad">
             {[1, 2, 3, 4, 5, 6].map((d) => <button key={d} className="wg2-key" disabled={c.locked || !sel} onClick={() => put(d)}>{d}</button>)}
@@ -618,7 +629,7 @@ function SudokuBoard({ p, c }: { p: SudokuPuzzle; c: Controls }) {
             </button>
           </div>
           <RuleNote>Fill every row, column and 2×3 box with 1–6. You can type digits and use the arrow keys.</RuleNote>
-          <Toolbar c={c} canUndo={history.length > 0} onUndo={() => { setGrid(history[history.length - 1] ?? p.givens.map((r) => [...r])); setHistory((h) => h.slice(0, -1)); }} onClear={() => { setHistory((h) => [...h, grid]); setGrid(p.givens.map((r, y) => r.map((v, x) => (hinted.has(`${y}:${x}`) ? p.solution[y]![x]! : v)))); }} onHint={hint} />
+          <Toolbar c={c} canUndo={history.length > 0} onUndo={() => { setGrid(history[history.length - 1] ?? p.givens.map((r) => [...r])); setHistory((h) => h.slice(0, -1)); }} onClear={() => { setHistory((h) => [...h, grid]); setGrid(p.givens.map((r, y) => r.map((v, x) => (hinted.has(`${y}:${x}`) ? grid[y]![x]! : v)))); }} onHint={() => void hint()} />
         </>
       )}
     </div>
@@ -627,11 +638,12 @@ function SudokuBoard({ p, c }: { p: SudokuPuzzle; c: Controls }) {
 
 // ── Word ladder ──────────────────────────────────────────────────────────
 
-function LadderBoard({ p, c }: { p: LadderPuzzle; c: Controls }) {
+function LadderBoard({ p, c }: { p: LadderBoardView; c: Controls }) {
   const [words, setWords] = useState<string[]>([p.start]);
   const [draft, setDraft] = useState('');
   const [err, setErr] = useState<string | null>(null);
-  const shown = c.showSolution ? p.example : words;
+  const example = c.answer?.ladder;
+  const shown = example ?? words;
   const last = words[words.length - 1]!;
   const reached = last === p.target;
 
@@ -647,20 +659,14 @@ function LadderBoard({ p, c }: { p: LadderPuzzle; c: Controls }) {
     setWords(next);
     if (word === p.target) c.onSolve(next, next.length - 1);
   };
-  const hint = () => {
-    // From the furthest word that can still reach the target.
-    for (let i = words.length - 1; i >= 0; i--) {
-      const path = ladderPath(words[i]!, p.target);
-      if (path && path.length > 1) {
-        if (!c.takeHint()) return;
-        const base = words.slice(0, i + 1);
-        const next = [...base, path[1]!];
-        setWords(next);
-        setErr(i < words.length - 1 ? `Went back to ${words[i]!.toUpperCase()} — the later words were a dead end` : null);
-        if (path[1] === p.target) c.onSolve(next, next.length - 1);
-        return;
-      }
-    }
+  const hint = async () => {
+    // The server continues from the furthest word that can still reach the target.
+    const h = await c.requestHint(words);
+    if (h?.game !== 'wordladder') return;
+    const next = [...words.slice(0, h.keep), h.word];
+    setWords(next);
+    setErr(h.keep < words.length ? `Went back to ${words[h.keep - 1]!.toUpperCase()} — the later words were a dead end` : null);
+    if (h.word === p.target) c.onSolve(next, next.length - 1);
   };
   const steps = words.length - 1;
 
@@ -669,7 +675,7 @@ function LadderBoard({ p, c }: { p: LadderPuzzle; c: Controls }) {
       <div className="wg2-board-meta">
         <span>
           <GameGlyph game="wordladder" size={14} />
-          {c.showSolution ? <>Par <b>{p.par}</b> moves</> : <><b>{steps}</b> {steps === 1 ? 'move' : 'moves'} · par {p.par}</>}
+          {example ? <>Par <b>{p.par}</b> moves</> : <><b>{steps}</b> {steps === 1 ? 'move' : 'moves'} · par {p.par}</>}
         </span>
         <span className="wg2-ladder-goal">
           {p.start.toUpperCase()} <Icon name="arrowRight" size={12} /> {p.target.toUpperCase()}
@@ -688,7 +694,7 @@ function LadderBoard({ p, c }: { p: LadderPuzzle; c: Controls }) {
             </div>
           );
         })}
-        {!c.showSolution && !reached && (
+        {!example && !reached && (
           <>
             <form onSubmit={(e) => { e.preventDefault(); add(draft); }} className="wg2-ladder-form">
               <input
@@ -721,14 +727,14 @@ function LadderBoard({ p, c }: { p: LadderPuzzle; c: Controls }) {
           </>
         )}
       </div>
-      <RuleNote>{c.showSolution ? `One shortest ladder · ${p.par} moves.` : `Par ${p.par} moves · ${words.length - 1} so far. Every step must be a real word.`}</RuleNote>
-      {!c.showSolution && (
+      <RuleNote>{example ? `One shortest ladder · ${p.par} moves.` : `Par ${p.par} moves · ${words.length - 1} so far. Every step must be a real word.`}</RuleNote>
+      {!example && (
         <Toolbar
           c={c}
           canUndo={words.length > 1}
           onUndo={() => { setWords((w) => (w.length > 1 ? w.slice(0, -1) : w)); setErr(null); }}
           onClear={() => { setWords([p.start]); setErr(null); }}
-          onHint={hint}
+          onHint={() => void hint()}
         />
       )}
     </div>

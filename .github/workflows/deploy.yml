@@ -23,10 +23,10 @@ jobs:
             echo "::error::Configure SERVER_HOST, SERVER_USER, and SERVER_SSH_KEY in Settings > Secrets and variables > Actions."
             exit 1
           fi
-      # The desktop tracker installer CI built (job tracker-windows). deploy.sh publishes it for
-      # My profile -> Devices -> Download for Windows. Never blocks the deploy of the web app / API.
-      - name: Get the tracker installer from CI
-        id: tracker
+      # The desktop tracker installers CI built (jobs tracker-windows, tracker-linux, tracker-mac).
+      # deploy.sh publishes them for My profile -> Devices. Never blocks the deploy of the web app / API.
+      - name: Get the Windows tracker installer from CI
+        id: tracker-win
         continue-on-error: true
         uses: actions/download-artifact@v4
         with:
@@ -34,8 +34,8 @@ jobs:
           path: tracker-release
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Copy the tracker installer to the server
-        if: steps.tracker.outcome == 'success'
+      - name: Copy the Windows tracker installer to the server
+        if: steps.tracker-win.outcome == 'success'
         continue-on-error: true
         uses: appleboy/scp-action@v0.1.7
         with:
@@ -44,6 +44,48 @@ jobs:
           key: ${{ secrets.SERVER_SSH_KEY }}
           source: tracker-release/*
           target: /opt/lexisora-hrms/.tracker-release
+          strip_components: 1
+          rm: true
+      - name: Get the Linux tracker installer from CI
+        id: tracker-linux
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: lexisora-tracker-installer-linux
+          path: tracker-release-linux
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Copy the Linux tracker installer to the server
+        if: steps.tracker-linux.outcome == 'success'
+        continue-on-error: true
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          source: tracker-release-linux/*
+          target: /opt/lexisora-hrms/.tracker-release-linux
+          strip_components: 1
+          rm: true
+      - name: Get the macOS tracker installer from CI
+        id: tracker-mac
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: lexisora-tracker-installer-mac
+          path: tracker-release-mac
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Copy the macOS tracker installer to the server
+        if: steps.tracker-mac.outcome == 'success'
+        continue-on-error: true
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          source: tracker-release-mac/*
+          target: /opt/lexisora-hrms/.tracker-release-mac
           strip_components: 1
           rm: true
       - name: Run deploy.sh on server

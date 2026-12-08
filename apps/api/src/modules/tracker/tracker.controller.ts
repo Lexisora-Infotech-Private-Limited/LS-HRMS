@@ -143,8 +143,9 @@ export class TrackerDeviceController {
   @UseGuards(DeviceOnlyGuard)
   @Post('unpair')
   @HttpCode(200)
-  unpair(@Req() req: Request) {
-    return this.devices.unpairCurrent(deviceIdOf(req)!);
+  unpair(@Req() req: Request, @Body() body?: { awayBreak?: unknown }) {
+    // awayBreak: signed out while punched in → on break until back (the session stays open).
+    return this.devices.unpairCurrent(deviceIdOf(req)!, { awayBreak: body?.awayBreak === true });
   }
 }
 

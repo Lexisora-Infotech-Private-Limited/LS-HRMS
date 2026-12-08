@@ -36,9 +36,9 @@ export class AuthMiddleware implements NestMiddleware {
     }
     const user = await this.prisma.raw.user.findUnique({
       where: { id: p.sub },
-      include: { role: true, employee: { select: { id: true, fullName: true, status: true } } },
+      include: { role: true, employee: { select: { id: true, fullName: true, status: true, deletedAt: true } } },
     });
-    if (!user || user.tenantId !== p.tid || user.status === 'DISABLED' || user.employee?.status === 'EXITED') return next();
+    if (!user || user.tenantId !== p.tid || user.status === 'DISABLED' || user.employee?.status === 'EXITED' || user.employee?.deletedAt) return next();
 
     const ctx: RequestContext = {
       tenantId: user.tenantId,

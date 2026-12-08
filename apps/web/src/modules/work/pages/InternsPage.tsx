@@ -5,7 +5,10 @@ import { useMe } from '@/lib/auth';
 import { useAction } from '@/lib/query';
 import { FormModal } from '@/components/form';
 import { DataTable, type Column } from '@/components/table';
-import { Empty, ErrorBlock, Loading, PageHeader, Tabs, Tag, humanize, type Tone } from '@/components/ui';
+import { ErrorBlock, Loading, Tabs, Tag, humanize, type Tone } from '@/components/ui';
+import { RcEmpty } from '@/modules/people/recruit-ui';
+import { Icon } from '@/components/icons';
+import { HealthPill, Person, StatTiles, WorkHero, type Health } from '@/components/premium';
 import { workApi, workKeys } from '../api';
 import { Drawer } from '../components';
 import '../work.css';
@@ -43,8 +46,8 @@ export default function InternsPage() {
 function NotIntern() {
   return (
     <>
-      <PageHeader title="Intern task sheets" sub="Interns have a separate dashboard with daily task sheets, tracked apart from full-time staff." />
-      <Empty>You have no interns to mentor and no intern task sheet.</Empty>
+      <WorkHero icon="graduation" title="Intern task sheets" sub="Interns have a separate dashboard with daily task sheets, tracked apart from full-time staff." />
+      <RcEmpty icon="graduation" title="Nothing to show here yet.">You have no interns to mentor and no intern task sheet.</RcEmpty>
     </>
   );
 }
@@ -56,37 +59,95 @@ function MentorView({ today, lastSheetDate, canAssign, mentees, canViewAll }: { 
   const sheet = useQuery({ queryKey: [...workKeys.interns, 'sheet', date], queryFn: () => workApi.internSheet({ date }) });
   const assign = useAction((b: unknown) => workApi.assignIntern(b), { success: 'Task assigned · intern notified', invalidate: inv });
   const columns: Column<InternSheetRow>[] = [
-    { key: 'i', header: 'Intern', render: (r) => <div><div>{r.internName}</div><div className="faint" style={{ fontSize: 11.5 }}>{r.empCode}{r.department ? ` · ${r.department}` : ''}</div></div> },
-    { key: 'm', header: 'Mentor', render: (r) => r.mentorName ?? '—' },
-    { key: 't', header: "Today's task", render: (r) => (r.todayTask ? <span>{r.todayTask}{r.todayMore ? <span className="faint"> +{r.todayMore} more</span> : null}</span> : <span className="faint">Not assigned</span>) },
-    { key: 'h', header: 'Hours', num: true, render: (r) => (r.hours ? r.hours : r.tasks.length ? '0' : '—') },
-    { key: 's', header: 'Status', render: (r) => <Tag tone={STATUS_TONE[r.status] ?? 'neutral'}>{r.statusLabel}</Tag> },
-    { key: 'w', header: 'Week score', num: true, render: (r) => (r.weekScore != null ? r.weekScore.toFixed(1) : '—') },
+    { key: 'i', header: 'Intern', render: (r) => <Person name={r.internName} size={34} sub={`${r.empCode}${r.department ? ` · ${r.department}` : ''}`} /> },
+    { key: 'm', header: 'Mentor', render: (r) => <Person name={r.mentorName} size={26} /> },
+    {
+      key: 't',
+      header: "Today's task",
+      render: (r) =>
+        r.todayTask ? (
+          <span className="in-task">
+            <Icon name="listChecks" size={14} />
+            <span>{r.todayTask}</span>
+            {r.todayMore ? <span className="in-more">+{r.todayMore} more</span> : null}
+          </span>
+        ) : (
+          <span className="in-none">Not assigned</span>
+        ),
+    },
+    { key: 'h', header: 'Hours', num: true, render: (r) => <span className="in-hours tnum">{r.hours ? `${r.hours}h` : r.tasks.length ? '0h' : '—'}</span> },
+    { key: 's', header: 'Status', render: (r) => <HealthPill kind={HEALTH[r.status] ?? 'idle'}>{r.statusLabel}</HealthPill> },
+    {
+      key: 'w',
+      header: 'Week score',
+      num: true,
+      render: (r) => (r.weekScore != null ? <span className={`in-score s-${scoreBand(r.weekScore)} tnum`}>{r.weekScore.toFixed(1)}<small>/10</small></span> : <span className="faint">—</span>),
+    },
   ];
+  const rows = sheet.data ?? [];
+  const assigned = rows.filter((r) => r.tasks.length > 0).length;
+  const hours = rows.reduce((s, r) => s + (r.hours || 0), 0);
+  const scored = rows.filter((r) => r.weekScore != null);
+  const avg = scored.length ? scored.reduce((s, r) => s + (r.weekScore ?? 0), 0) / scored.length : null;
+  const fmtDay = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
   return (
-    <>
-      <PageHeader
+    <div className="stack wk-page" style={{ gap: 18 }}>
+      <WorkHero
+        icon="graduation"
         title="Intern task sheets"
         sub="Interns have a separate dashboard with daily task sheets, tracked apart from full-time staff."
-        actions={canAssign ? <button className="btn btn-primary" onClick={() => setAssigning(true)}>Assign task</button> : undefined}
+        actions={
+          canAssign ? (
+            <button className="btn btn-primary" onClick={() => setAssigning(true)}>
+              <Icon name="plus" size={16} />
+              Assign task
+            </button>
+          ) : undefined
+        }
       />
-      <div className="wk-toolbar">
-        <span style={{ fontSize: 13 }}>Day:</span>
-        <input className="input" type="date" value={date} onChange={(e) => e.target.value && setDate(e.target.value)} style={{ width: 'auto' }} />
-        {date !== today && <button className="btn btn-ghost btn-sm" onClick={() => setDate(today)}>Today</button>}
-        {date === today && lastSheetDate && (
-          <button className="btn btn-ghost btn-sm" onClick={() => setDate(lastSheetDate)} title="No tasks assigned for today yet">
-            Last sheet · {new Date(`${lastSheetDate}T00:00:00Z`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' })}
-          </button>
+      <StatTiles
+        items={[
+          { label: canViewAll ? 'Interns' : 'Your mentees', value: rows.length, icon: 'users', tone: 'blue', sub: sheet.isLoading ? 'Loading…' : `${assigned} with tasks on this day` },
+          { label: 'Tasks for the day', value: rows.reduce((s, r) => s + r.tasks.length, 0), icon: 'listChecks', tone: 'violet', sub: fmtDay(date) },
+          { label: 'Hours logged', value: `${Math.round(hours * 10) / 10}h`, icon: 'clock', tone: 'green', sub: 'Reported by interns' },
+          { label: 'Avg week score', value: avg != null ? avg.toFixed(1) : '—', icon: 'star', tone: 'amber', sub: scored.length ? `${scored.length} scored this week` : 'Not scored yet' },
+        ]}
+      />
+      <div className="pcard wk-list-card">
+        <div className="in-daybar">
+          <div className="in-daypick">
+            <button className="in-day-nav" aria-label="Previous day" onClick={() => setDate(shiftDay(date, -1))}><Icon name="arrowLeft" size={15} /></button>
+            <label className="in-day">
+              <Icon name="calendar" size={15} />
+              <input type="date" value={date} onChange={(e) => e.target.value && setDate(e.target.value)} aria-label="Day" />
+            </label>
+            <button className="in-day-nav" aria-label="Next day" onClick={() => setDate(shiftDay(date, 1))}><Icon name="arrowRight" size={15} /></button>
+          </div>
+          {date !== today && (
+            <button className="in-chip" onClick={() => setDate(today)}>
+              <Icon name="sun" size={13} />
+              Today
+            </button>
+          )}
+          {date === today && lastSheetDate && (
+            <button className="in-chip" onClick={() => setDate(lastSheetDate)} title="No tasks assigned for today yet">
+              <Icon name="history" size={13} />
+              Last sheet · {fmtDay(lastSheetDate)}
+            </button>
+          )}
+          <span className="in-hint">
+            <Icon name="eye" size={14} />
+            {canViewAll ? 'All interns' : 'Your mentees'} · open a row for the week sheet and scoring
+          </span>
+        </div>
+        {sheet.error ? (
+          <ErrorBlock error={sheet.error} retry={() => void sheet.refetch()} />
+        ) : (
+          <div className="ptable wk-ptable">
+            <DataTable columns={columns} rows={sheet.data} loading={sheet.isLoading} rowKey={(r) => r.internEmployeeId} onRowClick={(r) => setOpenIntern(r.internEmployeeId)} empty="No interns assigned to you." />
+          </div>
         )}
-        <span className="spacer" />
-        <span className="faint" style={{ fontSize: 12.5 }}>{canViewAll ? 'All interns' : 'Your mentees'} · open a row for the week sheet and scoring</span>
       </div>
-      {sheet.error ? (
-        <ErrorBlock error={sheet.error} retry={() => void sheet.refetch()} />
-      ) : (
-        <DataTable columns={columns} rows={sheet.data} loading={sheet.isLoading} rowKey={(r) => r.internEmployeeId} onRowClick={(r) => setOpenIntern(r.internEmployeeId)} empty="No interns assigned to you." />
-      )}
       {assigning && (
         <FormModal
           title="Assign intern task"
@@ -103,9 +164,13 @@ function MentorView({ today, lastSheetDate, canAssign, mentees, canViewAll }: { 
         />
       )}
       {openIntern && <WeekDrawer internId={openIntern} startDate={date} onClose={() => setOpenIntern(null)} />}
-    </>
+    </div>
   );
 }
+
+const HEALTH: Record<string, Health> = { DONE: 'good', IN_PROGRESS: 'done', ASSIGNED: 'warn', NOT_DONE: 'bad', NOT_ASSIGNED: 'idle' };
+const scoreBand = (s: number) => (s >= 8 ? 'hi' : s >= 5 ? 'mid' : 'lo');
+const shiftDay = (d: string, n: number) => new Date(new Date(`${d}T00:00:00Z`).getTime() + n * 86400000).toISOString().slice(0, 10);
 
 /** The intern's own dashboard section: today's tasks + this week. */
 function MySheet({ today, lastSheetDate }: { today: string; lastSheetDate: string | null }) {
@@ -115,13 +180,18 @@ function MySheet({ today, lastSheetDate }: { today: string; lastSheetDate: strin
   const me = myId ? sheet.data?.find((r) => r.internEmployeeId === myId) : undefined;
   return (
     <>
-      <PageHeader title="My task sheet" sub="Your daily tasks from your mentor. Update status and hours as you go; your mentor scores the week." />
+      <WorkHero
+        icon="listChecks"
+        title="My task sheet"
+        sub="Your daily tasks from your mentor. Update status and hours as you go; your mentor scores the week."
+        kicker={<><Icon name="graduation" size={13} />Internship</>}
+      />
       {sheet.isLoading ? (
         <Loading />
       ) : sheet.error ? (
         <ErrorBlock error={sheet.error} />
       ) : !me ? (
-        <Empty>No task sheet found.</Empty>
+        <RcEmpty icon="listChecks" title="No task sheet found.">Your mentor hasn't assigned tasks yet. They appear here as soon as they do.</RcEmpty>
       ) : (
         <WeekView internId={me.internEmployeeId} startDate={lastSheetDate ?? today} />
       )}
@@ -156,25 +226,31 @@ function WeekView({ internId, startDate }: { internId: string; startDate: string
   const w = q.data;
   return (
     <div className="stack" style={{ gap: 14 }}>
-      <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
-        <div>
-          <h3 className="serif" style={{ margin: 0, fontSize: 22 }}>{w.intern.name}</h3>
-          <div className="faint" style={{ fontSize: 12.5 }}>{w.intern.empCode}{w.intern.department ? ` · ${w.intern.department}` : ''} · Mentor {w.intern.mentorName ?? '—'}</div>
-        </div>
-        <div className="row" style={{ gap: 4 }}>
-          <button className="btn btn-ghost btn-sm" onClick={() => setWeek(shiftWeek(week, -1))}>← Prev</button>
-          <span style={{ fontSize: 13 }}>Week of {new Date(`${w.weekStart}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' })}</span>
-          <button className="btn btn-ghost btn-sm" onClick={() => setWeek(shiftWeek(week, 1))}>Next →</button>
+      <div className="in-week-head">
+        <Person name={w.intern.name} size={46} sub={`${w.intern.empCode}${w.intern.department ? ` · ${w.intern.department}` : ''} · Mentor ${w.intern.mentorName ?? '—'}`} />
+        <div className="in-daypick">
+          <button className="in-day-nav" aria-label="Previous week" onClick={() => setWeek(shiftWeek(week, -1))}><Icon name="arrowLeft" size={15} /></button>
+          <span className="in-day in-week-label">
+            <Icon name="calendar" size={15} />
+            Week of {new Date(`${w.weekStart}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' })}
+          </span>
+          <button className="in-day-nav" aria-label="Next week" onClick={() => setWeek(shiftWeek(week, 1))}><Icon name="arrowRight" size={15} /></button>
         </div>
       </div>
-      <div className="kpis">
-        <div className="kpi"><div className="kpi-label">Hours</div><div className="kpi-value">{w.totals.hours}</div></div>
-        <div className="kpi"><div className="kpi-label">Tasks done</div><div className="kpi-value">{w.totals.done} / {w.totals.total}</div></div>
-        <div className="kpi"><div className="kpi-label">Week score</div><div className="kpi-value">{w.effectiveScore != null ? w.effectiveScore.toFixed(1) : '—'}</div><div className="kpi-sub">{w.weekScore ? `Scored by ${w.weekScore.scoredBy ?? 'mentor'}` : w.totals.avgTaskScore != null ? 'Average of task scores' : 'Not scored yet'}</div></div>
-      </div>
+      <StatTiles
+        items={[
+          { label: 'Hours', value: `${w.totals.hours}h`, icon: 'clock', tone: 'blue' },
+          { label: 'Tasks done', value: `${w.totals.done} / ${w.totals.total}`, icon: 'checkCircle', tone: 'green' },
+          { label: 'Week score', value: w.effectiveScore != null ? w.effectiveScore.toFixed(1) : '—', icon: 'star', tone: 'amber', sub: w.weekScore ? `Scored by ${w.weekScore.scoredBy ?? 'mentor'}` : w.totals.avgTaskScore != null ? 'Average of task scores' : 'Not scored yet' },
+        ]}
+      />
       {w.days.map((d) => (
-        <div key={d.date}>
-          <div className="wk-section-title">{d.label}</div>
+        <div key={d.date} className="in-dayblock">
+          <div className="in-day-title">
+            <Icon name="calendar" size={13} />
+            {d.label}
+            <span className="wk-count">{d.tasks.length}</span>
+          </div>
           {d.tasks.length ? d.tasks.map((t) => <TaskRow key={t.id} t={t} w={w} />) : <div className="faint" style={{ fontSize: 13 }}>No tasks.</div>}
         </div>
       ))}
@@ -199,7 +275,7 @@ function TaskRow({ t, w }: { t: InternTaskRow; w: InternWeek }) {
   const carry = useAction(() => workApi.carryOver(t.id), { success: 'Carried over to the next working day', invalidate: inv });
   const scoreable = t.status === 'DONE' || t.status === 'NOT_DONE';
   return (
-    <div className="list-row" style={{ flexDirection: 'column', gap: 6 }}>
+    <div className="list-row in-taskrow" style={{ flexDirection: 'column', gap: 6 }}>
       <div className="row-between" style={{ gap: 8 }}>
         <span>{t.title}{t.linkedTaskKey && <span className="faint"> · {t.linkedTaskKey}</span>}{t.carriedFromId && <span className="faint"> · carried over</span>}</span>
         <Tag tone={STATUS_TONE[t.status] ?? 'neutral'}>{TASK_LABEL[t.status] ?? humanize(t.status)}</Tag>

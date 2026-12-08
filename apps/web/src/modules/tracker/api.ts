@@ -17,7 +17,7 @@ import type {
 } from '@lexisora/shared';
 import { get, patch, post } from '@/lib/api';
 
-/** GET /tracker/releases/latest — the published Windows installer (deploy\publish-tracker.ps1). */
+/** GET /tracker/releases/:platform/latest — the published installer for that platform (deploy\publish-tracker.ps1 -Platform ...). */
 export type TrackerRelease = {
   version: string;
   downloadUrl: string;
@@ -28,12 +28,13 @@ export type TrackerRelease = {
   mandatory: boolean;
   publishedAt: string | null;
 };
+export type TrackerPlatform = 'win' | 'linux' | 'mac';
 /** Same-origin link (nginx proxies /api), so it works from whatever address the portal was opened on. */
-export const TRACKER_DOWNLOAD_PATH = '/api/v1/tracker/releases/download';
+export const trackerDownloadPath = (platform: TrackerPlatform) => `/api/v1/tracker/releases/${platform}/download`;
 
 /** Tracker domain API client (web side). Query keys all start with 'tracker'. */
 export const trackerApi = {
-  latestRelease: () => get<TrackerRelease>('/tracker/releases/latest'),
+  latestRelease: (platform: TrackerPlatform) => get<TrackerRelease>(`/tracker/releases/${platform}/latest`),
   myDevices: () => get<MyDevicesResponse>('/devices/me'),
   employeeDevices: (employeeId: string) => get<EmployeeDevicesResponse>(`/devices/employee/${employeeId}`),
   adminDevices: (q: Partial<DevicesQuery>) => get<DevicesAdminResponse>('/devices', q as Record<string, unknown>),
@@ -57,7 +58,7 @@ export const trackerApi = {
 
 export const trackerKeys = {
   myDevices: ['tracker', 'devices', 'me'] as const,
-  release: ['tracker', 'release'] as const,
+  release: (platform: TrackerPlatform) => ['tracker', 'release', platform] as const,
   employeeDevices: (id: string) => ['tracker', 'devices', 'employee', id] as const,
   admin: ['tracker', 'devices', 'admin'] as const,
   claims: ['tracker', 'idle-claims'] as const,

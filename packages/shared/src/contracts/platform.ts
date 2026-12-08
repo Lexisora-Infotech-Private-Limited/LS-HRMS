@@ -294,6 +294,9 @@ export type AlertDto = {
   createdAt: string;
   when?: string;
 };
+/** GET /notifications?before=<cursor>&limit= — newest first; pass `nextCursor` back as `before` for the next page. */
+export const alertsQuery = z.object({ before: z.string().max(100).optional(), limit: z.coerce.number().int().min(1).max(100).default(50) });
+export type AlertPage = { items: AlertDto[]; nextCursor: string | null };
 
 // ── Global search (core /search, rendered by the platform header component) ──
 
@@ -610,8 +613,29 @@ export function slugOfDomain(domain: string): string | null {
 /** Workspace names nobody may claim. */
 export const RESERVED_SLUGS = ['www', 'api', 'app', 'admin', 'console', 'mail', 'smtp', 'support', 'status', 'help', 'docs', 'billing', 'edge', 'static', 'cdn'];
 
+/**
+ * Font pairings for the whole app (heading + body). "Lexisora classic" is the built-in pair and
+ * the default; a tenant on it stores no font (null).
+ */
+export const DEFAULT_FONT_KEY = 'classic';
+export const FONT_PAIRS: { key: string; name: string; tagline: string; heading: string; body: string; headingStack: string; bodyStack: string }[] = [
+  { key: 'classic', name: 'Lexisora classic', tagline: 'Elegant serif, editorial feel', heading: 'Cormorant Garamond', body: 'Lora', headingStack: "'Cormorant Garamond', Georgia, serif", bodyStack: "'Lora', Georgia, serif" },
+  { key: 'modern', name: 'Modern', tagline: 'Geometric and confident', heading: 'Poppins', body: 'Inter', headingStack: "'Poppins', 'Segoe UI', sans-serif", bodyStack: "'Inter', 'Segoe UI', sans-serif" },
+  { key: 'clean', name: 'Clean', tagline: 'Neutral UI sans, very readable', heading: 'Inter', body: 'Inter', headingStack: "'Inter', 'Segoe UI', sans-serif", bodyStack: "'Inter', 'Segoe UI', sans-serif" },
+  { key: 'editorial', name: 'Editorial', tagline: 'High-contrast display serif', heading: 'Playfair Display', body: 'Lato', headingStack: "'Playfair Display', Georgia, serif", bodyStack: "'Lato', 'Segoe UI', sans-serif" },
+  { key: 'corporate', name: 'Corporate', tagline: 'Strong headings, friendly text', heading: 'Montserrat', body: 'Open Sans', headingStack: "'Montserrat', 'Segoe UI', sans-serif", bodyStack: "'Open Sans', 'Segoe UI', sans-serif" },
+  { key: 'friendly', name: 'Friendly', tagline: 'Soft, rounded and warm', heading: 'Nunito', body: 'Nunito', headingStack: "'Nunito', 'Segoe UI', sans-serif", bodyStack: "'Nunito', 'Segoe UI', sans-serif" },
+  { key: 'humanist', name: 'Humanist', tagline: 'Elegant light headings', heading: 'Raleway', body: 'Roboto', headingStack: "'Raleway', 'Segoe UI', sans-serif", bodyStack: "'Roboto', 'Segoe UI', sans-serif" },
+  { key: 'bookish', name: 'Bookish', tagline: 'Sturdy serif, long-form reading', heading: 'Merriweather', body: 'Open Sans', headingStack: "'Merriweather', Georgia, serif", bodyStack: "'Open Sans', 'Segoe UI', sans-serif" },
+];
+export const fontPairOf = (key: string | null | undefined) => FONT_PAIRS.find((f) => f.key === key) ?? FONT_PAIRS[0]!;
+
 export const publishBrandingSchema = z.object({
   presetKey: z.string().nullish(),
+  fontKey: z
+    .string()
+    .nullish()
+    .refine((k) => !k || FONT_PAIRS.some((f) => f.key === k), 'Unknown font'),
   primaryHex: z.string().regex(HEX_RE, 'Use a colour like #c62828'),
   secondaryHex: z.string().regex(HEX_RE, 'Use a colour like #1c1c1c'),
   logoFileId: z.string().nullish(),
@@ -644,7 +668,7 @@ export function brandContrastWarnings(primaryHex: string, secondaryHex: string, 
 }
 
 /** A tenant's saved colour palette (Branding → Brand palette). */
-export type BrandPalette = { id: string; name: string; primary: string; secondary: string; isDefault: boolean };
+export type BrandPalette = { id: string; name: string; primary: string; secondary: string; isDefault: boolean; tagline?: string };
 export const brandPaletteSchema = z.object({
   name: z.string().trim().min(1, 'Give the palette a name').max(40),
   primary: z.string().trim().regex(/^#[0-9a-fA-F]{6}$/, 'Use a colour like #c62828'),
@@ -653,17 +677,41 @@ export const brandPaletteSchema = z.object({
 export type BrandPaletteInput = z.infer<typeof brandPaletteSchema>;
 export const brandPalettePatchSchema = brandPaletteSchema.partial();
 export type BrandPalettePatch = z.infer<typeof brandPalettePatchSchema>;
-/** Starting palettes for a workspace (generic names; the tenant renames, adds and picks its default). */
-export const STARTER_PALETTES: { id: string; name: string; primary: string; secondary: string }[] = [
-  { id: 'default-gold-ink', name: 'Gold & ink', primary: '#b68235', secondary: '#2d2b2b' },
+/**
+ * The built-in brand palettes (fixed: not editable or deletable). "Lexisora original" (cobalt
+ * buttons, royal navy sidebar, white background) is always the default; any other look is picked
+ * from this list or made with the Custom colours.
+ */
+export const ORIGINAL_PALETTE_ID = 'lexisora-original';
+export const FIXED_PALETTES: { id: string; name: string; primary: string; secondary: string; tagline: string }[] = [
+  { id: ORIGINAL_PALETTE_ID, name: 'Lexisora original', primary: '#0047ab', secondary: '#061533', tagline: 'Cobalt & royal navy' },
+  { id: 'gold-ink', name: 'Gold & ink', primary: '#9a6a24', secondary: '#2a2724', tagline: 'Warm brass on charcoal' },
+  { id: 'emerald-forest', name: 'Emerald & forest', primary: '#047857', secondary: '#0b2e24', tagline: 'Fresh green on deep forest' },
+  { id: 'plum-midnight', name: 'Plum & midnight', primary: '#6d28d9', secondary: '#1e1240', tagline: 'Royal violet on midnight' },
+  { id: 'ocean-deep', name: 'Ocean & deep sea', primary: '#0e7490', secondary: '#082f3a', tagline: 'Calm teal on deep sea' },
+  { id: 'rose-wine', name: 'Rose & wine', primary: '#be185d', secondary: '#3b0a24', tagline: 'Bold rose on wine' },
+];
+/** The colours every tenant is created with; they show the built-in (original) theme. */
+export const STOCK_BRAND = { primary: '#b68235', secondary: '#2d2b2b' } as const;
+/** Older palettes, kept only to name published themes in the history. */
+export const LEGACY_PALETTES: { id: string; name: string; primary: string; secondary: string }[] = [
   { id: 'lexisora-pink-blue', name: 'Pink & blue', primary: '#d6457a', secondary: '#2f5fb3' },
   { id: 'acme-red-black', name: 'Red & black', primary: '#c62828', secondary: '#1c1c1c' },
 ];
+/** Stock colours count as the original theme. */
+export function isOriginalBrand(primary: string, secondary: string): boolean {
+  const p = primary.toLowerCase();
+  const s = secondary.toLowerCase();
+  const o = FIXED_PALETTES[0]!;
+  return (p === o.primary && s === o.secondary) || (p === STOCK_BRAND.primary && s === STOCK_BRAND.secondary);
+}
 
 export type BrandingDto = {
   presetKey: string | null;
   primaryHex: string;
   secondaryHex: string;
+  /** Font pairing key (FONT_PAIRS); always set, "classic" when none was chosen. */
+  fontKey: string;
   logoFileId: string | null;
   logoUrl: string | null;
   productName: string | null;
@@ -674,7 +722,7 @@ export type BrandingDto = {
   publishedByName: string | null;
   locked: boolean;
   planCode: PlanCode;
-  versions: { id: string; version: number; status: string; presetKey: string | null; primaryHex: string; secondaryHex: string; productName: string | null; domain: string; publishedAt: string; publishedByName: string | null; paletteName?: string | null }[];
+  versions: { id: string; version: number; status: string; presetKey: string | null; primaryHex: string; secondaryHex: string; fontKey: string; productName: string | null; domain: string; publishedAt: string; publishedByName: string | null; paletteName?: string | null }[];
   /** The workspace's saved palettes, default first. */
   palettes: BrandPalette[];
 };

@@ -12,6 +12,8 @@ import {
   formatDate,
   formatShareCode,
   formatSortCode,
+  maskAadhaar,
+  maskBankAccount,
   normaliseShareCode,
   type OnboardingDto,
   type OnboardingListRow,
@@ -77,7 +79,7 @@ export default function OnboardingPage() {
           ) : undefined
         }
       />
-      {view === 'joiners' && hr ? <HrOnboardings initialEmployee={sp.get('employee')} /> : <JoinerFlow />}
+      {view === 'joiners' && hr ? <HrOnboardings initialEmployee={sp.get('employee')} initialTab={hrTabParam(sp.get('tab'))} /> : <JoinerFlow />}
     </div>
   );
 }
@@ -273,17 +275,17 @@ function StepSummary({ ob, step }: { ob: OnboardingDto; step: OnboardingStepDto 
     lines.push('Each document shows its HR verification status on the left.');
   } else if (step.key === 'bank' && (d.sortCode || d.starterStatement)) {
     // UK tenant
-    if (d.last4) lines.push(`Account ••••${d.last4}${d.sortCode ? ` · sort code ${formatSortCode(d.sortCode)}` : ''}`);
+    if (d.last4) lines.push(`Account ${maskBankAccount(String(d.last4))}${d.sortCode ? ` · sort code ${formatSortCode(d.sortCode)}` : ''}`);
     if (d.niLast4) lines.push(`National Insurance number •• •• ${d.niLast4}`);
     if (d.starterStatement) lines.push(`Starter checklist: statement ${d.starterStatement}`);
     if (d.taxCode) lines.push(`Starting tax code ${d.taxCode}${d.taxBasis === 'NON_CUMULATIVE' ? ' (Month 1 basis)' : ''}`);
     lines.push(ob.bankVerified ? 'Verified by HR' : 'Awaiting HR verification');
   } else if (step.key === 'docs') {
     if (d.pan) lines.push(`PAN ${d.pan}`);
-    if (d.aadhaarLast4) lines.push(`Aadhaar XXXX XXXX ${d.aadhaarLast4}`);
+    if (d.aadhaarLast4) lines.push(`Aadhaar ${maskAadhaar(String(d.aadhaarLast4))}`);
     lines.push('Each document shows its HR verification status on the left.');
   } else if (step.key === 'bank') {
-    if (d.last4) lines.push(`Account XXXX${d.last4}${d.bank ? ` · ${d.bank}` : ''}`);
+    if (d.last4) lines.push(`Account ${maskBankAccount(String(d.last4))}${d.bank ? ` · ${d.bank}` : ''}`);
     if (d.ifsc) lines.push(`IFSC ${d.ifsc}`);
     lines.push(`Tax regime: ${d.taxRegime === 'OLD' ? 'Old' : 'New'}`);
     lines.push(ob.bankVerified ? 'Verified by HR' : 'Awaiting HR verification');
@@ -875,9 +877,17 @@ function KitStep({ ob, onDone }: { ob: OnboardingDto; onDone: (d: OnboardingDto)
 // ── HR ────────────────────────────────────────────────────────────────────
 
 type HrTab = 'all' | 'IN_PROGRESS' | 'SUBMITTED' | 'COMPLETED' | 'queue';
+const HR_TABS: readonly string[] = ['all', 'IN_PROGRESS', 'SUBMITTED', 'COMPLETED', 'queue'];
 
-function HrOnboardings({ initialEmployee }: { initialEmployee: string | null }) {
-  const [tab, setTab] = useState<HrTab>('all');
+/** `?tab=` deep links (dashboard / notifications); `verification` is an alias of the verification queue. */
+function hrTabParam(t: string | null): HrTab {
+  if (t === 'verification') return 'queue';
+  return t && HR_TABS.includes(t) ? (t as HrTab) : 'all';
+}
+
+function HrOnboardings({ initialEmployee, initialTab = 'all' }: { initialEmployee: string | null; initialTab?: HrTab }) {
+  const [tab, setTab] = useState<HrTab>(initialTab);
+  useEffect(() => setTab(initialTab), [initialTab]); // a new deep link while the page is open
   const [open, setOpen] = useState<string | null>(initialEmployee);
   const list = useQuery({ queryKey: peopleKeys.onboardingList, queryFn: () => peopleApi.onboardings() });
   const queue = useQuery({ queryKey: peopleKeys.queue, queryFn: () => peopleApi.queue() });
@@ -901,7 +911,6 @@ function HrOnboardings({ initialEmployee }: { initialEmployee: string | null }) 
     { key: 'd', header: 'Docs to verify', num: true, render: (r) => (r.docsPending ? <span className="pp-badge">{r.docsPending}</span> : '—') },
     { key: 'b', header: 'Bank', render: (r) => r.bank },
     { key: 's', header: 'Status', render: (r) => <Tag tone={statusTone(r.status)}>{r.statusLabel}</Tag> },
-    { key: 'go', header: '', width: '40px', render: () => <span className="wk-row-go" aria-hidden="true"><Icon name="chevronRight" size={16} /></span> },
   ];
   const qcols: Column<QueueRow>[] = [
     { key: 'e', header: 'Employee', render: (r) => <Person name={r.employee} sub={r.empCode} size={32} /> },

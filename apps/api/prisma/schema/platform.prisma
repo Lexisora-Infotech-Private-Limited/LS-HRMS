@@ -224,6 +224,7 @@ model BrandingVersion {
   presetKey       String?
   primaryHex      String
   secondaryHex    String
+  fontKey         String?
   logoFileId      String?
   productName     String?
   domain          String

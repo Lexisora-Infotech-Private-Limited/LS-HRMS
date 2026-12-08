@@ -2,6 +2,7 @@ import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import type { PayrollItem, PayrollRun } from '@prisma/client';
 import {
   PAYROLL_ITEM_STATUS_LABEL,
+  formatDate,
   formatINR,
   type AdjustmentInput,
   type AdjustmentRow,
@@ -228,6 +229,20 @@ export class PayrollService implements OnModuleInit {
     const noUk = isUk ? rows.filter((r) => r.errors.some((x) => x.startsWith('UK payroll details missing'))).length : 0;
     if (noUk) out.push({ key: 'uk-profile', text: `${noUk} ${noUk === 1 ? 'employee needs' : 'employees need'} a tax code and NI category`, tone: 'danger' });
     if (noSalary) out.push({ key: 'salary', text: `${noSalary} ${noSalary === 1 ? 'employee' : 'employees'} without salary structure`, tone: 'danger' });
+    // Not in the run: joiners still in onboarding (with a salary, joined by period end) …
+    const onboarding = await this.prisma.employee.findMany({
+      where: { status: 'ONBOARDING', joiningDate: { lte: dd(b.end) }, leavepaySalaries: { some: { status: { not: 'CANCELLED' }, effectiveFrom: { lte: dd(b.end) } } } },
+      select: { fullName: true },
+      orderBy: { fullName: 'asc' },
+    });
+    if (onboarding.length) {
+      const names = onboarding.map((e) => e.fullName);
+      const who = names.length > 5 ? `${names.slice(0, 5).join(', ')} and ${names.length - 5} more` : names.join(', ');
+      out.push({ key: 'onboarding', text: `${who} ${names.length === 1 ? 'is' : 'are'} still in onboarding — finish onboarding to include them in payroll`, tone: 'outline' });
+    }
+    // … and notice-period exits whose last working day is before this period (excluded by the engine).
+    const staleExits = await this.prisma.employee.findMany({ where: { status: 'NOTICE_PERIOD', exitDate: { lt: dd(b.start) } }, select: { id: true, fullName: true, exitDate: true }, orderBy: { fullName: 'asc' } });
+    for (const e of staleExits) out.push({ key: `exit-${e.id}`, text: `Exit not completed for ${e.fullName} (last working day ${formatDate(dk(e.exitDate!))}) — complete the exit; they are left out of this payroll`, tone: 'danger' });
     const joiners = await this.prisma.employee.count({ where: { joiningDate: { gte: dd(b.start), lte: dd(b.end) } } });
     const exits = await this.prisma.employee.count({ where: { exitDate: { gte: dd(b.start), lte: dd(b.end) } } });
     if (joiners || exits) out.push({ key: 'joiners', text: `New joiners ${joiners} · Exits ${exits}`, tone: 'neutral' });
