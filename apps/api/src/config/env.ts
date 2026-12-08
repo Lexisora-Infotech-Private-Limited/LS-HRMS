@@ -35,6 +35,9 @@ const envSchema = z.object({
   RAZORPAY_KEY_SECRET: z.string().optional(),
   CCTV_GATEWAY_URL: z.string().optional(),
   ESIGN_PROVIDER: z.string().optional(),
+  /** AI HR assistant (Claude). Without a key the assistant is shown as not set up; nothing is simulated. */
+  ANTHROPIC_API_KEY: z.string().optional(),
+  AI_MODEL: z.string().default('claude-opus-5-5'),
   /** Disable BullMQ workers (tests). */
   JOBS_DISABLED: z.coerce.boolean().default(false),
   /**

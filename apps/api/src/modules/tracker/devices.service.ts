@@ -473,6 +473,7 @@ export class DevicesService {
     await this.prisma.devicePairingRequest.updateMany({ where: { deviceId, status: { in: ['PENDING', 'AWAITING_HR'] } }, data: { status: 'CANCELLED' } });
     this.activeCache.delete(deviceId);
     this.realtime.toRoom(`d:${deviceId}`, TRACKER_SOCKET_EVENTS.deviceRevoked, { by: ctx.userName, reason: updated.revokeReason, message: `This device was removed by ${ctx.userName}` });
+    this.realtime.disconnectRoom(`d:${deviceId}`);
     await this.audit.record({ action: 'device.revoked', entity: 'TrackerDevice', entityId: deviceId, meta: { hostname: d.hostname, by: ctx.userName ?? null, reason: updated.revokeReason } });
     if (!own) {
       await this.notifications.notify({
@@ -495,6 +496,7 @@ export class DevicesService {
       await this.prisma.trackerDevice.update({ where: { id: d.id }, data: { status: 'REVOKED', revokedAt: new Date(), revokeReason: reason } });
       this.activeCache.delete(d.id);
       this.realtime.toRoom(`d:${d.id}`, TRACKER_SOCKET_EVENTS.deviceRevoked, { by: 'HR', reason, message: 'This device was removed by HR' });
+      this.realtime.disconnectRoom(`d:${d.id}`);
     }
     if (devices.length) await this.audit.record({ action: 'device.revoked', entity: 'Employee', entityId: employeeId, meta: { count: devices.length, reason } });
     return devices.length;

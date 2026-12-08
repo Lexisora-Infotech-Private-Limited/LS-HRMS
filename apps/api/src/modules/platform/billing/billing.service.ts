@@ -6,7 +6,7 @@ import {
   GST_STATE_NAMES,
   YEARLY_SAVINGS_PCT,
   formatDate,
-  formatINR,
+  formatRupees,
   type BillingCycleKey,
   type BillingOverview,
   type BillingProfileInput,
@@ -30,8 +30,7 @@ import { MailService } from '../../../core/mail/mail.service';
 import { PdfService, PDF_COLORS } from '../../../core/pdf/pdf.service';
 import { SequenceService, financialYear } from '../../../core/registry/sequence.service';
 import { AppError, badRequest, conflict, notFound } from '../../../core/http/errors';
-import { SEAT_STATUSES, platformAdminUserIds, platformTenantId } from '../platform.util';
-import { invalidateEntitlements } from './entitlements.guard';
+import { SEAT_STATUSES, platformAdminUserIds, platformTenantId } from '../platform.util';import { invalidateEntitlements } from './entitlements.guard';
 import { createGateway, type GatewayEvent, type PaymentGateway } from './adapters/payment-gateway';
 import {
   SAC_CODE,
@@ -114,11 +113,11 @@ export class BillingService {
     const due = await this.prisma.saasInvoice.findFirst({ where: { status: { in: ['ISSUED', 'OVERDUE'] } }, orderBy: { createdAt: 'desc' } });
     let billingState: string | null = null;
     if (sub.status === 'PAST_DUE') {
-      billingState = `Payment of ${formatINR(due?.totalPaise ?? 0)} due since ${formatDate(sub.pastDueSince)}. Workspace becomes read-only on ${formatDate(sub.graceEndsAt)}.`;
+      billingState = `Payment of ${formatRupees(due?.totalPaise ?? 0)} due since ${formatDate(sub.pastDueSince)}. Workspace becomes read-only on ${formatDate(sub.graceEndsAt)}.`;
     } else if (sub.status === 'READ_ONLY') billingState = 'Your workspace is read-only until the overdue invoice is paid.';
     else if (sub.status === 'SUSPENDED') billingState = 'Your workspace is suspended. Pay the overdue invoice or contact Lexisora billing to reactivate it.';
     else if (sub.cancelAtPeriodEnd) billingState = `Downgrade to Free scheduled for ${formatDate(sub.currentPeriodEnd)}.`;
-    else if (due) billingState = `Invoice ${due.number ? `${due.number} ` : ''}for ${formatINR(due.totalPaise)} is awaiting payment${due.dueDate ? ` (due ${formatDate(due.dueDate)})` : ''}.`;
+    else if (due) billingState = `Invoice ${due.number ? `${due.number} ` : ''}for ${formatRupees(due.totalPaise)} is awaiting payment${due.dueDate ? ` (due ${formatDate(due.dueDate)})` : ''}.`;
     return {
       tenantName: tenant.brandName ?? tenant.name,
       dueInvoice: due ? { id: due.id, number: due.number, totalPaise: due.totalPaise } : null,
@@ -171,7 +170,7 @@ export class BillingService {
     await this.prisma.saasPayment.create({
       data: { invoiceId: invoice.id, gateway: this.gateway.name, gatewayOrderId: orderId, amountPaise: invoice.totalPaise, intent: intent as Prisma.InputJsonValue } as any,
     });
-    await this.audit.record({ action: 'billing.checkout.started', entity: 'SaasInvoice', entityId: invoice.id, meta: { summary: `Checkout started · ${formatINR(invoice.totalPaise)} · ${intent.kind.toLowerCase()}`, orderId } });
+    await this.audit.record({ action: 'billing.checkout.started', entity: 'SaasInvoice', entityId: invoice.id, meta: { summary: `Checkout started · ${formatRupees(invoice.totalPaise)} · ${intent.kind.toLowerCase()}`, orderId } });
     return { orderId, gateway: this.gateway.name, amountPaise: invoice.totalPaise, checkoutPath: `/billing/checkout/${orderId}`, keyId: this.gateway.keyId };
   }
 
@@ -252,7 +251,7 @@ export class BillingService {
       data: { subscriptionId: sub.id, kind: 'SEATS', periodStart: now, periodEnd: end, planCode: 'GROWTH', cycle, quantity, lines: t.lines as unknown as Prisma.InputJsonValue, subtotalPaise: t.subtotalPaise, discountPaise: 0, taxablePaise: t.taxablePaise, cgstPaise: t.cgstPaise, sgstPaise: t.sgstPaise, igstPaise: t.igstPaise, roundOffPaise: t.roundOffPaise, totalPaise: t.totalPaise, placeOfSupply: t.placeOfSupply, recipientGstin: tenant.gstin, status: 'DRAFT' } as any,
     });
     const checkout = await this.createOrder(invoice, { kind: 'SEATS', quantity }, tenant.brandName ?? tenant.name);
-    return { checkout, message: `Adding ${quantity - sub.quantity} seats: ${formatINR(t.taxablePaise, { decimals: true })} prorated + GST` };
+    return { checkout, message: `Adding ${quantity - sub.quantity} seats: ${formatRupees(t.taxablePaise, { decimals: true })} prorated + GST` };
   }
 
   async seatQuote(quantity: number): Promise<SeatQuoteDto> {
@@ -320,7 +319,7 @@ export class BillingService {
         status: 'ISSUED',
       } as any,
     });
-    await this.audit.record({ action: 'billing.invoice.issued', entity: 'SaasInvoice', entityId: inv.id, meta: { summary: `Issued ${number} · ${formatINR(inv.totalPaise)} · due in 15 days`, number } });
+    await this.audit.record({ action: 'billing.invoice.issued', entity: 'SaasInvoice', entityId: inv.id, meta: { summary: `Issued ${number} · ${formatRupees(inv.totalPaise)} · due in 15 days`, number } });
     return inv;
   }
 
@@ -553,14 +552,14 @@ export class BillingService {
     }
     const tenant = await this.tenant();
     if (tenant.status !== 'SUSPENDED') await this.prisma.raw.tenant.update({ where: { id: tenant.id }, data: { status: 'ACTIVE' } });
-    await this.audit.record({ action: 'billing.payment.captured', entity: 'SaasInvoice', entityId: inv.id, meta: { summary: `Paid ${number} · ${formatINR(inv.totalPaise)}`, number, orderId: pay.gatewayOrderId } });
+    await this.audit.record({ action: 'billing.payment.captured', entity: 'SaasInvoice', entityId: inv.id, meta: { summary: `Paid ${number} · ${formatRupees(inv.totalPaise)}`, number, orderId: pay.gatewayOrderId } });
 
     const pdf = await this.invoicePdf(inv.id).catch(() => null);
     const admins = await this.billingAdmins();
-    await this.notifications.notify({ userIds: admins, type: 'billing.payment_succeeded', title: `Payment received · ${number} · ${formatINR(inv.totalPaise)}`, body: `Thank you — your ${planLabel(data.planCode as string ?? sub.planCode, (data.cycle as string) ?? sub.cycle)} subscription is active until ${formatDate((data.currentPeriodEnd as Date) ?? sub.currentPeriodEnd)}.`, link: '/billing', from: 'Billing' });
+    await this.notifications.notify({ userIds: admins, type: 'billing.payment_succeeded', title: `Payment received · ${number} · ${formatRupees(inv.totalPaise)}`, body: `Thank you — your ${planLabel(data.planCode as string ?? sub.planCode, (data.cycle as string) ?? sub.cycle)} subscription is active until ${formatDate((data.currentPeriodEnd as Date) ?? sub.currentPeriodEnd)}.`, link: '/billing', from: 'Billing' });
     if (pdf) {
       const users = await this.prisma.user.findMany({ where: { id: { in: admins } }, select: { email: true } });
-      if (users.length) await this.mail.send({ to: users.map((u) => u.email), subject: `Lexisora HRMS invoice ${number}`, text: `Your payment of ${formatINR(inv.totalPaise)} was received. The tax invoice is attached.`, attachments: [{ filename: pdf.filename, content: pdf.data, contentType: 'application/pdf' }] });
+      if (users.length) await this.mail.send({ to: users.map((u) => u.email), subject: `Lexisora HRMS invoice ${number}`, text: `Your payment of ${formatRupees(inv.totalPaise)} was received. The tax invoice is attached.`, attachments: [{ filename: pdf.filename, content: pdf.data, contentType: 'application/pdf' }] });
     }
     this.realtime.toTenant(tenant.id, 'billing.updated', { status: 'ACTIVE' });
   }
@@ -568,8 +567,8 @@ export class BillingService {
   private async onFailed(paymentId: string, event: GatewayEvent) {
     const pay = await this.prisma.saasPayment.update({ where: { id: paymentId }, data: { status: 'FAILED', failureReason: event.reason ?? 'Payment failed' }, include: { invoice: true } });
     if (pay.invoice.status === 'DRAFT') await this.prisma.saasInvoice.update({ where: { id: pay.invoiceId }, data: { status: 'VOID' } });
-    await this.audit.record({ action: 'billing.payment.failed', entity: 'SaasInvoice', entityId: pay.invoiceId, meta: { summary: `Payment failed · ${formatINR(pay.amountPaise)} · ${event.reason ?? ''}`, orderId: pay.gatewayOrderId } });
-    await this.notifications.notify({ userIds: await this.billingAdmins(), type: 'billing.payment_failed', title: `Payment of ${formatINR(pay.amountPaise)} failed`, body: event.reason ?? 'The payment could not be completed. Nothing was charged.', link: '/billing', from: 'Billing', email: true });
+    await this.audit.record({ action: 'billing.payment.failed', entity: 'SaasInvoice', entityId: pay.invoiceId, meta: { summary: `Payment failed · ${formatRupees(pay.amountPaise)} · ${event.reason ?? ''}`, orderId: pay.gatewayOrderId } });
+    await this.notifications.notify({ userIds: await this.billingAdmins(), type: 'billing.payment_failed', title: `Payment of ${formatRupees(pay.amountPaise)} failed`, body: event.reason ?? 'The payment could not be completed. Nothing was charged.', link: '/billing', from: 'Billing', email: true });
     this.realtime.toTenant(pay.tenantId, 'billing.updated', { status: 'FAILED' });
   }
 
@@ -610,7 +609,7 @@ export class BillingService {
     });
     await this.prisma.raw.tenant.update({ where: { id: sub.tenantId }, data: { status: 'PAYMENT_DUE' } });
     invalidateEntitlements(sub.tenantId);
-    await this.notifications.notify({ userIds: admins, type: 'billing.renewal_due', title: `Renewal invoice ${number} · ${formatINR(inv.totalPaise)} due`, body: 'Pay now to keep your workspace active. It becomes read-only 7 days after the renewal date.', link: '/billing', from: 'Billing', email: true });
+    await this.notifications.notify({ userIds: admins, type: 'billing.renewal_due', title: `Renewal invoice ${number} · ${formatRupees(inv.totalPaise)} due`, body: 'Pay now to keep your workspace active. It becomes read-only 7 days after the renewal date.', link: '/billing', from: 'Billing', email: true });
   }
 
   /** Past-due → read-only after grace; → suspended 30 days after the payment fell due. */
@@ -625,8 +624,26 @@ export class BillingService {
       await this.prisma.subscription.update({ where: { id: sub.id }, data: { status: 'SUSPENDED' } });
       invalidateEntitlements(sub.tenantId);
       await this.prisma.raw.tenant.update({ where: { id: sub.tenantId }, data: { status: 'SUSPENDED' } });
-      await this.notifications.notify({ userIds: await this.billingAdmins(), type: 'billing.suspended', title: 'Workspace suspended for non-payment', link: '/billing', from: 'Billing', email: true });
+      // Mail the admins first (they can't sign in to read an in-app alert), then end every session,
+      // as a suspension by Lexisora does.
+      await this.notifications.notify({ userIds: await this.billingAdmins(), type: 'billing.suspended', title: 'Workspace suspended for non-payment', body: 'Contact Lexisora billing to pay the overdue invoice and reactivate the workspace.', link: '/billing', from: 'Billing', email: true });
+      await this.prisma.raw.refreshToken.updateMany({ where: { tenantId: sub.tenantId, revokedAt: null }, data: { revokedAt: new Date() } });
+      await this.audit.record({ action: 'billing.tenant.suspended', entity: 'Subscription', entityId: sub.id, meta: { summary: 'Workspace suspended: invoice unpaid 30 days after it fell due', pastDueSince: sub.pastDueSince } });
+      this.realtime.toTenant(sub.tenantId, 'billing.updated', { status: 'SUSPENDED' });
     }
+  }
+
+  /** Runs in the operator's workspace: Enterprise terms past their end date, for the Lexisora team. */
+  async notifyEnterpriseTermsEnded(rows: { company: string; endedOn: Date | null }[]): Promise<void> {
+    if (!rows.length) return;
+    await this.notifications.notify({
+      userIds: await platformAdminUserIds(this.prisma.raw),
+      type: 'platform.enterprise_term_ended',
+      title: rows.length === 1 ? `Enterprise term ended: ${rows[0]!.company}` : `${rows.length} Enterprise terms have ended`,
+      body: `${rows.map((r) => `${r.company} (ended ${formatDate(r.endedOn)})`).join(', ')}. Renew the contract and extend the period, or change the plan, under Tenants.`,
+      link: '/tenants',
+      from: 'Billing',
+    });
   }
 
   async renewalReminder(sub: Subscription): Promise<void> {

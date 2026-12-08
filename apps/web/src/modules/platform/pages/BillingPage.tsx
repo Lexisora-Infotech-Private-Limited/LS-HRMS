@@ -6,7 +6,7 @@ import {
   GST_STATE_NAMES,
   PLAN_CARDS,
   formatDate,
-  formatINR,
+  formatRupees,
   planCtas,
   seatUsageCopy,
   type BillingCycleKey,
@@ -88,40 +88,40 @@ export function QuoteTable({ q }: { q: QuoteDto }) {
         {q.lines.map((l, i) => (
           <tr key={i}>
             <td>{l.description}</td>
-            <td>{formatINR(l.amountPaise, { decimals: true })}</td>
+            <td>{formatRupees(l.amountPaise, { decimals: true })}</td>
           </tr>
         ))}
         <tr>
           <td>Taxable value</td>
-          <td>{formatINR(q.taxablePaise, { decimals: true })}</td>
+          <td>{formatRupees(q.taxablePaise, { decimals: true })}</td>
         </tr>
         {q.cgstPaise > 0 && (
           <>
             <tr>
               <td>CGST 9%</td>
-              <td>{formatINR(q.cgstPaise, { decimals: true })}</td>
+              <td>{formatRupees(q.cgstPaise, { decimals: true })}</td>
             </tr>
             <tr>
               <td>SGST 9%</td>
-              <td>{formatINR(q.sgstPaise, { decimals: true })}</td>
+              <td>{formatRupees(q.sgstPaise, { decimals: true })}</td>
             </tr>
           </>
         )}
         {q.igstPaise > 0 && (
           <tr>
             <td>IGST 18%</td>
-            <td>{formatINR(q.igstPaise, { decimals: true })}</td>
+            <td>{formatRupees(q.igstPaise, { decimals: true })}</td>
           </tr>
         )}
         {q.roundOffPaise !== 0 && (
           <tr>
             <td>Round off</td>
-            <td>{formatINR(q.roundOffPaise, { decimals: true })}</td>
+            <td>{formatRupees(q.roundOffPaise, { decimals: true })}</td>
           </tr>
         )}
         <tr className="total">
           <td>Total</td>
-          <td>{formatINR(q.totalPaise, { decimals: true })}</td>
+          <td>{formatRupees(q.totalPaise, { decimals: true })}</td>
         </tr>
       </tbody>
     </table>
@@ -148,7 +148,7 @@ function CheckoutModal({ ov, cycle, onClose }: { ov: BillingOverview; cycle: Bil
   return (
     <Modal
       title={
-        <RcDlgTitle icon="rocket" sub={`${formatINR(ov.prices[cycle])} per extra seat / month · first ${FREE_SEATS} seats free`}>
+        <RcDlgTitle icon="rocket" sub={`${formatRupees(ov.prices[cycle])} per extra seat / month · first ${FREE_SEATS} seats free`}>
           {renewing ? `Renew Growth · ${cycleWord(cycle)}` : `Upgrade to Growth · ${cycleWord(cycle)}`}
         </RcDlgTitle>
       }
@@ -159,7 +159,7 @@ function CheckoutModal({ ov, cycle, onClose }: { ov: BillingOverview; cycle: Bil
           <button className="btn btn-secondary" onClick={onClose}>Cancel</button>
           <button className="btn btn-primary" disabled={!quote.data || pay.isPending || qty !== debounced} onClick={() => pay.mutate(undefined)}>
             <Icon name="creditCard" size={15} />
-            {quote.data ? `Pay ${formatINR(quote.data.totalPaise)}` : 'Pay'}
+            {quote.data ? `Pay ${formatRupees(quote.data.totalPaise)}` : 'Pay'}
           </button>
         </>
       }
@@ -173,7 +173,7 @@ function CheckoutModal({ ov, cycle, onClose }: { ov: BillingOverview; cycle: Bil
             <button type="button" className="btn btn-secondary btn-sm" onClick={() => setQty((q) => q + 1)} aria-label="More seats">+</button>
           </div>
           <div className="field-hint">
-            {ov.seatsUsed} users today · first {FREE_SEATS} seats are free · {formatINR(ov.prices[cycle])} per extra seat / month{cycle === 'YEARLY' ? ', billed yearly' : ''}
+            {ov.seatsUsed} users today · first {FREE_SEATS} seats are free · {formatRupees(ov.prices[cycle])} per extra seat / month{cycle === 'YEARLY' ? ', billed yearly' : ''}
           </div>
           {qty < minSeats && <div className="field-error">Buy at least {minSeats} seats</div>}
         </div>
@@ -217,7 +217,7 @@ function SeatsCard({ ov }: { ov: BillingOverview }) {
   let line: string;
   if (qty === ov.quantity) line = `${ov.seatsUsed} of ${ov.quantity} seats in use.`;
   else if (qty < ov.quantity) line = qty < min ? `You have ${ov.seatsUsed} users — seats can’t go below ${min}.` : `Seats will drop to ${qty} at renewal on ${formatDate(ov.currentPeriodEnd)}.`;
-  else if (preview.data && debounced === qty) line = `Adding ${preview.data.addedSeats} seats: ${formatINR(preview.data.amountPaise, { decimals: true })} prorated + GST (${preview.data.remainingDays} of ${preview.data.totalDays} days left).`;
+  else if (preview.data && debounced === qty) line = `Adding ${preview.data.addedSeats} seats: ${formatRupees(preview.data.amountPaise, { decimals: true })} prorated + GST (${preview.data.remainingDays} of ${preview.data.totalDays} days left).`;
   else line = 'Calculating…';
   return (
     <Panel icon="users" kicker="Seats" title="Purchased seats">
@@ -295,7 +295,7 @@ export default function BillingPage() {
     else if (a === 'contact') setModal('sales');
   }
 
-  const price = (card: PlanCardCode) => (card === 'FREE' ? '₹ 0' : card === 'GROWTH' ? formatINR(o.prices[c]) : 'Custom');
+  const price = (card: PlanCardCode) => (card === 'FREE' ? '₹ 0' : card === 'GROWTH' ? formatRupees(o.prices[c]) : 'Custom');
   const unit = (card: PlanCardCode, fallback: string) => (card === 'GROWTH' ? `per user / month, billed ${cycleWord(c)}` : fallback);
 
   const columns: Column<SaasInvoiceDto>[] = [
@@ -311,9 +311,9 @@ export default function BillingPage() {
         </span>
       ),
     },
-    { key: 'amount', header: 'Amount', num: true, render: (i) => <span className="tnum pf-nowrap">{formatINR(i.amountPaise, { decimals: true })}</span> },
-    { key: 'gst', header: 'GST', num: true, render: (i) => <span className="tnum pf-nowrap sb-muted">{formatINR(i.gstPaise, { decimals: true })}</span> },
-    { key: 'total', header: 'Total', num: true, render: (i) => <b className="tnum pf-nowrap">{formatINR(i.totalPaise)}</b> },
+    { key: 'amount', header: 'Amount', num: true, render: (i) => <span className="tnum pf-nowrap">{formatRupees(i.amountPaise, { decimals: true })}</span> },
+    { key: 'gst', header: 'GST', num: true, render: (i) => <span className="tnum pf-nowrap sb-muted">{formatRupees(i.gstPaise, { decimals: true })}</span> },
+    { key: 'total', header: 'Total', num: true, render: (i) => <b className="tnum pf-nowrap">{formatRupees(i.totalPaise)}</b> },
     { key: 'status', header: 'Status', render: (i) => <span className={`em-status ${INVOICE_TONE[i.status] ?? 's-exited'}`}><i />{INVOICE_LABEL[i.status] ?? i.status}</span> },
     {
       key: 'pdf',
@@ -353,7 +353,7 @@ export default function BillingPage() {
             {o.dueInvoice && (
               <button className="btn rc-btn-ghost" disabled={payNow.isPending} onClick={() => payNow.mutate(o.dueInvoice!.id)}>
                 <Icon name="creditCard" size={15} />
-                Pay {formatINR(o.dueInvoice.totalPaise)}
+                Pay {formatRupees(o.dueInvoice.totalPaise)}
               </button>
             )}
           </>
@@ -364,7 +364,7 @@ export default function BillingPage() {
               <RcFigure value={isInternal ? o.seatsUsed : `${o.seatsUsed}/${seatCap}`} label="Seats used" icon="users" tone="blue" />
               <RcFigure value={o.planName.split(' ')[0]} label={isGrowth ? `Plan · ${cycleWord(o.cycle ?? 'YEARLY')}` : 'Plan'} icon={o.planCode in PLAN_ICON ? PLAN_ICON[o.planCode as PlanCardCode] : 'shield'} tone="violet" />
               <RcFigure value={o.currentPeriodEnd ? formatDate(o.currentPeriodEnd) : '—'} label={o.cancelAtPeriodEnd ? 'Ends' : 'Renews'} icon="calendar" tone="amber" />
-              <RcFigure value={formatINR(paidTotal)} label="Paid to date" icon="wallet" tone="green" />
+              <RcFigure value={formatRupees(paidTotal)} label="Paid to date" icon="wallet" tone="green" />
             </div>
             {!isInternal && seatCap > 0 && (
               <div className="sb-hero-seats">
@@ -382,7 +382,7 @@ export default function BillingPage() {
           <span className="sb-banner-text">{o.billingState}</span>
           {o.dueInvoice && (
             <button className="btn btn-primary btn-sm" disabled={payNow.isPending} onClick={() => payNow.mutate(o.dueInvoice!.id)}>
-              Pay now · {formatINR(o.dueInvoice.totalPaise)}
+              Pay now · {formatRupees(o.dueInvoice.totalPaise)}
             </button>
           )}
         </div>

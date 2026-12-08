@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { requireContext } from '../context/request-context';
 import { AppError } from '../http/errors';
+import { zonedDateKey } from '@lexisora/shared';
 
 /** A person on someone's reporting line, with what their role lets them do. */
 export type ChainPerson = {
@@ -69,18 +70,46 @@ export class OrgService {
    * (e.g. a Team Lead without leave.approve) are skipped, so a request never waits on someone who
    * can't even see it. null = nobody on the line can → the caller falls back to HR.
    * `direct` is true when it is the employee's own manager.
+   *
+   * Delegation: when that approver is away and has handed their approvals to a colleague who can
+   * decide the same kind of request (and isn't the requester), the colleague is returned, with
+   * `delegatedFrom` naming the person they stand in for.
    */
-  async approverUpChain(employeeId: string, managerId: string | null, perms: readonly string[]): Promise<{ id: string; name: string; direct: boolean } | null> {
+  async approverUpChain(
+    employeeId: string,
+    managerId: string | null,
+    perms: readonly string[],
+  ): Promise<{ id: string; name: string; direct: boolean; delegatedFrom?: { id: string; name: string } } | null> {
     const seen = new Set([employeeId]);
     let cur = managerId;
     for (let depth = 0; cur && depth < MAX_CHAIN_DEPTH && !seen.has(cur); depth++) {
       seen.add(cur);
       const p = (await this.prisma.employee.findUnique({ where: { id: cur }, select: CHAIN_SELECT })) as ChainPerson | null;
       if (!p) return null;
-      if (canActWith(p, perms)) return { id: p.id, name: p.fullName, direct: depth === 0 };
+      if (canActWith(p, perms)) {
+        const sub = await this.delegateFor(p.id, employeeId, perms);
+        if (sub) return { id: sub.id, name: sub.fullName, direct: depth === 0, delegatedFrom: { id: p.id, name: p.fullName } };
+        return { id: p.id, name: p.fullName, direct: depth === 0 };
+      }
       cur = p.managerId;
     }
     return null;
+  }
+
+  /**
+   * The colleague standing in for `approverId` today, if they can decide requests needing one of
+   * `perms` and are not `requesterId` (nobody approves their own request). One hop only.
+   */
+  async delegateFor(approverId: string, requesterId: string | null, perms: readonly string[]): Promise<ChainPerson | null> {
+    const today = new Date(`${zonedDateKey(new Date())}T00:00:00.000Z`);
+    const d = await this.prisma.approvalDelegation.findFirst({
+      where: { fromEmployeeId: approverId, revokedAt: null, startsOn: { lte: today }, endsOn: { gte: today } },
+      orderBy: { createdAt: 'desc' },
+      select: { toEmployeeId: true },
+    });
+    if (!d || d.toEmployeeId === requesterId || d.toEmployeeId === approverId) return null;
+    const to = (await this.prisma.employee.findUnique({ where: { id: d.toEmployeeId }, select: CHAIN_SELECT })) as ChainPerson | null;
+    return to && canActWith(to, perms) ? to : null;
   }
 
   /** Can this employee still decide requests needing one of `perms`? (Exited, disabled or role changed → no.) */

@@ -14,7 +14,11 @@ import { claimsInStepScope } from '../lib/timesheet-calc';
 import { dayLabel, hm, istHm, keyOf, weekLabel } from '../lib/time-utils';
 import { PolicyService } from './policy.service';
 import { RegularizationService } from './regularization.service';
-import { TimesheetService } from './timesheet.service';
+import { TIMESHEET_L2_PERMS, TimesheetService } from './timesheet.service';
+import { OrgService } from '../../../core/org/org.service';
+
+/** What each timesheet approval level needs (delegation hands over only what the delegate may decide). */
+const LEVEL_PERMS: Record<number, readonly string[]> = { 1: ['timesheet.approve.l1'], 2: TIMESHEET_L2_PERMS };
 
 const SHOTS_PAGE = 24;
 
@@ -35,6 +39,7 @@ export class ApprovalService {
     private readonly notifications: NotificationsService,
     private readonly realtime: RealtimeGateway,
     private readonly events: EventsService,
+    private readonly org: OrgService,
   ) {}
 
   private stepScope(ctx: RequestContext, level?: number) {
@@ -51,6 +56,48 @@ export class ApprovalService {
       this.prisma.timesheetApprovalStep.count({ where: { ...this.stepScope(ctx, 2), status: 'PENDING', ...own } }),
     ]);
     return { l1, l2 };
+  }
+
+  /** When the longest-waiting step routed to the viewer was created (inbox ageing). */
+  async pendingOldest(ctx: RequestContext): Promise<Date | null> {
+    const own = ctx.employeeId ? { timesheet: { employeeId: { not: ctx.employeeId } } } : {};
+    const s = await this.prisma.timesheetApprovalStep.findFirst({ where: { ...this.stepScope(ctx), status: 'PENDING', ...own }, orderBy: { createdAt: 'asc' }, select: { createdAt: true } });
+    return s?.createdAt ?? null;
+  }
+
+  /** Delegation started: steps waiting on `fromId` go to `toId`, per level only if `toId` may approve that level; never their own timesheet. */
+  async delegateAway(fromId: string, toId: string): Promise<number> {
+    let moved = 0;
+    for (const level of [1, 2]) {
+      if (!(await this.org.canAct(toId, LEVEL_PERMS[level]!))) continue;
+      const upd = await this.prisma.timesheetApprovalStep.updateMany({ where: { approverEmployeeId: fromId, status: 'PENDING', level, timesheet: { employeeId: { not: toId } } }, data: { approverEmployeeId: toId } });
+      moved += upd.count;
+    }
+    return moved;
+  }
+
+  /**
+   * Delegation over: pending steps with `toId` go back to the project lead (L1) or the first
+   * reporting-line approver (L2), when that is someone else. Escalated steps stay.
+   */
+  async delegationEnded(_fromId: string, toId: string): Promise<number> {
+    const steps = await this.prisma.timesheetApprovalStep.findMany({ where: { approverEmployeeId: toId, status: 'PENDING', escalatedAt: null }, include: { timesheet: { select: { employeeId: true } } } });
+    let moved = 0;
+    for (const s of steps) {
+      const owner = s.timesheet.employeeId;
+      let natural: string | null = null;
+      if (s.level === 1 && s.projectId) {
+        natural = (await this.cross.projectMap([s.projectId])).get(s.projectId)?.leadEmployeeId ?? null;
+        if (natural && !(await this.org.canAct(natural, LEVEL_PERMS[1]!))) natural = null;
+      } else if (s.level === 2) {
+        const emp = await this.prisma.employee.findUnique({ where: { id: owner }, select: { managerId: true } });
+        natural = (await this.org.approverUpChain(owner, emp?.managerId ?? null, LEVEL_PERMS[2]!))?.id ?? null;
+      }
+      if (!natural || natural === toId || natural === owner) continue;
+      await this.prisma.timesheetApprovalStep.update({ where: { id: s.id }, data: { approverEmployeeId: natural } });
+      moved++;
+    }
+    return moved;
   }
 
   async list(level: number, status: string): Promise<ApprovalList> {

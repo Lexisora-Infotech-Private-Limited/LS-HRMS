@@ -159,4 +159,5 @@ export const NAV_ICONS: Record<string, IconName> = {
   policies: 'scroll', helpdesk: 'lifebuoy', lms: 'graduation', kudos: 'award', facility: 'building', cctv: 'camera', wellness: 'heart',
   roles: 'key', settings: 'settings', region: 'globe', audit: 'listChecks', notif: 'bell',
   billing: 'creditCard', whitelabel: 'palette', tenants: 'building', privacy: 'lock', support: 'lifebuoy',
+  assistant: 'chat', integrations: 'link', workspace: 'sparkle', inbox: 'checkCircle', workforce: 'activity', analytics: 'trendingUp', compliance: 'listChecks', resignations: 'logout', expenses: 'tag',
 };

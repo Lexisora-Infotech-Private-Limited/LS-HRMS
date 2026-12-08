@@ -773,6 +773,9 @@ export const extendGraceSchema = z.object({ days: z.coerce.number().int().min(1)
 export type ExtendGraceInput = z.infer<typeof extendGraceSchema>;
 export const tenantNoteSchema = z.object({ reason: z.string().trim().max(200).nullish() });
 export type TenantNoteInput = z.infer<typeof tenantNoteSchema>;
+/** Correct the workspace admin's email while their invite is still pending; a fresh invite goes to the new address. */
+export const changeAdminEmailSchema = z.object({ email: z.string().trim().toLowerCase().email('Enter the admin’s email') });
+export type ChangeAdminEmailInput = z.infer<typeof changeAdminEmailSchema>;
 
 export const TENANT_TABS = ['all', 'paid', 'free', 'attention'] as const;
 export type TenantTab = (typeof TENANT_TABS)[number];

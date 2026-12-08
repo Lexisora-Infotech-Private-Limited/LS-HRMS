@@ -242,6 +242,7 @@ export class LeaveAdminService {
 
   async saveRule(input: CreditRuleInput, id?: string) {
     this.assertHr();
+    if (!(await this.prisma.leaveType.findFirst({ where: { id: input.leaveTypeId }, select: { id: true } }))) throw notFound('Leave type');
     const data = { leaveTypeId: input.leaveTypeId, employmentType: input.employmentType, frequency: input.frequency, daysPerPeriod: input.daysPerPeriod, creditDay: input.creditDay, prorateOnJoin: input.prorateOnJoin, effectiveFrom: dd(input.effectiveFrom), active: input.active };
     const rule = id ? await this.prisma.leaveCreditRule.update({ where: { id }, data }) : await this.prisma.leaveCreditRule.create({ data: data as any });
     await this.audit.record({ action: id ? 'leave.rule.updated' : 'leave.rule.created', entity: 'LeaveCreditRule', entityId: rule.id, meta: { frequency: input.frequency, days: input.daysPerPeriod } });
@@ -362,6 +363,11 @@ export class LeaveAdminService {
     this.assertHr();
     const type = await this.prisma.leaveType.findUnique({ where: { id: input.leaveTypeId } });
     if (!type) throw notFound('Leave type');
+    // Every id must be one of this workspace's employees (the scoped lookup hides other companies'),
+    // checked before any grant, batch or ledger row is written.
+    const wanted = [...new Set(input.employeeIds)];
+    const found = await this.prisma.employee.count({ where: { id: { in: wanted } } });
+    if (found !== wanted.length) throw notFound('Employee');
     const today = todayKey();
     if (input.creditType === 'BASIC') {
       if (type.isCompOff) throw badRequest('Comp-off has no basic credit rule; use Manual credit');

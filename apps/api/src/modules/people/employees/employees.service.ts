@@ -64,6 +64,8 @@ import { VaultService } from '../documents/vault.service';
 import { CryptoService } from '../../../core/crypto/crypto.service';
 import { currentRegion } from '../../../core/region/region-cache';
 import { EmployeeEraseService, eraseOnDate } from './erase.service';
+import { RtwService } from '../rtw/rtw.service';
+import { assertSeatFree } from '../../../core/auth/entitlement-hooks';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import { buildEmployeeTemplate, readEmployeesXlsx } from './employee-xlsx';
@@ -101,6 +103,7 @@ export class EmployeesService {
     private readonly vault: VaultService,
     private readonly crypto: CryptoService,
     private readonly erase: EmployeeEraseService,
+    private readonly rtw: RtwService,
   ) {}
 
   // ── Directory ────────────────────────────────────────────────────────────
@@ -242,6 +245,22 @@ export class EmployeesService {
     return out;
   }
 
+  /**
+   * Master-data links (department, designation, branch, shift, work location) must point at this
+   * workspace's own rows. The lookups go through the tenant-scoped client, so another company's id
+   * reads as missing and is refused instead of being stored (and its name shown back through includes).
+   */
+  private async assertMasters(i: { departmentId?: string | null; designationId?: string | null; branchId?: string | null; shiftId?: string | null; workLocationId?: string | null }) {
+    const checks: Array<[string | null | undefined, () => Promise<unknown>, string, string]> = [
+      [i.departmentId, () => this.prisma.department.findFirst({ where: { id: i.departmentId! }, select: { id: true } }), 'Pick a department', 'DEPARTMENT_INVALID'],
+      [i.designationId, () => this.prisma.designation.findFirst({ where: { id: i.designationId! }, select: { id: true } }), 'Pick a designation', 'DESIGNATION_INVALID'],
+      [i.branchId, () => this.prisma.branch.findFirst({ where: { id: i.branchId! }, select: { id: true } }), 'Pick a branch', 'BRANCH_INVALID'],
+      [i.shiftId, () => this.prisma.shift.findFirst({ where: { id: i.shiftId! }, select: { id: true } }), 'Pick a shift', 'SHIFT_INVALID'],
+      [i.workLocationId, () => this.prisma.workLocation.findFirst({ where: { id: i.workLocationId! }, select: { id: true } }), 'Pick a work location', 'WORK_LOCATION_INVALID'],
+    ];
+    for (const [id, find, message, code] of checks) if (id && !(await find())) throw badRequest(message, code);
+  }
+
   private async assertManager(managerId: string | null | undefined, selfId?: string) {
     if (!managerId) return;
     if (managerId === selfId) throw badRequest('An employee cannot report to themselves', 'MANAGER_INVALID');
@@ -285,6 +304,8 @@ export class EmployeesService {
       throw conflict(`${email} already belongs to an employee`, 'EMAIL_TAKEN');
     }
     if (await this.prisma.user.findFirst({ where: { email }, select: { id: true } })) throw conflict(`${email} already has a login`, 'EMAIL_TAKEN');
+    // Every new login takes a seat, whichever screen adds it (Add employee, import, hire a candidate).
+    await assertSeatFree(ctx.tenantId);
     this.checkIdentity(input, { pan: false, aadhaar: false });
     const [dept, desig] = await Promise.all([
       this.prisma.department.findUnique({ where: { id: input.departmentId } }),
@@ -292,6 +313,7 @@ export class EmployeesService {
     ]);
     if (!dept) throw badRequest('Pick a department', 'DEPARTMENT_INVALID');
     if (!desig) throw badRequest('Pick a designation', 'DESIGNATION_INVALID');
+    await this.assertMasters({ branchId: input.branchId, shiftId: input.shiftId, workLocationId: input.workLocationId });
     await this.assertManager(input.managerId);
     const joiningProblem = joiningDateError(input.joiningDate, todayKey());
     if (joiningProblem) throw badRequest(joiningProblem, 'JOINING_DATE_INVALID');
@@ -467,7 +489,8 @@ export class EmployeesService {
 
   // ── Update ───────────────────────────────────────────────────────────────
 
-  async update(id: string, input: UpdateEmployeeInput) {
+  /** `opts.career`: this edit is a promotion or transfer recorded by HR (kept as one career event). */
+  async update(id: string, input: UpdateEmployeeInput, opts: { career?: { type: 'PROMOTION' | 'TRANSFER'; effectiveDate: string; note?: string | null } } = {}) {
     const before = await this.prisma.employee.findUnique({ where: { id } });
     if (!before) throw notFound('Employee');
     // PAN / Aadhaar go through applyIdentity (encrypted, vault), never into the generic field diff or its audit log.
@@ -490,6 +513,7 @@ export class EmployeesService {
       delete dto[k];
     }
     this.checkBank(bank, before.bankIfsc);
+    await this.assertMasters(dto);
     if (dto.managerId !== undefined) await this.assertManager(dto.managerId, id);
     // Emp ID: every screen reads it from this row, so one change shows everywhere. No two people share one.
     if (dto.empCode !== undefined && dto.empCode === before.empCode) delete dto.empCode;
@@ -514,7 +538,7 @@ export class EmployeesService {
     };
     for (const [k, v] of Object.entries(dto)) {
       if (v === undefined) continue;
-      if (k === 'joiningDate' || k === 'dateOfBirth') set(k as any, v ? toDbDate(v as string) : null);
+      if (k === 'joiningDate' || k === 'dateOfBirth' || k === 'probationEndDate' || k === 'contractEndDate') set(k as any, v ? toDbDate(v as string) : null);
       else set(k as any, v);
     }
     if (dto.fullName) {
@@ -527,7 +551,7 @@ export class EmployeesService {
     await this.prisma.employee.update({ where: { id }, data });
     if (dto.fullName) await this.prisma.user.updateMany({ where: { id: before.userId ?? '' }, data: { name: dto.fullName } });
     await this.audit.record({ action: 'employee.updated', entity: 'Employee', entityId: id, meta: { changed: changed as Prisma.InputJsonValue } });
-    this.events.emit('employee.updated', { employeeId: id, changed });
+    this.events.emit('employee.updated', { employeeId: id, changed, ...(opts.career ? { career: opts.career } : {}) });
     await this.idcards.refresh(id);
     return { ok: true, changed, identityChanged };
   }
@@ -816,6 +840,8 @@ export class EmployeesService {
     const e = await this.prisma.employee.findUnique({ where: { id }, include: { user: true } });
     if (!e || e.erasedAt) throw notFound('Employee');
     if (!e.deletedAt) throw conflict('This employee is not deleted', 'NOT_DELETED');
+    // Restoring gives the login back, so it needs a free seat like a new employee.
+    if (e.user && e.status !== 'EXITED') await assertSeatFree(requireContext().tenantId);
     await this.prisma.employee.update({ where: { id }, data: { deletedAt: null, deletedByName: null, deleteReason: null } });
     // Exited people stay signed out; others get their account back (still invited if they never set a password).
     if (e.user && e.status !== 'EXITED') await this.prisma.raw.user.update({ where: { id: e.user.id }, data: { status: e.user.passwordHash ? 'ACTIVE' : 'INVITED' } });
@@ -871,7 +897,21 @@ export class EmployeesService {
   }
 
   /**
-   * Daily 00:05 IST: joiners become ACTIVE on their joining date; HR is told if onboarding is incomplete.
+   * A UK joiner held in onboarding for want of a valid right to work check starts as soon as one
+   * is recorded (if their joining date has come). Returns whether they were activated.
+   */
+  async activateIfDue(employeeId: string): Promise<boolean> {
+    const e = await this.prisma.employee.findUnique({ where: { id: employeeId }, select: { id: true, status: true, joiningDate: true } });
+    if (!e || e.status !== 'ONBOARDING' || !e.joiningDate || e.joiningDate > toDbDate(todayKey())) return false;
+    if (await this.rtw.workBlocker(e.id)) return false;
+    await this.setStatus(e.id, 'ONBOARDING', 'ACTIVE');
+    return true;
+  }
+
+  /**
+   * Daily 00:05 local time: joiners become ACTIVE on their joining date; HR is told if onboarding is incomplete.
+   * UK joiners without a valid right to work check stay ONBOARDING (it must be done before they
+   * start work) and HR is alerted every day until it is recorded.
    * Also nudges HR once a day about exits whose last working day has passed but are still open —
    * the status stays NOTICE_PERIOD until HR completes the checklist, so this is the only signal HR gets.
    */
@@ -880,6 +920,20 @@ export class EmployeesService {
     const due = await this.prisma.employee.findMany({ where: { status: 'ONBOARDING', joiningDate: { lte: today } } });
     const hr = await this.notify.usersWithPermission('onboarding.manage');
     for (const e of due) {
+      const blocker = await this.rtw.workBlocker(e.id);
+      if (blocker) {
+        const rtwHr = [...new Set([...hr, ...(await this.rtw.hrUsers())])];
+        await this.notify.notify({
+          userIds: rtwHr,
+          type: 'people.rtwStartBlocked',
+          title: `${e.fullName} cannot start yet: right to work check needed`,
+          body: `${blocker}. ${e.empCode} stays in onboarding until a valid check is recorded on the Right to work page.`,
+          link: `/right-to-work?employee=${e.id}`,
+          from: 'System',
+          email: true,
+        });
+        continue;
+      }
       await this.setStatus(e.id, 'ONBOARDING', 'ACTIVE');
       const ob = await this.prisma.onboarding.findUnique({ where: { employeeId: e.id } });
       if (ob && ob.status !== 'COMPLETED' && ob.status !== 'SUBMITTED') {
@@ -921,8 +975,9 @@ export class EmployeesService {
   templateCsv(): string {
     return [
       EMPLOYEE_CSV_HEADERS.join(','),
-      'Aditya Kulkarni,aditya.kulkarni@lexisora.com,+91 98250 11111,Development,React Developer,neha.kapoor@lexisora.com,Full-time,Remote,2026-10-12,aditya.k@gmail.com,Ahmedabad',
-      'Tanvi Shah,tanvi.shah@lexisora.com,+91 98250 22222,Design,Intern,vikram.joshi@lexisora.com,Intern,Office,12-10-2026,,Pune',
+      // Sample rows only: neutral names and example.com addresses, never another company's people.
+      'Aditya Kulkarni,aditya.kulkarni@example.com,+91 98250 11111,Development,React Developer,manager@example.com,Full-time,Remote,2026-10-12,aditya.k@gmail.com,Ahmedabad',
+      'Tanvi Shah,tanvi.shah@example.com,+91 98250 22222,Design,Intern,manager@example.com,Intern,Office,12-10-2026,,Pune',
     ].join('\n');
   }
 

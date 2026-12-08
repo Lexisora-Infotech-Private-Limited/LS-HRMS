@@ -67,6 +67,8 @@ export const punchSchema = z.object({
   lateReason: lateReasonText.optional(),
   /** "I understand" on a late beyond the month's limit (LATE_CONFIRM_REQUIRED): the first half becomes half-day leave. */
   lateAck: z.boolean().optional(),
+  /** The installed mobile app (PWA) punches as MOBILE when the role has Mobile app access; otherwise WEB. */
+  client: z.enum(['web', 'mobile']).optional(),
 });
 export type PunchInput = z.infer<typeof punchSchema>;
 /** Add / change the late reason of a day afterwards (biometric and desktop punches can't ask). */

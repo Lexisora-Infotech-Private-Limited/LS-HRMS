@@ -28,6 +28,7 @@ import { usePresence } from '@/lib/presence';
 import { Icon, type IconName } from '@/components/icons';
 import { hueOf } from '@/components/premium';
 import { DevicesPanel } from '@/modules/tracker/DevicesPanel';
+import { CareerTab } from './CareerTab';
 import { ScreenshotGrid, ScreenshotIntervalEditor } from '@/modules/tracker/widgets';
 import { peopleApi, peopleKeys } from '../api';
 import { DocumentsTable, EmployeeFormModal, SelfEditModal, WORK_MODE_SHORT, statusTone, todayKey } from '../components';
@@ -35,8 +36,8 @@ import { RcSeg, type RcTone } from '../recruit-ui';
 import '../people.css';
 import '../profile-premium.css';
 
-const TAB_LABEL: Record<ProfileTab, string> = { overview: 'Overview', documents: 'Documents', assets: 'Assets', pay: 'Offer & pay', attendance: 'Attendance', screenshots: 'Screenshots', devices: 'Devices' };
-const TAB_ICON: Record<ProfileTab, IconName> = { overview: 'user', documents: 'fileText', assets: 'laptop', pay: 'wallet', attendance: 'calendarCheck', screenshots: 'camera', devices: 'monitor' };
+const TAB_LABEL: Record<ProfileTab, string> = { overview: 'Overview', career: 'Career', documents: 'Documents', assets: 'Assets', pay: 'Offer & pay', attendance: 'Attendance', screenshots: 'Screenshots', devices: 'Devices' };
+const TAB_ICON: Record<ProfileTab, IconName> = { overview: 'user', career: 'history', documents: 'fileText', assets: 'laptop', pay: 'wallet', attendance: 'calendarCheck', screenshots: 'camera', devices: 'monitor' };
 const MODE_ICON: Record<string, IconName> = { OFFICE: 'building', REMOTE: 'globe', HYBRID: 'laptop' };
 
 /** Colour family for the status pill and the dot on the photo (same families as the Employees list). */
@@ -160,6 +161,7 @@ export default function ProfilePage({ self }: { self?: boolean }) {
 
       <div className="ep-body">
         {tab === 'overview' && <Overview p={p} />}
+        {tab === 'career' && <CareerTab p={p} />}
         {tab === 'documents' && <DocumentsTab p={p} />}
         {tab === 'assets' && <AssetsTab id={p.id} />}
         {tab === 'pay' && <PayTab id={p.id} />}
@@ -405,6 +407,7 @@ function DocumentsTab({ p }: { p: ProfileDto }) {
             { name: 'docType', label: 'Folder / category', type: 'select', required: true, span: 2, options: [{ value: 'COMPENSATION_BREAKDOWN', label: `${DOC_CATEGORY_LABELS.OFFER_COMPENSATION} · Compensation breakdown` }, { value: 'RELIEVING_LETTER', label: 'Employment · Relieving letter' }, ...VAULT_UPLOAD_TYPES] },
             { name: 'title', label: 'Title', type: 'text', span: 2, placeholder: 'Defaults to the document type' },
             { name: 'fileId', label: 'File', type: 'file', required: true, category: 'vault', accept: '.pdf,image/*' },
+            { name: 'expiresOn', label: 'Valid until', type: 'date', hint: 'Passport, visa, licence, certificate: HR is reminded before it lapses' },
             { name: 'tags', label: 'Tags', type: 'text', span: 2 },
           ]}
           submitLabel="Upload"

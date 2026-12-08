@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import bcrypt from 'bcryptjs';
 import type { LoginInput, LoginResponse, SessionUser } from '@lexisora/shared';
-import { initialsOf } from '@lexisora/shared';
+import { initialsOf, withoutPlatformOnly } from '@lexisora/shared';
 import { env } from '../../config/env';
 import { PrismaService } from '../prisma/prisma.service';
 import { AppError, badRequest } from '../http/errors';
@@ -10,6 +10,7 @@ import { resetPasswordEmail } from '../mail/templates/reset-password-email';
 import { AuditService } from '../audit/audit.service';
 import { randomToken, sha256, TokenService } from './token.service';
 import { applyVcardAccess } from './vcard-access';
+import { isWorkspaceSuspended, planPermissions } from './entitlement-hooks';
 
 export type ClientMeta = { ip?: string; userAgent?: string };
 
@@ -104,6 +105,11 @@ export class AuthService {
     }
     const user = await this.prisma.raw.user.findUnique({ where: { id: row.userId }, include: { employee: { select: { deletedAt: true } } } });
     if (!user || user.status === 'DISABLED' || user.employee?.deletedAt) throw new AppError(401, 'SESSION_EXPIRED', 'Please sign in again');
+    // A workspace suspended while someone was signed in: no new access tokens.
+    if (await isWorkspaceSuspended(row.tenantId)) {
+      await this.prisma.raw.refreshToken.updateMany({ where: { tenantId: row.tenantId, revokedAt: null }, data: { revokedAt: new Date() } });
+      throw new AppError(403, 'WORKSPACE_SUSPENDED', 'This workspace is suspended');
+    }
     const next = await this.issueRefresh(row.userId, row.tenantId, row.client, meta);
     await this.prisma.raw.refreshToken.update({ where: { id: row.id }, data: { revokedAt: new Date(), replacedBy: sha256(next) } });
     return {
@@ -145,7 +151,7 @@ export class AuthService {
       title,
       roleKey: u.role.key,
       roleName: u.role.name,
-      permissions: await applyVcardAccess(this.prisma, u.tenantId, { roleKey: u.role.key, employeeId: e?.id ?? null }, u.role.permissions),
+      permissions: withoutPlatformOnly(await planPermissions(u.tenantId, await applyVcardAccess(this.prisma, u.tenantId, { roleKey: u.role.key, employeeId: e?.id ?? null }, u.role.permissions)), u.isPlatformAdmin),
       isPlatformAdmin: u.isPlatformAdmin,
       workMode: e?.workMode ?? null,
       branding:

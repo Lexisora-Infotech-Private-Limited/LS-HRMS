@@ -25,7 +25,7 @@ const WHAT_CHANGES: Record<RegionCode, string[]> = {
   GB: [
     'Pounds (£) and UK time (Europe/London, with summer time)',
     'PAYE payroll: tax codes, National Insurance, student loans, workplace pension auto-enrolment and statutory pay (SSP, SMP, SPP)',
-    'Tax year 6 April – 5 April, HMRC submissions (FPS) and P60s',
+    'Tax year 6 April – 5 April and FPS data export for HMRC-recognised software (Lexisora does not submit to HMRC yet)',
     'UK bank holidays by nation and UK holiday & absence types (5.6 weeks annual leave)',
     'Right to work checks, NI number and sort code on employee records',
     'VAT invoices (20% / 5% / 0%) and the HMRC filing calendar',

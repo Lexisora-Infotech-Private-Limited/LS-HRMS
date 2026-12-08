@@ -60,6 +60,8 @@ export const UK_BANK_HOLIDAYS: Record<number, UkBankHoliday[]> = {
     { date: '2026-04-06', name: 'Easter Monday', nations: EW_NI },
     { date: '2026-05-04', name: 'Early May bank holiday', nations: UK },
     { date: '2026-05-25', name: 'Spring bank holiday', nations: UK },
+    // One-off holiday proclaimed for Scotland only (listed on gov.uk/bank-holidays).
+    { date: '2026-06-15', name: 'World Cup bank holiday', nations: ['SCT'] },
     // 12 July 2026 is a Sunday.
     { date: '2026-07-13', name: "Battle of the Boyne (Orangemen's Day) (substitute day)", nations: ['NIR'] },
     { date: '2026-08-03', name: 'Summer bank holiday', nations: ['SCT'] },

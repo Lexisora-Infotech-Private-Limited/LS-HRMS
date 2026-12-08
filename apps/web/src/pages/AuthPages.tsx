@@ -17,7 +17,7 @@ const RECOVER_ASIDE = {
 
 export function ForgotPasswordPage() {
   const [sp] = useSearchParams();
-  const [workspace, setWorkspace] = useState(sp.get('workspace') ?? 'lexisora.hrms.app');
+  const [workspace, setWorkspace] = useState(sp.get('workspace') ?? '');
   const [email, setEmail] = useState('');
   const [sent, setSent] = useState(false);
   const [error, setError] = useState<string | null>(null);

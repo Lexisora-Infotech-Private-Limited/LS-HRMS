@@ -1,6 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import {
+  ADMIN_ROLE_KEY,
   HIGH_RISK_KEYS,
+  isAdminOnlyPermission,
+  isPlatformOnlyPermission,
   PERMISSIONS,
   PERMISSION_KEYS,
   PERMISSION_MIN_PLAN,
@@ -109,7 +112,10 @@ export class RolesService {
       cells: Object.fromEntries(roles.map((r) => [r.id, matrixCell(r.permissions, row)])),
     }));
     const groups: RolesResponse['groups'] = [];
+    // Platform-only keys (Tenants, Region) are Lexisora's: a customer's admin never sees their toggles.
+    const platformAdmin = !!requireContext().isPlatformAdmin;
     for (const key of PERMISSION_KEYS) {
+      if (!platformAdmin && isPlatformOnlyPermission(key)) continue;
       const def = PERMISSIONS[key];
       let g = groups.find((x) => x.group === def.group);
       if (!g) groups.push((g = { group: def.group, items: [] }));
@@ -147,9 +153,10 @@ export class RolesService {
       permissions = [...src.permissions];
       copiedFrom = src.name;
     }
-    // Never copy keys the plan doesn't include (they'd be inert anyway).
+    // Never copy keys the plan doesn't include (they'd be inert anyway), nor Admin-only keys
+    // (a new role is never the Admin role).
     const plan = await this.tenantPlan();
-    permissions = permissions.filter((k) => planAllows(plan, k));
+    permissions = permissions.filter((k) => planAllows(plan, k) && !isAdminOnlyPermission(k));
     const role = await this.prisma.role.create({
       data: {
         key: roleKeyFor(input.name, existing.map((e) => e.key)),
@@ -216,6 +223,10 @@ export class RolesService {
   private async commit(role: RoleWithCount, next: string[], added: string[], removed: string[], context: string): Promise<RoleChangeResult> {
     if (!added.length && !removed.length) return { role: this.dto(role, await this.myRoleId()), added, removed };
     if (removed.includes('roles.manage')) await this.guardRolesManageRemoval(role);
+    const adminOnly = added.filter(isAdminOnlyPermission);
+    if (adminOnly.length && !(role.isSystem && role.key === ADMIN_ROLE_KEY)) {
+      throw new AppError(409, 'ADMIN_ONLY_PERMISSION', `${label(adminOnly[0]!)} can be held only by the Admin / CEO role`, { keys: adminOnly });
+    }
     const plan = await this.tenantPlan();
     const blocked = lockedKeys(plan, added);
     if (blocked.length) {

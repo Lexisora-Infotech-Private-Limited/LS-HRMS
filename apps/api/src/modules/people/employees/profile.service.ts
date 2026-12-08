@@ -45,6 +45,7 @@ export class ProfileService {
 
   private tabsFor(ctx: RequestContext, rel: { self: boolean; hr: boolean; manager: boolean }): ProfileTab[] {
     const tabs: ProfileTab[] = ['overview'];
+    if (rel.self || rel.hr || rel.manager) tabs.push('career');
     if (rel.self || rel.hr) tabs.push('documents');
     tabs.push('assets');
     if (rel.self || hasPerm(ctx, 'employees.compensation')) tabs.push('pay');
@@ -176,6 +177,7 @@ export class ProfileService {
             emergencyContactName: e.emergencyContactName,
             emergencyContactPhone: e.emergencyContactPhone,
             photoFileId: e.photoFileId,
+            ...(hr ? { probationEndDate: dbDateKey(e.probationEndDate), contractEndDate: dbDateKey(e.contractEndDate) } : {}),
           }
         : {},
       identity: hr && currentRegion() !== 'GB' ? await this.identityFor(e) : null,
@@ -223,6 +225,7 @@ export class ProfileService {
       fileId: d.fileId,
       rejectionReason: d.rejectionReason,
       canVerify: canVerify && d.status === 'PENDING',
+      expiresOn: d.expiresOn,
     }));
   }
 

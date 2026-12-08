@@ -20,6 +20,8 @@ import { InterviewsService } from './recruitment/interviews.service';
 import { RtwService } from './rtw/rtw.service';
 import { isHr, PeopleAccess } from './people.access';
 import { tenantsForCron } from '../../core/region/region-cache';
+import { ComplianceRegistry } from '../../core/registry/compliance.registry';
+import { LifecycleService } from './lifecycle/lifecycle.service';
 
 /** Registries (lookups, search, approvals, file access), event handlers and schedules for People. */
 @Injectable()
@@ -44,6 +46,8 @@ export class PeopleJobs implements OnModuleInit {
     private readonly appraisals: AppraisalsService,
     private readonly rtw: RtwService,
     private readonly erase: EmployeeEraseService,
+    private readonly careers: LifecycleService,
+    private readonly compliance: ComplianceRegistry,
   ) {}
 
   onModuleInit() {
@@ -84,6 +88,14 @@ export class PeopleJobs implements OnModuleInit {
       const count = await this.appraisals.pendingForReviewer(ctx.employeeId);
       return count ? { key: 'appraisals', label: 'Appraisal reviews', count, link: '/appraisals?tab=mine' } : null;
     });
+    this.approvals.register(async (ctx) => {
+      if (!hasPerm(ctx, 'employees.manage')) return null;
+      const count = await this.careers.pendingResignations();
+      return count ? { key: 'resignations', label: 'Resignations', count, link: '/resignations' } : null;
+    });
+
+    // ── Compliance centre: probation, contracts, documents, exits, UK right to work ──
+    this.compliance.register('people', (ctx) => this.careers.complianceItems(ctx));
 
     // ── Private file access (documents, resumes, photos) ──
     fileAccessCheckers.push(async (fileId) => {
@@ -110,6 +122,17 @@ export class PeopleJobs implements OnModuleInit {
       await this.idcards.ensureCard(employeeId);
       await this.idcards.refresh(employeeId);
     });
+    // UK: a joiner held back for a missing right to work check completes onboarding and starts
+    // as soon as a valid check is recorded.
+    this.events.on('rtw.checked', async (p: Record<string, unknown>) => {
+      if (!p.allowsWork) return;
+      const employeeId = String(p.employeeId);
+      await this.onboarding.maybeComplete(employeeId);
+      await this.employees.activateIfDue(employeeId);
+    });
+    // Lifecycle: probation end date for new joiners; designation / department / manager changes become career history.
+    this.events.on('employee.created', async (p: Record<string, unknown>) => this.careers.onEmployeeCreated(String(p.employeeId)));
+    this.events.on('employee.updated', async (p: Record<string, unknown>) => this.careers.onEmployeeUpdated(p as never));
     this.jobs.register('people.idcards.generate', async (d: Record<string, unknown>) => this.idcards.generate({ cardIds: d.cardIds as string[] | undefined }));
     void this.access;
   }
@@ -153,6 +176,12 @@ export class PeopleJobs implements OnModuleInit {
   @Cron('45 2 * * *', { timeZone: 'Asia/Kolkata' })
   async deletedEmployeeErase() {
     await this.forEachTenant('deleted-employee-erase', () => this.erase.sweep());
+  }
+
+  /** 09:20 local time: probation reviews, contract and document expiry; Monday compliance digest. */
+  @Cron('20 9 * * *', { timeZone: 'Asia/Kolkata' })
+  async lifecycleReminders() {
+    await this.forEachTenant('lifecycle-reminders', () => this.careers.remind());
   }
 
   /** 09:15 local time (UK tenants only): right to work re-check reminders, expired permissions, joiners with no check. */
