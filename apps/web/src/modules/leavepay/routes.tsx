@@ -9,6 +9,7 @@ const PayslipsPage = lazy(() => import('./pages/PayslipsPage'));
 const PayrollPage = lazy(() => import('./pages/PayrollPage'));
 const SalaryStructuresPage = lazy(() => import('./pages/SalaryStructuresPage'));
 const PayslipDesignPage = lazy(() => import('./pages/PayslipDesignPage'));
+const ExpensesPage = lazy(() => import('./pages/ExpensesPage'));
 
 const s = (el: ReactNode) => <Suspense fallback={<Loading />}>{el}</Suspense>;
 
@@ -20,4 +21,5 @@ export const routes: RouteObject[] = [
   { path: 'payroll', element: guard('payroll.manage', s(<PayrollPage />)) },
   { path: 'salary-structures', element: guard('payroll.manage', s(<SalaryStructuresPage />)) },
   { path: 'payslip-design', element: guard('payroll.manage', s(<PayslipDesignPage />)) },
+  { path: 'expenses', element: guard(['expenses.self', 'expenses.approve', 'expenses.manage'], s(<ExpensesPage />)) },
 ];

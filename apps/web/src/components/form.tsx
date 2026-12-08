@@ -89,6 +89,7 @@ export function FormModal({
   wide,
   onFieldChange,
   className,
+  footer,
 }: {
   title: ReactNode;
   fields: FieldDef[];
@@ -102,6 +103,8 @@ export function FormModal({
   onFieldChange?: (name: string, value: any, values: FormValues) => FormValues | void;
   /** Extra class on the dialog (page-specific dialog styling). */
   className?: string;
+  /** Live content under the fields, drawn from the current values (e.g. a price summary). */
+  footer?: (values: FormValues) => ReactNode;
 }) {
   const [values, setValues] = useState<FormValues>(() => Object.fromEntries(fields.map((f) => [f.name, initialValue(f, initial)])));
   const [files, setFiles] = useState<Record<string, File | null>>({});
@@ -199,6 +202,7 @@ export function FormModal({
         ))}
         <button type="submit" hidden />
       </form>
+      {footer?.(values)}
       {formError && <div className="field-error" role="alert">{formError}</div>}
     </Modal>
   );

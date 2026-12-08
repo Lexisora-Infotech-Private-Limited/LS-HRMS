@@ -222,7 +222,9 @@ export class MastersService {
       const start = e.joiningDate && keyOf(e.joiningDate) > input.effectiveFrom ? e.joiningDate : from;
       // Re-allocating the same shift as HR's last allocation for this employee only moves its dates (no new row);
       // a different shift adds a row.
-      const latest = await this.prisma.shiftAssignment.findFirst({ where: { employeeId: e.id }, orderBy: [{ createdAt: 'desc' }] });
+      // One-day shift-swap rows are not HR allocations: never 'the latest allocation', never an overlap.
+      const notSwap = { AND: [{ OR: [{ assignedByName: null }, { NOT: { assignedByName: { startsWith: 'Shift swap' } } }] }] };
+      const latest = await this.prisma.shiftAssignment.findFirst({ where: { employeeId: e.id, ...notSwap }, orderBy: [{ createdAt: 'desc' }] });
       const same = latest && latest.shiftId === shift.id ? latest : null;
       const others = same ? { id: { not: same.id } } : {};
       if (same && keyOf(same.effectiveFrom) <= today && keyOf(same.effectiveFrom) < input.effectiveFrom && (await this.locks.isLocked(keyOf(same.effectiveFrom)))) {
@@ -230,7 +232,7 @@ export class MastersService {
       }
       // overlap check against closed ranges that are not the open-ended current one
       const overlapping = await this.prisma.shiftAssignment.findFirst({
-        where: { employeeId: e.id, ...others, effectiveTo: { not: null, gte: start }, effectiveFrom: to ? { lte: to } : undefined },
+        where: { employeeId: e.id, ...others, ...notSwap, effectiveTo: { not: null, gte: start }, effectiveFrom: to ? { lte: to } : undefined },
       });
       if (overlapping && keyOf(overlapping.effectiveFrom) >= keyOf(start)) {
         throw new AppError(409, 'ALLOCATION_OVERLAP', `${e.fullName} already has a shift allocation in this range`);

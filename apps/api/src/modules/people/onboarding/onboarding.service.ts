@@ -28,6 +28,7 @@ import { NotificationsService } from '../../../core/notifications/notifications.
 import { PrismaService } from '../../../core/prisma/prisma.service';
 import { EventsService } from '../../../core/registry/events.service';
 import { currentRegion } from '../../../core/region/region-cache';
+import { RtwService } from '../rtw/rtw.service';
 import { SettingsService } from '../../../core/settings/settings.service';
 import { loadCompensation } from '../compensation';
 import { EsignService } from '../documents/esign.service';
@@ -108,6 +109,7 @@ export class OnboardingService {
     private readonly notify: NotificationsService,
     private readonly audit: AuditService,
     private readonly events: EventsService,
+    private readonly rtw: RtwService,
   ) {}
 
   // ── Templates ────────────────────────────────────────────────────────────
@@ -669,6 +671,9 @@ export class OnboardingService {
 
   async override(employeeId: string, reason: string) {
     const ob = await this.mustLoad(employeeId);
+    // UK law, not company policy: an HR override cannot skip the right to work check.
+    const rtwBlocker = await this.rtw.workBlocker(employeeId);
+    if (rtwBlocker) throw new AppError(409, 'RTW_REQUIRED', `${rtwBlocker}. A right to work check must be recorded before onboarding is completed; it cannot be overridden.`);
     await this.apply(ob, { type: 'OVERRIDE' });
     await this.prisma.onboarding.update({ where: { id: ob.id }, data: { overrideReason: reason } });
     await this.audit.record({ action: 'onboarding.override', entity: 'Onboarding', entityId: ob.id, meta: { reason } });
@@ -702,12 +707,16 @@ export class OnboardingService {
     } else await this.maybeComplete(employeeId);
   }
 
-  /** SUBMITTED → COMPLETED once every required document and the bank account are verified. */
+  /**
+   * SUBMITTED → COMPLETED once every required document and the bank account are verified and,
+   * in the UK, a valid right to work check is on file (recording one re-runs this).
+   */
   async maybeComplete(employeeId: string) {
     const ob = await this.load(employeeId);
     if (!ob || ob.status !== 'SUBMITTED' || !ob.bankVerifiedAt) return false;
     const open = await this.prisma.employeeDocument.count({ where: { employeeId, docType: { in: [...(isUkTenant() ? UK_VERIFY_TYPES : VERIFY_TYPES)] }, isCurrent: true, deletedAt: null, verificationStatus: { in: ['PENDING', 'REJECTED'] } } });
     if (open) return false;
+    if (await this.rtw.workBlocker(employeeId)) return false;
     await this.apply(ob, { type: 'ALL_VERIFIED' });
     await this.notify.notify({ userIds: await this.notify.usersForEmployees([employeeId]), type: 'people.onboardingCompleted', title: 'Your onboarding is complete', body: 'HR has verified your documents and bank details.', link: '/onboarding', from: 'HR' });
     await this.audit.record({ action: 'onboarding.completed', entity: 'Onboarding', entityId: ob.id });

@@ -39,6 +39,9 @@ export const NAV: NavGroup[] = [
     group: 'Home',
     items: [
       { id: 'dashboard', label: 'Dashboard', path: '/dashboard', permission: 'dashboard.view' },
+      { id: 'workspace', label: 'My workspace', path: '/my', permission: 'dashboard.view' },
+      { id: 'assistant', label: 'HR assistant', path: '/assistant', permission: 'assistant.use' },
+      { id: 'inbox', label: 'Approvals inbox', path: '/inbox', permission: ['leave.approve', 'leave.manage', 'attendance.regularize.approve', 'attendance.manage', 'timesheet.approve.l1', 'timesheet.approve.l2', 'expenses.approve', 'expenses.manage'] },
       { id: 'feed', label: 'Company feed', path: '/feed', permission: 'feed.view' },
       { id: 'notices', label: 'Notice board', path: '/notices', permission: 'notices.view' },
       { id: 'chat', label: 'Comms hub', path: '/chat', permission: 'chat.use' },
@@ -49,6 +52,7 @@ export const NAV: NavGroup[] = [
     items: [
       { id: 'attendance', label: 'Attendance', path: '/attendance', permission: 'attendance.self' },
       { id: 'timesheet', label: 'My timesheet', path: '/timesheet', permission: 'timesheet.self' },
+      { id: 'workforce', label: 'Overtime & shift swaps', path: '/workforce', permission: ['attendance.self', 'attendance.manage'] },
       { id: 'approvals', label: 'Timesheet approvals', path: '/approvals', permission: ['timesheet.approve.l1', 'timesheet.approve.l2', 'attendance.regularize.approve'] },
       { id: 'leave', label: 'Time off', path: '/leave', permission: 'leave.self' },
       { id: 'leaveAdmin', label: 'Leave setup', path: '/leave-setup', permission: ['leave.manage', 'holidays.manage'] },
@@ -69,6 +73,9 @@ export const NAV: NavGroup[] = [
     group: 'People',
     items: [
       { id: 'employees', label: 'Employees', path: '/employees', permission: 'employees.view' },
+      { id: 'analytics', label: 'HR analytics', path: '/analytics', permission: 'analytics.view' },
+      { id: 'compliance', label: 'Compliance centre', path: '/compliance', permission: 'compliance.view' },
+      { id: 'resignations', label: 'Resignations', path: '/resignations', permission: 'employees.manage' },
       { id: 'right-to-work', label: 'Right to work', path: '/right-to-work', permission: 'rtw.manage', regions: ['GB'] },
       { id: 'onboarding', label: 'Paperless onboarding', path: '/onboarding', permission: 'onboarding.self' },
       { id: 'shifts', label: 'Shifts', path: '/shifts', permission: 'shifts.manage' },
@@ -83,6 +90,7 @@ export const NAV: NavGroup[] = [
     group: 'Finance',
     items: [
       { id: 'payslips', label: 'My payslips', path: '/payslips', permission: 'payslips.self' },
+      { id: 'expenses', label: 'Expenses', path: '/expenses', permission: ['expenses.self', 'expenses.approve', 'expenses.manage'] },
       { id: 'payroll', label: 'Payroll run', path: '/payroll', permission: 'payroll.manage' },
       { id: 'salary-structures', label: 'Salary structures', path: '/salary-structures', permission: 'payroll.manage' },
       { id: 'payslip-design', label: 'Payslip design', path: '/payslip-design', permission: 'payroll.manage' },
@@ -117,6 +125,7 @@ export const NAV: NavGroup[] = [
       { id: 'roles', label: 'Roles & access', path: '/roles', permission: 'roles.manage' },
       { id: 'settings', label: 'Attendance policy', path: '/attendance-policy', permission: 'settings.attendance' },
       { id: 'region', label: 'Region & compliance', path: '/region', permission: 'region.manage' },
+      { id: 'integrations', label: 'Integrations', path: '/integrations', permission: 'integrations.manage' },
       { id: 'audit', label: 'Audit log', path: '/audit', permission: 'audit.view' },
       { id: 'notif', label: 'Alerts', path: '/alerts', permission: 'alerts.view' },
     ],

@@ -23,6 +23,8 @@ import { JobsService } from './recruitment/jobs.service';
 import { CandidatesController, InterviewsController, JobsController } from './recruitment/recruitment.controller';
 import { RtwController } from './rtw/rtw.controller';
 import { RtwService } from './rtw/rtw.service';
+import { LifecycleController } from './lifecycle/lifecycle.controller';
+import { LifecycleService } from './lifecycle/lifecycle.service';
 import { VcardService } from './vcard/vcard.service';
 
 /**
@@ -48,6 +50,7 @@ import { VcardService } from './vcard/vcard.service';
     IdCardsController,
     VcardController,
     RtwController,
+    LifecycleController,
   ],
   providers: [
     PeopleAccess,
@@ -67,6 +70,7 @@ import { VcardService } from './vcard/vcard.service';
     InterviewsService,
     AppraisalsService,
     RtwService,
+    LifecycleService,
     PeopleJobs,
   ],
   exports: [EmployeesService, IdCardsService, VaultService],

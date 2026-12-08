@@ -288,6 +288,7 @@ function UploadModal({ uk, options, existing, initialType, onClose, onSubmit }: 
   const [fileErr, setFileErr] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [tags, setTags] = useState('');
+  const [expiresOn, setExpiresOn] = useState('');
   const [drag, setDrag] = useState(false);
   const [busy, setBusy] = useState(false);
   const [tried, setTried] = useState(false);
@@ -322,7 +323,7 @@ function UploadModal({ uk, options, existing, initialType, onClose, onSubmit }: 
     setBusy(true);
     try {
       const f = await uploadFile(file, 'vault');
-      await onSubmit({ docType, fileId: f.id, title: title.trim() || undefined, tags: tags.trim() || undefined });
+      await onSubmit({ docType, fileId: f.id, title: title.trim() || undefined, tags: tags.trim() || undefined, expiresOn: expiresOn || undefined });
       onClose();
     } catch (e) {
       toastError(e);
@@ -416,6 +417,11 @@ function UploadModal({ uk, options, existing, initialType, onClose, onSubmit }: 
             <div className="field">
               <label htmlFor="vt-tags">Tags</label>
               <input id="vt-tags" className="input" value={tags} onChange={(e) => setTags(e.target.value)} placeholder="e.g. 2024, original" />
+            </div>
+            <div className="field">
+              <label htmlFor="vt-expires">Valid until</label>
+              <input id="vt-expires" type="date" className="input" value={expiresOn} onChange={(e) => setExpiresOn(e.target.value)} />
+              <span className="faint" style={{ fontSize: 12 }}>Passport, visa, licence: you are reminded before it expires</span>
             </div>
           </div>
         </div>

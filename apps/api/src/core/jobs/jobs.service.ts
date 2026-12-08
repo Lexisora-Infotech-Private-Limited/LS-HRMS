@@ -5,6 +5,8 @@ import { env } from '../../config/env';
 import { runAsTenant } from '../context/request-context';
 
 type Handler = (data: any) => Promise<unknown>;
+/** Called once a job has used up its retries (Integrations page failure log). */
+export type JobFailureHook = (name: string, data: Record<string, unknown>, error: Error, attempts: number) => void;
 
 /**
  * Thin BullMQ wrapper. Domains register named handlers in onModuleInit:
@@ -21,6 +23,21 @@ export class JobsService implements OnModuleDestroy {
   private queue?: Queue;
   private worker?: Worker;
   private inline = env.JOBS_DISABLED;
+  private failureHooks: JobFailureHook[] = [];
+
+  onFinalFailure(hook: JobFailureHook) {
+    this.failureHooks.push(hook);
+  }
+
+  private failed(name: string, data: Record<string, unknown>, error: Error, attempts: number) {
+    for (const h of this.failureHooks) {
+      try {
+        h(name, data, error, attempts);
+      } catch {
+        /* a broken hook must never break the queue */
+      }
+    }
+  }
 
   private ensure() {
     if (this.inline || this.queue) return;
@@ -33,7 +50,10 @@ export class JobsService implements OnModuleDestroy {
         async (job) => this.run(job.name, job.data),
         { connection: this.connection, concurrency: 4 },
       );
-      this.worker.on('failed', (job, err) => this.log.error(`Job ${job?.name} failed: ${err.message}`));
+      this.worker.on('failed', (job, err) => {
+        this.log.error(`Job ${job?.name} failed: ${err.message}`);
+        if (job && job.attemptsMade >= (job.opts.attempts ?? 1)) this.failed(job.name, job.data ?? {}, err, job.attemptsMade);
+      });
     } catch (e) {
       this.log.warn(`Queue unavailable, running jobs inline: ${(e as Error).message}`);
       this.inline = true;
@@ -48,7 +68,13 @@ export class JobsService implements OnModuleDestroy {
   async enqueue(name: string, data: Record<string, unknown>, opts?: JobsOptions) {
     this.ensure();
     if (this.inline || !this.queue) {
-      setImmediate(() => void this.run(name, data).catch((e) => this.log.error(`${name}: ${e.message}`)));
+      setImmediate(
+        () =>
+          void this.run(name, data).catch((e) => {
+            this.log.error(`${name}: ${e.message}`);
+            this.failed(name, data, e as Error, 1);
+          }),
+      );
       return;
     }
     await this.queue.add(name, data, { removeOnComplete: 1000, removeOnFail: 5000, attempts: 3, backoff: { type: 'exponential', delay: 5000 }, ...opts });

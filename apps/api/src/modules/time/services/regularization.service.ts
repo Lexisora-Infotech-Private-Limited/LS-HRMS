@@ -202,6 +202,82 @@ export class RegularizationService {
     return this.prisma.attendanceRegularization.count({ where });
   }
 
+  /** When the longest-waiting correction in this person's queue arrived (inbox ageing). */
+  async pendingOldest(ctx: RequestContext): Promise<Date | null> {
+    const where: any = { status: 'PENDING', ...this.scopeWhere(ctx) };
+    if (ctx.employeeId) where.employeeId = { not: ctx.employeeId };
+    return (await this.prisma.attendanceRegularization.findFirst({ where, orderBy: { createdAt: 'asc' }, select: { createdAt: true } }))?.createdAt ?? null;
+  }
+
+  /** Delegation started: corrections waiting on `fromId` go to `toId` (if they may decide them; never their own). */
+  async delegateAway(fromId: string, toId: string): Promise<number> {
+    if (!(await this.org.canAct(toId, CORRECTION_DECIDER_PERMS))) return 0;
+    const upd = await this.prisma.attendanceRegularization.updateMany({ where: { approverEmployeeId: fromId, status: 'PENDING', employeeId: { not: toId } }, data: { approverEmployeeId: toId } });
+    return upd.count;
+  }
+
+  /**
+   * Delegation over: pending corrections with `toId` go back to whoever normal routing picks
+   * now. Ones that naturally belong to `toId` stay (routing picks them again); escalated ones stay.
+   */
+  async delegationEnded(_fromId: string, toId: string): Promise<number> {
+    const open = await this.prisma.attendanceRegularization.findMany({ where: { approverEmployeeId: toId, status: 'PENDING', escalatedAt: null }, select: { id: true, employeeId: true } });
+    let moved = 0;
+    for (const r of open) {
+      const emp = await this.prisma.employee.findUnique({ where: { id: r.employeeId }, select: { managerId: true } });
+      const next = (await this.org.approverUpChain(r.employeeId, emp?.managerId ?? null, CORRECTION_DECIDER_PERMS))?.id ?? null;
+      if (next === toId) continue;
+      await this.prisma.attendanceRegularization.update({ where: { id: r.id }, data: { approverEmployeeId: next } });
+      moved++;
+    }
+    return moved;
+  }
+
+  /**
+   * Daily: remind approvers of corrections waiting longer than `reminderHours`; after
+   * `escalateAfterDays` move one up the approver's own reporting line (once). Nobody above →
+   * stays put and HR is reminded too. Returns { reminded, escalated }.
+   */
+  async remindAndEscalate(sla: { reminderHours: number; escalateAfterDays: number }, now = new Date()): Promise<{ reminded: number; escalated: number }> {
+    const pending = await this.prisma.attendanceRegularization.findMany({ where: { status: 'PENDING', createdAt: { lte: new Date(now.getTime() - sla.reminderHours * 3_600_000) } }, orderBy: { createdAt: 'asc' } });
+    if (!pending.length) return { reminded: 0, escalated: 0 };
+    const names = new Map((await this.prisma.employee.findMany({ where: { id: { in: [...new Set(pending.map((p) => p.employeeId))] } }, select: { id: true, fullName: true } })).map((e) => [e.id, e.fullName]));
+    let escalated = 0;
+    const waiting = new Map<string, number>(); // approver employee id ('' = HR queue) → count
+    for (const r of pending) {
+      const ageH = (now.getTime() - r.createdAt.getTime()) / 3_600_000;
+      let approver = r.approverEmployeeId;
+      if (sla.escalateAfterDays > 0 && ageH >= sla.escalateAfterDays * 24 && !r.escalatedAt && approver) {
+        const cur = await this.prisma.employee.findUnique({ where: { id: approver }, select: { managerId: true } });
+        const next = cur ? await this.org.approverUpChain(approver, cur.managerId, CORRECTION_DECIDER_PERMS) : null;
+        if (next && next.id !== r.employeeId && next.id !== approver) {
+          await this.prisma.attendanceRegularization.update({ where: { id: r.id }, data: { approverEmployeeId: next.id, escalatedAt: now } });
+          await this.audit.record({ action: 'regularization.escalated', entity: 'AttendanceRegularization', entityId: r.id, meta: { from: approver, to: next.id } });
+          const users = await this.notifications.usersForEmployees([next.id, approver]);
+          await this.notifications.notify({
+            userIds: users,
+            type: 'regularization.escalated',
+            title: `Attendance correction escalated: ${names.get(r.employeeId) ?? 'an employee'}`,
+            body: `${dayLabel(keyOf(r.date))} · waiting ${Math.floor(ageH / 24)} days · now with ${next.name}`,
+            link: '/approvals?tab=corrections',
+            email: true,
+          });
+          for (const u of users) this.realtime.toUser(u, 'approvals.counts', {});
+          escalated++;
+          continue;
+        }
+      }
+      approver = approver ?? '';
+      waiting.set(approver, (waiting.get(approver) ?? 0) + 1);
+    }
+    // One reminder per approver, not one per request.
+    for (const [approverId, n] of waiting) {
+      const users = approverId ? await this.notifications.usersForEmployees([approverId]) : await this.notifications.usersWithPermission('attendance.manage');
+      await this.notifications.notify({ userIds: users, type: 'regularization.reminder', title: `Reminder: ${n} attendance correction${n === 1 ? ' is' : 's are'} waiting for your decision`, link: '/approvals?tab=corrections' });
+    }
+    return { reminded: [...waiting.values()].reduce((s, n) => s + n, 0), escalated };
+  }
+
   private async loadForDecision(id: string) {
     const ctx = requireContext();
     const r = await this.prisma.attendanceRegularization.findFirst({ where: { id } });

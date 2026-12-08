@@ -14,6 +14,7 @@ const TenantsPage = lazy(() => import('./pages/TenantsPage'));
 const PrivacyPage = lazy(() => import('./pages/PrivacyPage'));
 const SupportPage = lazy(() => import('./pages/SupportPage'));
 const RegionPage = lazy(() => import('./pages/RegionPage'));
+const IntegrationsPage = lazy(() => import('./pages/IntegrationsPage'));
 
 const s = (el: ReactNode) => <Suspense fallback={<Loading />}>{el}</Suspense>;
 
@@ -21,6 +22,7 @@ const s = (el: ReactNode) => <Suspense fallback={<Loading />}>{el}</Suspense>;
 export const routes: RouteObject[] = [
   { path: 'roles', element: guard('roles.manage', s(<RolesPage />)) },
   { path: 'audit', element: guard('audit.view', s(<AuditPage />)) },
+  { path: 'integrations', element: guard('integrations.manage', s(<IntegrationsPage />)) },
   { path: 'alerts', element: guard('alerts.view', s(<AlertsPage />)) },
   // Header search "See all results" — every signed-in user; each provider applies its own permissions.
   { path: 'search', element: s(<SearchPage />) },

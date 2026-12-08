@@ -173,6 +173,8 @@ export function EmployeeFormModal({ profile, onClose, onCreated }: { profile?: P
       ? ([
           { name: 'bloodGroup', label: 'Blood group', type: 'select', options: PEOPLE_BLOOD_GROUPS.map((b) => ({ value: b, label: b })) },
           { name: 'dateOfBirth', label: 'Date of birth', type: 'date' },
+          { name: 'probationEndDate', label: 'Probation ends', type: 'date', hint: 'Blank = no probation. Confirm or extend it on the Career tab.' },
+          { name: 'contractEndDate', label: 'Contract ends', type: 'date', hint: 'Fixed-term and contract staff. Blank = open-ended.' },
           { name: 'maritalStatus', label: 'Marital status', type: 'select', options: ['Single', 'Married', 'Other'].map((g) => ({ value: g, label: g })) },
           { name: 'emergencyContactName', label: 'Emergency contact name', type: 'text' },
           { name: 'emergencyContactPhone', label: 'Emergency contact phone', type: 'phone' },
@@ -288,6 +290,7 @@ export function DocumentsTable({ rows, loading, employeeId }: { rows: (ProfileDo
     { key: 'd', header: 'Document', render: (r) => <div><div>{r.title}</div>{r.rejectionReason && r.status === 'REJECTED' && <div className="pp-err">{r.rejectionReason}</div>}</div> },
     { key: 'c', header: 'Category', render: (r) => r.categoryLabel },
     { key: 'u', header: 'Uploaded', render: (r) => formatDate(r.uploadedAt) },
+    { key: 'x', header: 'Valid until', render: (r) => (r.expiresOn ? <span style={{ color: r.expiresOn < todayKey() ? 'var(--color-danger)' : undefined }}>{formatDate(r.expiresOn)}{r.expiresOn < todayKey() ? ' · expired' : ''}</span> : '—') },
     { key: 's', header: 'Status', render: (r) => <DocStatus status={r.status} label={r.statusLabel} /> },
     {
       key: 'a',

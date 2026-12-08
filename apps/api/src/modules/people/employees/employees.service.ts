@@ -64,6 +64,8 @@ import { VaultService } from '../documents/vault.service';
 import { CryptoService } from '../../../core/crypto/crypto.service';
 import { currentRegion } from '../../../core/region/region-cache';
 import { EmployeeEraseService, eraseOnDate } from './erase.service';
+import { RtwService } from '../rtw/rtw.service';
+import { assertSeatFree } from '../../../core/auth/entitlement-hooks';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import { buildEmployeeTemplate, readEmployeesXlsx } from './employee-xlsx';
@@ -101,6 +103,7 @@ export class EmployeesService {
     private readonly vault: VaultService,
     private readonly crypto: CryptoService,
     private readonly erase: EmployeeEraseService,
+    private readonly rtw: RtwService,
   ) {}
 
   // ── Directory ────────────────────────────────────────────────────────────
@@ -285,6 +288,8 @@ export class EmployeesService {
       throw conflict(`${email} already belongs to an employee`, 'EMAIL_TAKEN');
     }
     if (await this.prisma.user.findFirst({ where: { email }, select: { id: true } })) throw conflict(`${email} already has a login`, 'EMAIL_TAKEN');
+    // Every new login takes a seat, whichever screen adds it (Add employee, import, hire a candidate).
+    await assertSeatFree(ctx.tenantId);
     this.checkIdentity(input, { pan: false, aadhaar: false });
     const [dept, desig] = await Promise.all([
       this.prisma.department.findUnique({ where: { id: input.departmentId } }),
@@ -467,7 +472,8 @@ export class EmployeesService {
 
   // ── Update ───────────────────────────────────────────────────────────────
 
-  async update(id: string, input: UpdateEmployeeInput) {
+  /** `opts.career`: this edit is a promotion or transfer recorded by HR (kept as one career event). */
+  async update(id: string, input: UpdateEmployeeInput, opts: { career?: { type: 'PROMOTION' | 'TRANSFER'; effectiveDate: string; note?: string | null } } = {}) {
     const before = await this.prisma.employee.findUnique({ where: { id } });
     if (!before) throw notFound('Employee');
     // PAN / Aadhaar go through applyIdentity (encrypted, vault), never into the generic field diff or its audit log.
@@ -514,7 +520,7 @@ export class EmployeesService {
     };
     for (const [k, v] of Object.entries(dto)) {
       if (v === undefined) continue;
-      if (k === 'joiningDate' || k === 'dateOfBirth') set(k as any, v ? toDbDate(v as string) : null);
+      if (k === 'joiningDate' || k === 'dateOfBirth' || k === 'probationEndDate' || k === 'contractEndDate') set(k as any, v ? toDbDate(v as string) : null);
       else set(k as any, v);
     }
     if (dto.fullName) {
@@ -527,7 +533,7 @@ export class EmployeesService {
     await this.prisma.employee.update({ where: { id }, data });
     if (dto.fullName) await this.prisma.user.updateMany({ where: { id: before.userId ?? '' }, data: { name: dto.fullName } });
     await this.audit.record({ action: 'employee.updated', entity: 'Employee', entityId: id, meta: { changed: changed as Prisma.InputJsonValue } });
-    this.events.emit('employee.updated', { employeeId: id, changed });
+    this.events.emit('employee.updated', { employeeId: id, changed, ...(opts.career ? { career: opts.career } : {}) });
     await this.idcards.refresh(id);
     return { ok: true, changed, identityChanged };
   }
@@ -816,6 +822,8 @@ export class EmployeesService {
     const e = await this.prisma.employee.findUnique({ where: { id }, include: { user: true } });
     if (!e || e.erasedAt) throw notFound('Employee');
     if (!e.deletedAt) throw conflict('This employee is not deleted', 'NOT_DELETED');
+    // Restoring gives the login back, so it needs a free seat like a new employee.
+    if (e.user && e.status !== 'EXITED') await assertSeatFree(requireContext().tenantId);
     await this.prisma.employee.update({ where: { id }, data: { deletedAt: null, deletedByName: null, deleteReason: null } });
     // Exited people stay signed out; others get their account back (still invited if they never set a password).
     if (e.user && e.status !== 'EXITED') await this.prisma.raw.user.update({ where: { id: e.user.id }, data: { status: e.user.passwordHash ? 'ACTIVE' : 'INVITED' } });
@@ -871,7 +879,21 @@ export class EmployeesService {
   }
 
   /**
-   * Daily 00:05 IST: joiners become ACTIVE on their joining date; HR is told if onboarding is incomplete.
+   * A UK joiner held in onboarding for want of a valid right to work check starts as soon as one
+   * is recorded (if their joining date has come). Returns whether they were activated.
+   */
+  async activateIfDue(employeeId: string): Promise<boolean> {
+    const e = await this.prisma.employee.findUnique({ where: { id: employeeId }, select: { id: true, status: true, joiningDate: true } });
+    if (!e || e.status !== 'ONBOARDING' || !e.joiningDate || e.joiningDate > toDbDate(todayKey())) return false;
+    if (await this.rtw.workBlocker(e.id)) return false;
+    await this.setStatus(e.id, 'ONBOARDING', 'ACTIVE');
+    return true;
+  }
+
+  /**
+   * Daily 00:05 local time: joiners become ACTIVE on their joining date; HR is told if onboarding is incomplete.
+   * UK joiners without a valid right to work check stay ONBOARDING (it must be done before they
+   * start work) and HR is alerted every day until it is recorded.
    * Also nudges HR once a day about exits whose last working day has passed but are still open —
    * the status stays NOTICE_PERIOD until HR completes the checklist, so this is the only signal HR gets.
    */
@@ -880,6 +902,20 @@ export class EmployeesService {
     const due = await this.prisma.employee.findMany({ where: { status: 'ONBOARDING', joiningDate: { lte: today } } });
     const hr = await this.notify.usersWithPermission('onboarding.manage');
     for (const e of due) {
+      const blocker = await this.rtw.workBlocker(e.id);
+      if (blocker) {
+        const rtwHr = [...new Set([...hr, ...(await this.rtw.hrUsers())])];
+        await this.notify.notify({
+          userIds: rtwHr,
+          type: 'people.rtwStartBlocked',
+          title: `${e.fullName} cannot start yet: right to work check needed`,
+          body: `${blocker}. ${e.empCode} stays in onboarding until a valid check is recorded on the Right to work page.`,
+          link: `/right-to-work?employee=${e.id}`,
+          from: 'System',
+          email: true,
+        });
+        continue;
+      }
       await this.setStatus(e.id, 'ONBOARDING', 'ACTIVE');
       const ob = await this.prisma.onboarding.findUnique({ where: { employeeId: e.id } });
       if (ob && ob.status !== 'COMPLETED' && ob.status !== 'SUBMITTED') {

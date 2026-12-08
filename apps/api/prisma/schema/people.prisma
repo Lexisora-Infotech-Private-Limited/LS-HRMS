@@ -73,6 +73,8 @@ model EmployeeDocument {
   rejectionReason    String?
   esignEnvelopeId    String?
   tags               String[]
+  /// Passport, visa, licence, certificate…: the document is no longer valid after this date.
+  expiresOn          DateTime?             @db.Date
   uploadedAt         DateTime              @default(now())
   uploadedByUserId   String?
   deletedAt          DateTime?
@@ -103,21 +105,21 @@ enum OnboardingStepStatus {
 }
 
 model Onboarding {
-  id              String           @id @default(cuid())
-  tenantId        String
-  employeeId      String           @unique
-  status          OnboardingStatus @default(NOT_STARTED)
-  invitedAt       DateTime?
-  startedAt       DateTime?
-  submittedAt     DateTime?
-  completedAt     DateTime?
-  bankVerifiedAt  DateTime?
-  bankVerifiedBy  String?
-  overrideReason  String?
-  declinedReason  String?
-  steps           OnboardingStep[]
-  createdAt       DateTime         @default(now())
-  updatedAt       DateTime         @updatedAt
+  id             String           @id @default(cuid())
+  tenantId       String
+  employeeId     String           @unique
+  status         OnboardingStatus @default(NOT_STARTED)
+  invitedAt      DateTime?
+  startedAt      DateTime?
+  submittedAt    DateTime?
+  completedAt    DateTime?
+  bankVerifiedAt DateTime?
+  bankVerifiedBy String?
+  overrideReason String?
+  declinedReason String?
+  steps          OnboardingStep[]
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
 
   @@index([tenantId, status])
 }
@@ -239,39 +241,95 @@ model ExitCase {
 }
 
 model ExitChecklistItem {
-  id           String    @id @default(cuid())
-  tenantId     String
-  exitCaseId   String
-  exitCase     ExitCase  @relation(fields: [exitCaseId], references: [id], onDelete: Cascade)
-  key          String // ASSET_RETURN IDCARD_SURRENDER KT_HANDOVER ACCESS_REVOKE FNF_SETTLEMENT RELIEVING_LETTER EXIT_INTERVIEW
-  label        String
-  ownerRole    String
-  blocking     Boolean   @default(false)
-  auto         Boolean   @default(false)
-  status       String    @default("PENDING") // PENDING | DONE | NA
-  doneByName   String?
-  doneAt       DateTime?
-  note         String?
-  order        Int       @default(0)
+  id         String    @id @default(cuid())
+  tenantId   String
+  exitCaseId String
+  exitCase   ExitCase  @relation(fields: [exitCaseId], references: [id], onDelete: Cascade)
+  key        String // ASSET_RETURN IDCARD_SURRENDER KT_HANDOVER ACCESS_REVOKE FNF_SETTLEMENT RELIEVING_LETTER EXIT_INTERVIEW
+  label      String
+  ownerRole  String
+  blocking   Boolean   @default(false)
+  auto       Boolean   @default(false)
+  status     String    @default("PENDING") // PENDING | DONE | NA
+  doneByName String?
+  doneAt     DateTime?
+  note       String?
+  order      Int       @default(0)
 
   @@unique([exitCaseId, key])
   @@index([tenantId])
 }
 
+// ── Employee lifecycle: career history and resignations ─────────────────────
+
+enum CareerEventType {
+  PROMOTION
+  TRANSFER
+  DESIGNATION_CHANGE
+  MANAGER_CHANGE
+  PROBATION_CONFIRMED
+  PROBATION_EXTENDED
+  CONTRACT_EXTENDED
+}
+
+/// One step in an employee's career (promotion, transfer, probation outcome…). Names are
+/// snapshots, so history reads the same after a designation or department is renamed.
+model CareerEvent {
+  id            String          @id @default(cuid())
+  tenantId      String
+  employeeId    String
+  type          CareerEventType
+  effectiveDate DateTime        @db.Date
+  fromLabel     String?
+  toLabel       String?
+  note          String?
+  byName        String?
+  createdAt     DateTime        @default(now())
+
+  @@index([tenantId, employeeId])
+  @@index([tenantId, type])
+}
+
+enum ResignationStatus {
+  SUBMITTED
+  ACCEPTED
+  DECLINED
+  WITHDRAWN
+}
+
+/// An employee's own resignation, before HR starts the exit (accepting it opens the ExitCase).
+model ResignationRequest {
+  id              String            @id @default(cuid())
+  tenantId        String
+  employeeId      String
+  submittedOn     DateTime          @db.Date
+  proposedLastDay DateTime?         @db.Date
+  reason          String
+  status          ResignationStatus @default(SUBMITTED)
+  decidedByName   String?
+  decidedAt       DateTime?
+  decisionNote    String?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  @@index([tenantId, status])
+  @@index([tenantId, employeeId])
+}
+
 model EmployeeImport {
-  id              String   @id @default(cuid())
+  id              String    @id @default(cuid())
   tenantId        String
   filename        String
-  status          String   @default("VALIDATED") // VALIDATED | DONE | FAILED
+  status          String    @default("VALIDATED") // VALIDATED | DONE | FAILED
   options         Json
   totalRows       Int
   validRows       Int
-  importedRows    Int      @default(0)
+  importedRows    Int       @default(0)
   /// Parsed + normalised rows (valid ones) ready to commit.
   rows            Json
   rowErrors       Json
   createdByUserId String?
-  createdAt       DateTime @default(now())
+  createdAt       DateTime  @default(now())
   committedAt     DateTime?
 
   @@index([tenantId, createdAt])
@@ -843,16 +901,16 @@ model IdCard {
 }
 
 model IdCardPrintBatch {
-  id           String   @id @default(cuid())
-  tenantId     String
-  code         String
-  vendorEmail  String
-  cardCount    Int
-  pdfFileId    String
-  status       String   @default("SENT") // QUEUED | SENT | ACKNOWLEDGED | DELIVERED | FAILED
-  sentAt       DateTime?
-  sentByName   String?
-  createdAt    DateTime @default(now())
+  id          String    @id @default(cuid())
+  tenantId    String
+  code        String
+  vendorEmail String
+  cardCount   Int
+  pdfFileId   String
+  status      String    @default("SENT") // QUEUED | SENT | ACKNOWLEDGED | DELIVERED | FAILED
+  sentAt      DateTime?
+  sentByName  String?
+  createdAt   DateTime  @default(now())
 
   @@index([tenantId, createdAt])
 }

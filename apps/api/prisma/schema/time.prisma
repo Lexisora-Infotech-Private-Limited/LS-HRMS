@@ -331,6 +331,8 @@ model AttendanceRegularization {
   decidedByName      String?
   decidedAt          DateTime?
   decisionComment    String?
+  /// Set when an overdue request was moved up the reporting line (moves once).
+  escalatedAt        DateTime?
   createdAt          DateTime             @default(now())
 
   @@index([tenantId, approverEmployeeId, status])
@@ -621,4 +623,91 @@ model TimesheetEvent {
   at          DateTime @default(now())
 
   @@index([tenantId, timesheetId])
+}
+
+// ── Workforce: overtime, shift swaps, working-time opt-outs ─────────────────
+
+enum OvertimeStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+/// Time worked beyond the shift on a finished day (or any work on a weekly off / holiday),
+/// found by the nightly job when the company's overtime policy is on. Approved entries are
+/// paid through payroll when the policy says so (event overtime.approved).
+model OvertimeEntry {
+  id                 String         @id @default(cuid())
+  tenantId           String
+  employeeId         String
+  date               DateTime       @db.Date
+  /// WORKDAY | WEEKLY_OFF | HOLIDAY
+  kind               String
+  workedMinutes      Int
+  expectedMinutes    Int
+  overtimeMinutes    Int
+  status             OvertimeStatus @default(PENDING)
+  employeeNote       String?
+  approverEmployeeId String?
+  decidedByName      String?
+  decidedAt          DateTime?
+  decisionComment    String?
+  /// Minutes approved (may be less than found).
+  approvedMinutes    Int?
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+
+  @@unique([employeeId, date])
+  @@index([tenantId, approverEmployeeId, status])
+  @@index([tenantId, status, date])
+}
+
+enum ShiftSwapStatus {
+  PENDING_PEER
+  PENDING_MANAGER
+  APPROVED
+  DECLINED
+  CANCELLED
+}
+
+/// Two colleagues swap shifts for one day: the colleague agrees, then the requester's approver
+/// decides. Approval adds one-day ShiftAssignment rows for both (assignedByName starts with Shift swap).
+model ShiftSwapRequest {
+  id                 String          @id @default(cuid())
+  tenantId           String
+  requesterId        String
+  peerId             String
+  date               DateTime        @db.Date
+  requesterShiftId   String
+  peerShiftId        String
+  reason             String?
+  status             ShiftSwapStatus @default(PENDING_PEER)
+  peerRespondedAt    DateTime?
+  approverEmployeeId String?
+  decidedByName      String?
+  decidedAt          DateTime?
+  decisionComment    String?
+  createdAt          DateTime        @default(now())
+  updatedAt          DateTime        @updatedAt
+
+  @@index([tenantId, requesterId, date])
+  @@index([tenantId, peerId, status])
+  @@index([tenantId, approverEmployeeId, status])
+}
+
+/// A worker's written agreement to work more than the weekly working-time limit on average
+/// (UK Working Time Regulations opt-out). Withdrawn = no longer applies.
+model WorkingTimeOptOut {
+  id             String    @id @default(cuid())
+  tenantId       String
+  employeeId     String
+  signedOn       DateTime  @db.Date
+  /// Signed copy (optional).
+  fileId         String?
+  note           String?
+  withdrawnOn    DateTime? @db.Date
+  recordedByName String?
+  createdAt      DateTime  @default(now())
+
+  @@index([tenantId, employeeId])
 }

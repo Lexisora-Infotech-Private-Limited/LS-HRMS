@@ -1,8 +1,11 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import {
+  FREE_SEATS,
+  GROWTH_PRICE_PAISE,
   GST_STATE_NAMES,
   ROOT_DOMAIN,
+  formatRupees,
   SUPPORT_STATUS_LABELS_PLATFORM,
   formatDate,
   formatINR,
@@ -36,6 +39,78 @@ function statusClass(r: { status: string; statusTone: string }): string {
 
 const STATE_OPTIONS = Object.entries(GST_STATE_NAMES).map(([value, label]) => ({ value, label }));
 
+/** Paid plans start above the free seats (same rule as the API's initialQuantity). */
+const MIN_PAID_SEATS = FREE_SEATS + 1;
+const INVITE_VALID_DAYS = 7;
+const INVOICE_DUE_DAYS = 15;
+
+/** Start + 1 or 12 months, the way the API sets currentPeriodEnd (billing.logic addCycle). */
+function addMonths(d: Date, months: number): Date {
+  const out = new Date(d);
+  out.setUTCMonth(out.getUTCMonth() + months);
+  return out;
+}
+
+/**
+ * Live summary of what "Create tenant" will set up: term (start → renewal, days), users, price and
+ * invoice. Mirrors TenantsService.create / BillingService.issueOpeningInvoice; GST is added on the invoice.
+ */
+function PlanSummary({ v }: { v: Record<string, any> }) {
+  const plan = String(v.planCode ?? 'FREE');
+  const start = new Date();
+  const n = Number(v.seats);
+  const seats = plan === 'FREE' ? FREE_SEATS : Math.max(MIN_PAID_SEATS, Number.isFinite(n) && n > 0 ? Math.floor(n) : MIN_PAID_SEATS);
+  const rows: { k: string; v: ReactNode }[] = [];
+  let title = '';
+  if (plan === 'FREE') {
+    title = 'Free plan';
+    rows.push(
+      { k: 'Term', v: `Starts ${formatDate(start)} · no end date, nothing to renew` },
+      { k: 'Users', v: `Up to ${FREE_SEATS} users` },
+      { k: 'Price', v: `${formatRupees(0)} · no invoice` },
+    );
+  } else {
+    const yearly = plan === 'ENTERPRISE' || v.cycle === 'YEARLY';
+    const months = yearly ? 12 : 1;
+    const end = addMonths(start, months);
+    const days = Math.round((end.getTime() - start.getTime()) / 86_400_000);
+    const billed = seats - FREE_SEATS;
+    title = plan === 'ENTERPRISE' ? 'Enterprise · 1-year contract' : `Growth · ${yearly ? 'yearly (12 months)' : 'monthly (1 month)'}`;
+    rows.push(
+      { k: 'Term', v: <>{formatDate(start)} → {formatDate(end)} · <b>{days} days</b>, then renews {yearly ? 'yearly' : 'monthly'}</> },
+      { k: 'Users', v: <><b>{seats} seats</b> · {FREE_SEATS} free + {billed} billed</> },
+    );
+    if (plan === 'GROWTH') {
+      const unit = GROWTH_PRICE_PAISE[yearly ? 'YEARLY' : 'MONTHLY'];
+      const subtotal = billed * unit * months;
+      rows.push(
+        { k: 'Price', v: <>{billed} × {formatRupees(unit)}{months > 1 ? ` × ${months} months` : ' × 1 month'} = <b>{formatRupees(subtotal)}</b> + GST</> },
+        { k: 'Invoice', v: `Issued today, due in ${INVOICE_DUE_DAYS} days · prices in ₹ for every country` },
+      );
+    } else {
+      rows.push({ k: 'Price', v: 'Custom contract price · no invoice is created here, bill it offline' });
+    }
+  }
+  rows.push({ k: 'Admin login', v: `Invite email, link valid ${INVITE_VALID_DAYS} days · workspace ${v.domain ? `${v.domain}.${ROOT_DOMAIN}` : `<domain>.${ROOT_DOMAIN}`}` });
+  return (
+    <section className="tn-plansum" aria-live="polite">
+      <div className="tn-plansum-head">
+        <Icon name="receipt" size={16} />
+        <b>Plan summary</b>
+        <span>{title}{v.region === 'GB' ? ' · United Kingdom' : ' · India'}</span>
+      </div>
+      <dl>
+        {rows.map((r) => (
+          <div key={r.k}>
+            <dt>{r.k}</dt>
+            <dd>{r.v}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
 /** Add tenant (wireframe FORMS "tenant"), with the spec's paid-plan reveals. */
 const tenantFields: FieldDef[] = [
   { name: 'company', label: 'Company', type: 'text', span: 2, required: true, placeholder: 'Nova Clinics' },
@@ -57,9 +132,9 @@ const tenantFields: FieldDef[] = [
     type: 'select',
     required: true,
     options: [
-      { value: 'FREE', label: 'Free (10 users)' },
-      { value: 'GROWTH', label: 'Growth' },
-      { value: 'ENTERPRISE', label: 'Enterprise' },
+      { value: 'FREE', label: `Free · up to ${FREE_SEATS} users · no end date` },
+      { value: 'GROWTH', label: 'Growth · per user · monthly or yearly' },
+      { value: 'ENTERPRISE', label: 'Enterprise · 1-year contract · custom price' },
     ],
   },
   { name: 'adminEmail', label: 'Admin email', type: 'email', span: 2, required: true, placeholder: 'admin@company.com' },
@@ -70,12 +145,22 @@ const tenantFields: FieldDef[] = [
     type: 'select',
     required: true,
     options: [
-      { value: 'YEARLY', label: 'Yearly · ₹149 / user / month' },
-      { value: 'MONTHLY', label: 'Monthly · ₹179 / user / month' },
+      { value: 'YEARLY', label: `Yearly · 12 months · ${formatRupees(GROWTH_PRICE_PAISE.YEARLY)} / user / month` },
+      { value: 'MONTHLY', label: `Monthly · 1 month · ${formatRupees(GROWTH_PRICE_PAISE.MONTHLY)} / user / month` },
     ],
     showIf: (v) => v.planCode === 'GROWTH',
   },
-  { name: 'seats', label: 'Seats', type: 'number', required: true, placeholder: '50', hint: 'Includes the 10 free seats', showIf: (v) => v.planCode !== 'FREE' },
+  {
+    name: 'seats',
+    label: 'Seats (users)',
+    type: 'number',
+    required: true,
+    min: MIN_PAID_SEATS,
+    placeholder: `e.g. 50 · at least ${MIN_PAID_SEATS}`,
+    hint: `Total users, including the first ${FREE_SEATS} free seats`,
+    validate: (v) => (v !== '' && v !== null && v !== undefined && (!Number.isInteger(Number(v)) || Number(v) < MIN_PAID_SEATS) ? `Enter at least ${MIN_PAID_SEATS} seats (the first ${FREE_SEATS} are free)` : null),
+    showIf: (v) => v.planCode !== 'FREE',
+  },
   { name: 'stateCode', label: 'State (place of supply)', type: 'select', required: true, options: STATE_OPTIONS, showIf: (v) => v.planCode !== 'FREE' && v.region !== 'GB' },
   { name: 'gstin', label: 'GSTIN', type: 'text', placeholder: 'Optional', showIf: (v) => v.planCode !== 'FREE' && v.region !== 'GB' },
 ];
@@ -100,6 +185,8 @@ function TenantDetail({ id, onClose }: { id: string; onClose: () => void }) {
   const reactivate = useAction(() => tenantsApi.reactivate(id), { success: (r) => `${r.company} reactivated`, invalidate: refresh, onSuccess: () => setConfirm(null) });
   const grace = useAction(() => tenantsApi.extendGrace(id, 7), { success: 'Grace period extended by 7 days', invalidate: refresh });
   const invite = useAction(() => tenantsApi.resendInvite(id), { success: (r) => r.message, invalidate: refresh });
+  const { toast } = useToast();
+  const [editingEmail, setEditingEmail] = useState(false);
 
   const shell = (body: ReactNode) => (
     <Modal className={`${RC_DLG} tn-dlg`} title={<RcDlgTitle icon="building">Tenant</RcDlgTitle>} onClose={onClose} wide>{body}</Modal>
@@ -133,6 +220,7 @@ function TenantDetail({ id, onClose }: { id: string; onClose: () => void }) {
       onClose={onClose}
       actions={
         <>
+          {invited && <button className="btn btn-secondary" onClick={() => setEditingEmail(true)}><Icon name="pen" size={14} />Change admin email</button>}
           {invited && <button className="btn btn-secondary" disabled={invite.isPending} onClick={() => invite.mutate(undefined)}><Icon name="send" size={14} />Resend admin invite</button>}
           {pastDue && !suspended && <button className="btn btn-secondary" disabled={grace.isPending} onClick={() => grace.mutate(undefined)}><Icon name="hourglass" size={14} />Extend grace +7 days</button>}
           {!d.isOperator && (suspended || d.subscription?.status === 'READ_ONLY') && <button className="btn btn-primary" onClick={() => setConfirm('reactivate')}><Icon name="refresh" size={14} />Reactivate</button>}
@@ -227,6 +315,22 @@ function TenantDetail({ id, onClose }: { id: string; onClose: () => void }) {
         </div>
       </div>
 
+      {editingEmail && (
+        <FormModal
+          className={`${RC_DLG} tn-dlg`}
+          title={<RcDlgTitle icon="user" sub={d.company}>Change admin email</RcDlgTitle>}
+          fields={[{ name: 'email', label: 'New admin email', type: 'email', span: 2, required: true, placeholder: 'admin@company.com' }]}
+          initial={{ email: d.adminContacts.find((a) => a.status === 'INVITED')?.email ?? '' }}
+          submitLabel="Change & send invite"
+          intro="Only while the invite is pending. The old invite link stops working and a new one goes to this address."
+          onSubmit={async (v) => {
+            const r = await tenantsApi.changeAdminEmail(id, String(v.email ?? ''));
+            await qc.invalidateQueries({ queryKey: saasKeys.tenantsAll });
+            toast(r.message);
+          }}
+          onClose={() => setEditingEmail(false)}
+        />
+      )}
       {confirm === 'suspend' && (
         <ConfirmDialog
           title={`Suspend ${d.company}?`}
@@ -406,6 +510,7 @@ function TenantsScreen() {
           fields={tenantFields}
           submitLabel="Create tenant"
           intro="Creates the workspace with the 5 standard roles, its subscription and an admin login. The admin gets an invite email to set a password."
+          footer={(v) => <PlanSummary v={v} />}
           onSubmit={async (v) => {
             await tenantsApi.create(v);
             await qc.invalidateQueries({ queryKey: saasKeys.tenantsAll });

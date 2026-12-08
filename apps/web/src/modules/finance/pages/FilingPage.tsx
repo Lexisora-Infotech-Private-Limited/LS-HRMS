@@ -326,6 +326,9 @@ function MarkFiledDialog({ form, period, label, onClose }: { form: FinCompliance
         </>
       }
     >
+      <p className="faint" style={{ fontSize: 13, marginTop: 0 }}>
+        Records a return you filed yourself. Lexisora does not submit returns to {useMe().region === 'GB' ? 'HMRC or Companies House' : 'the GST or income-tax portals'}.
+      </p>
       <div className="form-grid">
         <Field label={gb ? 'HMRC / Companies House reference' : 'ARN / challan / acknowledgement no.'} htmlFor="mf-ref">
           <input id="mf-ref" className="input" value={ref} onChange={(e) => setRef(e.target.value)} placeholder={gb ? 'e.g. submission receipt no.' : 'e.g. AA2409260012345'} />

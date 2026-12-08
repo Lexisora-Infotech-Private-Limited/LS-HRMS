@@ -16,6 +16,9 @@ const DEMO = [
 const SHOW_DEMO = import.meta.env.VITE_DEMO_LOGINS !== 'false';
 
 function savedWorkspace() {
+  // A link from an invite email (/login?workspace=ridex.hrms.app) wins over the last one used.
+  const fromLink = new URLSearchParams(window.location.search).get('workspace')?.trim();
+  if (fromLink) return fromLink;
   try {
     return localStorage.getItem('lx.workspace') ?? 'lexisora.hrms.app';
   } catch {

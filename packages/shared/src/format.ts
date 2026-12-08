@@ -7,6 +7,14 @@ import { activeCurrency, activeTimezone, formatGBP, formatGBPCompact, zonedDateK
  */
 export function formatINR(paise: number | bigint | null | undefined, opts: { decimals?: boolean } = {}): string {
   if (activeCurrency() === 'GBP') return formatGBP(paise, opts);
+  return formatRupees(paise, opts);
+}
+
+/**
+ * Always rupees, whatever the tenant's region: Lexisora's own subscription prices and SaaS
+ * invoices are in INR for every customer, so a UK workspace must see "₹ 179", not "£179".
+ */
+export function formatRupees(paise: number | bigint | null | undefined, opts: { decimals?: boolean } = {}): string {
   if (paise === null || paise === undefined) return '—';
   const rupees = Number(paise) / 100;
   const s = new Intl.NumberFormat('en-IN', {

@@ -178,6 +178,30 @@ export function AppShell() {
           <Outlet />
         </main>
       </div>
+      {!fullHeight && <BottomTabs groups={groups} badges={badges} onMore={() => setOpen(true)} />}
     </div>
+  );
+}
+
+/** Phone tab bar: the everyday screens the person can open, plus "More" for the full menu. Hidden on wide screens. */
+const TAB_IDS = ['workspace', 'attendance', 'inbox', 'leave', 'expenses', 'payslips'];
+function BottomTabs({ groups, badges, onMore }: { groups: ReturnType<typeof navFor>; badges: Record<string, number | undefined>; onMore: () => void }) {
+  const items = groups.flatMap((g) => g.items);
+  const tabs = TAB_IDS.map((id) => items.find((i) => i.id === id)).filter((i): i is NonNullable<typeof i> => !!i).slice(0, 4);
+  const SHORT: Record<string, string> = { workspace: 'Home', attendance: 'Attendance', inbox: 'Approvals', leave: 'Time off', expenses: 'Expenses', payslips: 'Payslips' };
+  return (
+    <nav className="bottom-tabs" aria-label="Quick navigation">
+      {tabs.map((t) => (
+        <NavLink key={t.id} to={t.path} className={({ isActive }) => `bottom-tab${isActive ? ' active' : ''}`}>
+          <Icon name={NAV_ICONS[t.id] ?? 'dot'} size={20} />
+          <span>{SHORT[t.id] ?? t.label}</span>
+          {!!badges[t.id] && <span className="bottom-tab-badge tnum">{badges[t.id]}</span>}
+        </NavLink>
+      ))}
+      <button type="button" className="bottom-tab" onClick={onMore}>
+        <Icon name="more" size={20} />
+        <span>More</span>
+      </button>
+    </nav>
   );
 }

@@ -163,6 +163,7 @@ export const tenantsApi = {
   reactivate: (id: string) => post<TenantRowDto>(`/tenants/${id}/reactivate`),
   extendGrace: (id: string, days: number) => post<TenantRowDto>(`/tenants/${id}/extend-grace`, { days }),
   resendInvite: (id: string) => post<{ message: string }>(`/tenants/${id}/resend-invite`),
+  changeAdminEmail: (id: string, email: string) => post<{ message: string }>(`/tenants/${id}/admin-email`, { email }),
 };
 
 // ── Data privacy ────────────────────────────────────────────────────────────

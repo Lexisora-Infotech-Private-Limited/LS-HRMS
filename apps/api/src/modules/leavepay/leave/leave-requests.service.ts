@@ -158,7 +158,7 @@ export class LeaveRequestsService {
    */
   async resolveApprover(emp: { id: string; managerId: string | null }): Promise<{ id: string; name: string; source: string } | null> {
     const up = await this.org.approverUpChain(emp.id, emp.managerId, LEAVE_DECIDER_PERMS);
-    if (up) return { id: up.id, name: up.name, source: up.direct ? 'RM' : 'UPLINE' };
+    if (up) return { id: up.id, name: up.name, source: up.delegatedFrom ? 'DELEGATED' : up.direct ? 'RM' : 'UPLINE' };
     const roles = await this.prisma.role.findMany({ where: { OR: [{ permissions: { has: 'leave.manage' } }, { permissions: { has: '*' } }] }, select: { id: true } });
     const hr = await this.prisma.employee.findFirst({
       where: { id: { not: emp.id }, status: { in: ['ACTIVE', 'NOTICE_PERIOD'] }, user: { roleId: { in: roles.map((r) => r.id) }, status: { not: 'DISABLED' } } },
@@ -289,7 +289,9 @@ export class LeaveRequestsService {
       let b = await this.prisma.leaveBalance.findUnique({ where: { employeeId_leaveTypeId_year: { employeeId, leaveTypeId: t.id, year } } });
       if (!b) b = await this.ledger.recompute(employeeId, t.id, year);
       let available = b.available;
-      let total = b.entitlement;
+      // Days carried forward are part of what can be taken this year, so they count in the
+      // "/ total" too (otherwise a carry-forward shows as "25.5 / 18").
+      let total = round2(b.entitlement + Math.max(0, b.opening));
       const metas: string[] = [];
       if (t.isCompOff) {
         const co = await this.compOffAvailable(employeeId, today, t.id);
@@ -921,6 +923,40 @@ export class LeaveRequestsService {
       }
     }
     return out;
+  }
+
+  /** When the longest-waiting request routed to this approver arrived (inbox ageing). */
+  async pendingOldestFor(employeeId: string): Promise<Date | null> {
+    const r = await this.prisma.leaveRequest.findFirst({ where: { approverEmployeeId: employeeId, status: { in: ['PENDING', 'CANCELLATION_PENDING'] }, employeeId: { not: employeeId } }, orderBy: { createdAt: 'asc' }, select: { createdAt: true } });
+    return r?.createdAt ?? null;
+  }
+
+  /** Delegation started: requests waiting on `fromId` go to `toId` (if `toId` may decide leave; never their own). */
+  async delegateAway(fromId: string, toId: string): Promise<number> {
+    if (!(await this.org.canAct(toId, LEAVE_DECIDER_PERMS))) return 0;
+    const open = await this.prisma.leaveRequest.findMany({ where: { approverEmployeeId: fromId, status: { in: ['PENDING', 'CANCELLATION_PENDING'] }, employeeId: { not: toId } }, select: { id: true } });
+    for (const r of open) {
+      await this.prisma.leaveRequest.update({ where: { id: r.id }, data: { approverEmployeeId: toId, approverSource: 'DELEGATED' } });
+      await this.audit.record({ action: 'leave.request.delegated', entity: 'LeaveRequest', entityId: r.id, meta: { from: fromId, to: toId } });
+    }
+    return open.length;
+  }
+
+  /** Delegation over: delegated requests still with `toId` go back to whoever normal routing picks now. */
+  async delegationEnded(fromId: string, toId: string): Promise<number> {
+    const open = await this.prisma.leaveRequest.findMany({
+      where: { approverEmployeeId: toId, approverSource: 'DELEGATED', status: { in: ['PENDING', 'CANCELLATION_PENDING'] } },
+      select: { id: true, employeeId: true, employee: { select: { managerId: true } } },
+    });
+    let moved = 0;
+    for (const r of open) {
+      const next = await this.resolveApprover({ id: r.employeeId, managerId: r.employee.managerId });
+      if (!next || next.id === toId || next.id === r.employeeId) continue;
+      await this.prisma.leaveRequest.update({ where: { id: r.id }, data: { approverEmployeeId: next.id, approverSource: next.source } });
+      await this.audit.record({ action: 'leave.request.delegation_returned', entity: 'LeaveRequest', entityId: r.id, meta: { from: toId, to: next.id, delegatedFrom: fromId } });
+      moved++;
+    }
+    return moved;
   }
 
   async pendingCountFor(employeeId: string): Promise<number> {

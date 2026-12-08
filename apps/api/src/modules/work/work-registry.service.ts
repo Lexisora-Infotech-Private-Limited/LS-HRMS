@@ -4,6 +4,7 @@ import { CLIENT_VAULT_PERMS } from '@lexisora/shared';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { LookupsService } from '../../core/lookups/lookups';
 import { SearchService } from '../../core/registry/registries';
+import { IntegrationRegistry } from '../../core/integrations/integrations.service';
 import { EventsService } from '../../core/registry/events.service';
 import { hasPerm } from '../../core/auth/decorators';
 import { requireContext } from '../../core/context/request-context';
@@ -34,9 +35,27 @@ export class WorkRegistry implements OnModuleInit {
     private readonly metrics: WorkMetricsService,
     private readonly tasks: TasksService,
     private readonly workEvents: WorkEvents,
+    private readonly integrations: IntegrationRegistry,
   ) {}
 
   onModuleInit() {
+    // Integrations page: GitLab connection and its last webhook delivery.
+    this.integrations.register(async () => {
+      const g = await this.prisma.gitIntegration.findFirst({ select: { baseUrl: true, status: true, tokenEnc: true, lastCheckedAt: true } });
+      if (!g || !g.tokenEnc) return { key: 'gitlab', label: 'GitLab', category: 'Work', state: 'not_connected', detail: 'Link merge requests and commits to tasks.', link: '/projects' };
+      const last = await this.prisma.gitWebhookDelivery.findFirst({ orderBy: { receivedAt: 'desc' }, select: { receivedAt: true, error: true } });
+      const bad = g.status === 'AUTH_ERROR';
+      return {
+        key: 'gitlab',
+        label: 'GitLab',
+        category: 'Work',
+        state: bad || last?.error ? 'attention' : 'connected',
+        detail: bad ? 'GitLab refused the access token. Paste a new token in the GitLab card on any project page.' : last?.error ? `Last webhook from GitLab failed: ${last.error.slice(0, 120)}` : `Connected to ${g.baseUrl}.`,
+        link: '/projects',
+        lastActivityAt: (last?.receivedAt ?? g.lastCheckedAt)?.toISOString() ?? null,
+      };
+    });
+
     this.lookups.register('projects', async () => {
       const v = await this.access.viewer();
       const scope = await this.access.projectScope(v);

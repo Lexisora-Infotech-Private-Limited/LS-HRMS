@@ -915,6 +915,12 @@ export class TimesheetService {
     ];
     const projects = await this.cross.projectMap(routeLines.map((l) => l.projectId).filter((x): x is string => !!x));
     const l1 = planL1(ts.employeeId, routeLines, projects);
+    // A Project Lead who is away with a delegation: their review goes to the colleague covering.
+    for (const p of l1) {
+      if (p.status !== 'PENDING') continue;
+      const sub = await this.org.delegateFor(p.approverEmployeeId, ts.employeeId, ['timesheet.approve.l1']);
+      if (sub) p.approverEmployeeId = sub.id;
+    }
     const cycle = ts.cycle + 1;
     const tenantId = currentTenantId();
     const dueAt = new Date(now.getTime() + L1_SLA_HOURS * 3600_000);

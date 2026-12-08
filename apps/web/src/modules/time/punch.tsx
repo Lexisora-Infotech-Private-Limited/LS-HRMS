@@ -7,6 +7,7 @@ import { Icon, IconTile, type IconName } from '@/components/icons';
 import { HttpError, api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { onRealtime } from '@/lib/socket';
+import { isInstalledApp } from '@/lib/pwa';
 import { useToast } from '@/lib/toast';
 import { dur, hhmmss, tk, useToday } from './api';
 import { requestIdlePermission } from './idle';
@@ -166,7 +167,8 @@ export function usePunch() {
       return api<PunchResult>('/attendance/me/punch', {
         method: 'POST',
         headers: { 'Idempotency-Key': key },
-        body: { direction, ...(geo ?? {}), ...(lateReason ? { lateReason } : {}), ...(lateAck ? { lateAck: true } : {}) },
+        // From the installed app the server records the punch as MOBILE (only for people with mobile app access).
+        body: { direction, ...(geo ?? {}), ...(lateReason ? { lateReason } : {}), ...(lateAck ? { lateAck: true } : {}), ...(isInstalledApp() ? { client: 'mobile' } : {}) },
       });
     };
     try {

@@ -13,6 +13,11 @@
 .db-ring-val { position: absolute; inset: 0; display: grid; place-items: center; white-space: nowrap; font-feature-settings: 'tnum'; }
 .db-ring-val b { font-family: var(--font-heading); font-weight: 700; font-size: 23px; line-height: 1; color: var(--color-text); }
 .db-ring-val small { font-size: 10.5px; color: var(--color-neutral-600); margin-left: 2px; }
+/* Long values ("25.5 / 30") stacked inside the ring. Own class names: the global .stack utility would override the centring. */
+.db-ring-val.db-ring-stacked span { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.db-ring-val.db-ring-stacked b { font-size: 19px; }
+.db-ring-val.db-ring-stacked small { margin-left: 0; line-height: 1; }
+.db-ring-val.db-ring-tight b { font-size: 16px; }
 
 /* Premium page header (icon tile, title, sub, action), shared by module pages. One look across the app:
    the brand-ink hero (same as RcHero / dialog heads), so it follows the tenant's published palette. */
@@ -581,3 +586,28 @@
 .cp-card-head b { display: block; font-family: var(--font-heading); font-size: 18px; }
 .cp-card-head small { color: var(--color-neutral-600); font-size: 12.5px; }
 .cp-card-ic { flex: none; width: 40px; height: 40px; border-radius: 13px; display: grid; place-items: center; color: #fff; background: linear-gradient(135deg, var(--color-accent-500), var(--brand-ink)); }
+
+/* Phone tab bar (AppShell BottomTabs): shown under 860px only, above the iPhone home indicator. */
+.bottom-tabs { display: none; }
+@media (max-width: 860px) {
+  .bottom-tabs {
+    display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 40;
+    background: var(--color-bg); border-top: 1px solid var(--color-divider);
+    padding: 4px 4px calc(4px + env(safe-area-inset-bottom));
+  }
+  .bottom-tab {
+    position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+    min-height: 48px; padding: 4px 2px; border: 0; background: transparent; border-radius: 8px;
+    color: var(--color-neutral-600); font: inherit; font-size: 11px; text-decoration: none; cursor: pointer;
+  }
+  .bottom-tab span:not(.bottom-tab-badge) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bottom-tab.active { color: var(--color-accent-700); font-weight: 600; }
+  .bottom-tab:focus-visible { outline: 2px solid var(--color-accent-500); outline-offset: -2px; }
+  .bottom-tab-badge {
+    position: absolute; top: 2px; left: calc(50% + 6px); min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px;
+    background: var(--color-danger); color: #fff; font-size: 10px; line-height: 16px; text-align: center;
+  }
+  /* Keep the last row of every page clear of the tab bar. */
+  .main { padding-bottom: calc(76px + env(safe-area-inset-bottom)); }
+}

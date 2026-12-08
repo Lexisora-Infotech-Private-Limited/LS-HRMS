@@ -8,6 +8,8 @@ import { todayKey, yearOf } from '../common/dates';
 import { LeaveAdminService } from './leave-admin.service';
 import { LeaveRequestsService } from './leave-requests.service';
 import { tenantsForCron } from '../../../core/region/region-cache';
+import { DelegationService } from '../../../core/org/delegation.service';
+import { ExpensesService } from '../expenses/expenses.service';
 
 /** Leave schedules: monthly/annual credits (with catch-up), year-end, comp-off expiry, approver reminders + escalation. */
 @Injectable()
@@ -22,6 +24,8 @@ export class LeaveJobs implements OnApplicationBootstrap {
     private readonly requests: LeaveRequestsService,
     private readonly notifications: NotificationsService,
     private readonly audit: AuditService,
+    private readonly expenses: ExpensesService,
+    private readonly delegation: DelegationService,
   ) {}
 
   private async eachTenant(name: string, fn: () => Promise<unknown>) {
@@ -80,6 +84,15 @@ export class LeaveJobs implements OnApplicationBootstrap {
     await this.eachTenant('leave.reroute', async () => {
       const n = await this.requests.rerouteStuck();
       if (n) this.log.log(`Rerouted ${n} time-off request(s) to an approver who can decide them`);
+    });
+  }
+
+  /** 10:20 IST daily: expense claim reminders and escalation (company approval SLA). */
+  @Cron('20 10 * * *', { timeZone: 'Asia/Kolkata' })
+  async expenseReminders() {
+    await this.eachTenant('expenses.reminders', async () => {
+      const r = await this.expenses.remindAndEscalate(await this.delegation.sla());
+      if (r.escalated) this.log.log(`Escalated ${r.escalated} expense claim(s)`);
     });
   }
 
