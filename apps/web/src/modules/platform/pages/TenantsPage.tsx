@@ -8,8 +8,7 @@ import {
   formatRupees,
   SUPPORT_STATUS_LABELS_PLATFORM,
   formatDate,
-  formatINR,
-  formatINRCompact,
+  formatRupeesCompact,
   supportStatusTone,
   type SupportStatusKey,
   type TenantRowDto,
@@ -276,7 +275,7 @@ function TenantDetail({ id, onClose }: { id: string; onClose: () => void }) {
               <div key={i.id} className="tn-row">
                 <span className="tn-code">{i.number}</span>
                 <span className="tn-row-main">{i.description}<small>{formatDate(i.issueDate)}</small></span>
-                <span className="tn-amt tnum">{formatINR(i.totalPaise)}</span>
+                <span className="tn-amt tnum">{formatRupees(i.totalPaise)}</span>
                 <span className={`em-status ${i.status === 'PAID' ? 's-active' : i.status === 'OVERDUE' ? 's-deleted' : 's-notice'}`}><i />{i.status === 'ISSUED' ? 'Due' : i.status.charAt(0) + i.status.slice(1).toLowerCase()}</span>
                 <button className="tn-pdf" onClick={() => void download(`/tenants/${id}/invoices/${i.id}/pdf`, `${(i.number ?? i.id).replace(/\//g, '-')}.pdf`)}><Icon name="download" size={13} />PDF</button>
               </div>
@@ -446,7 +445,7 @@ function TenantsScreen() {
             <div className="rc-figs">
               <RcFigure value={k ? k.tenants : '—'} label="Tenants" icon="building" tone="blue" />
               <RcFigure value={k ? k.seatsBilled.toLocaleString('en-IN') : '—'} label="Seats billed" icon="users" tone="violet" />
-              <RcFigure value={k ? formatINRCompact(k.mrrPaise) : '—'} label="MRR" icon="trendingUp" tone="green" />
+              <RcFigure value={k ? formatRupeesCompact(k.mrrPaise) : '—'} label="MRR" icon="trendingUp" tone="green" />
             </div>
             {k && (
               <div className="tn-deltas">

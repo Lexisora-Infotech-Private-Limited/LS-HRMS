@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { EMP_CODE_HINT, EMP_CODE_PATTERN, PEOPLE_BLOOD_GROUPS, PEOPLE_EMPLOYMENT_TYPE_LABELS, PEOPLE_EMPLOYMENT_TYPES, aadhaarError, formatAadhaarInput, formatDate, formatPanInput, isUk, panError, type ProfileDocumentRow, type ProfileDto, type ProfileIdentity, type VaultRow, activeTimezone } from '@lexisora/shared';
 import { HttpError, authUrl } from '@/lib/api';
 import { useAction } from '@/lib/query';
+import { useMe } from '@/lib/auth';
 import { FormModal, type FieldDef, type FormValues } from '@/components/form';
 import { Icon } from '@/components/icons';
 import { opts, useLookups } from '@/components/lookups';
@@ -139,6 +140,9 @@ export function EmployeeFormModal({ profile, onClose, onCreated }: { profile?: P
     },
   );
   const emailEditable = !editing || !!profile?.canChangeEmail;
+  // Placeholders in the company's own terms: its email domain (from the signed-in admin), not Lexisora's.
+  const me = useMe();
+  const emailDomain = me.email.split('@')[1] || 'company.com';
   const d = (lk.data ?? {}) as Record<string, { value: string; label: string }[]>;
   const fields: FieldDef[] = [
     { name: 'fullName', label: 'Full name', type: 'text', required: true },
@@ -149,15 +153,15 @@ export function EmployeeFormModal({ profile, onClose, onCreated }: { profile?: P
       // Editing: an ID is always kept. Adding: blank means "generate the next one".
       required: editing,
       maxLength: 20,
-      placeholder: suggested?.FULL_TIME ?? 'LX-0001',
+      placeholder: suggested?.FULL_TIME ?? 'EMP-0001',
       format: (s) => s.toUpperCase().replace(/[^A-Z0-9-]/g, ''),
       validate: (v) => (v && !EMP_CODE_PATTERN.test(v) ? EMP_CODE_HINT : null),
       hint: editing ? 'Changing it updates the ID everywhere (lists, ID card, payslips). It must not belong to anyone else.' : 'Next free ID, filled in for you. Change it if needed; it must not belong to anyone else.',
     },
     ...(emailEditable
-      ? [{ name: 'officialEmail', label: 'Official email', type: 'email', required: true, placeholder: 'name@lexisora.com', hint: editing ? 'Also the sign-in email. Changing it moves sign-in and all HRMS emails to the new address.' : undefined } as FieldDef]
+      ? [{ name: 'officialEmail', label: 'Official email', type: 'email', required: true, placeholder: `name@${emailDomain}`, hint: editing ? 'Also the sign-in email. Changing it moves sign-in and all HRMS emails to the new address.' : undefined } as FieldDef]
       : []),
-    { name: 'phone', label: 'Phone', type: 'phone', required: !editing, placeholder: '+91 98250 12345' },
+    { name: 'phone', label: 'Phone', type: 'phone', required: !editing, placeholder: isUk() ? '+44 7700 900123' : '+91 98250 12345' },
     { name: 'personalEmail', label: 'Personal email', type: 'email', hint: editing ? undefined : 'The onboarding invite goes here if given' },
     { name: 'departmentId', label: 'Department', type: 'select', required: true, options: opts(d, 'departments') },
     { name: 'designationId', label: 'Designation', type: 'select', required: true, options: opts(d, 'designations') },

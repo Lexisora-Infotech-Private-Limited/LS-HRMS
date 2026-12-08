@@ -3,6 +3,7 @@ import {
   ADMIN_ROLE_KEY,
   HIGH_RISK_KEYS,
   isAdminOnlyPermission,
+  isPlatformOnlyPermission,
   PERMISSIONS,
   PERMISSION_KEYS,
   PERMISSION_MIN_PLAN,
@@ -111,7 +112,10 @@ export class RolesService {
       cells: Object.fromEntries(roles.map((r) => [r.id, matrixCell(r.permissions, row)])),
     }));
     const groups: RolesResponse['groups'] = [];
+    // Platform-only keys (Tenants, Region) are Lexisora's: a customer's admin never sees their toggles.
+    const platformAdmin = !!requireContext().isPlatformAdmin;
     for (const key of PERMISSION_KEYS) {
+      if (!platformAdmin && isPlatformOnlyPermission(key)) continue;
       const def = PERMISSIONS[key];
       let g = groups.find((x) => x.group === def.group);
       if (!g) groups.push((g = { group: def.group, items: [] }));

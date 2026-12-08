@@ -33,6 +33,17 @@ export function formatINRCompact(paise: number | bigint): string {
   return formatINR(paise);
 }
 
+/**
+ * Always-rupee compact format (₹ 19.2 L, ₹ 1.4 Cr), whatever the viewer's region. For Lexisora's own
+ * subscription figures (MRR, SaaS invoices), which are billed in INR even to UK workspaces.
+ */
+export function formatRupeesCompact(paise: number | bigint): string {
+  const r = Number(paise) / 100;
+  if (Math.abs(r) >= 1e7) return `₹ ${(r / 1e7).toFixed(1)} Cr`;
+  if (Math.abs(r) >= 1e5) return `₹ ${(r / 1e5).toFixed(1)} L`;
+  return formatRupees(paise);
+}
+
 export const toPaise = (rupees: number): number => Math.round(rupees * 100);
 
 /** Region-neutral names for new code (same behaviour as formatINR / formatINRCompact). */

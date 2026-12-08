@@ -130,6 +130,10 @@ export class AssetsService {
     return e;
   }
 
+  private async assertBranch(branchId: string | null | undefined) {
+    if (branchId && !(await this.prisma.branch.findFirst({ where: { id: branchId }, select: { id: true } }))) throw badRequest('Pick a branch', 'BRANCH_INVALID');
+  }
+
   async create(i: AssetInput) {
     const ctx = requireContext();
     if (i.categoryId) {
@@ -137,6 +141,7 @@ export class AssetsService {
       if (!cat) throw badRequest('Pick a category');
       if (cat.requiresSerial && !i.serialNo) throw badRequest(`${cat.name} needs a serial number`, 'SERIAL_REQUIRED');
     }
+    await this.assertBranch(i.branchId);
     if (i.serialNo && (await this.prisma.asset.findFirst({ where: { serialNo: i.serialNo } }))) throw conflict(`Serial ${i.serialNo} already exists`, 'SERIAL_TAKEN');
     if (i.warrantyTill && i.purchaseDate && i.warrantyTill < i.purchaseDate) throw badRequest('Warranty cannot end before the purchase date');
     if (i.assignToId) await this.assertAssignee(i.assignToId, i.assignedOn ?? todayKey(), i.purchaseDate);
@@ -167,6 +172,9 @@ export class AssetsService {
   async update(id: string, i: AssetInput) {
     const a = await this.prisma.asset.findUnique({ where: { id } });
     if (!a || a.deletedAt) throw notFound('Asset');
+    // Category and branch come from the request: they must be this workspace's own (scoped lookup).
+    if (i.categoryId && i.categoryId !== a.categoryId && !(await this.prisma.assetCategory.findFirst({ where: { id: i.categoryId }, select: { id: true } }))) throw badRequest('Pick a category');
+    if (i.branchId !== a.branchId) await this.assertBranch(i.branchId);
     if (i.serialNo && i.serialNo !== a.serialNo && (await this.prisma.asset.findFirst({ where: { serialNo: i.serialNo, id: { not: id } } }))) throw conflict(`Serial ${i.serialNo} already exists`, 'SERIAL_TAKEN');
     await this.prisma.asset.update({
       where: { id },

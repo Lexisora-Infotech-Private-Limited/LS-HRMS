@@ -75,11 +75,14 @@ export class RegionService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  /** Only the Admin / CEO role (or a Lexisora platform admin) may see or change the region. */
+  /**
+   * Only a Lexisora platform administrator may see or change the region: a customer workspace's
+   * country is set by Lexisora when it provisions the tenant, not by the customer's own admin.
+   */
   private assertRegionAdmin() {
     const ctx = requireContext();
-    if (ctx.isPlatformAdmin || ctx.roleKey === ADMIN_ROLE_KEY) return ctx;
-    throw forbidden('Only the Admin / CEO can change the company region');
+    if (ctx.isPlatformAdmin) return ctx;
+    throw forbidden('The company region is managed by Lexisora. Contact Lexisora support to change it.');
   }
 
   onModuleDestroy() {

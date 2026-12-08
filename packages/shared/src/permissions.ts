@@ -144,8 +144,12 @@ export const isAdminOnlyPermission = (key: string): boolean => (ADMIN_ONLY_PERMI
  * Permissions for Lexisora's own platform administrators (User.isPlatformAdmin). Every tenant's
  * Admin role carries them by default, so they are dropped for everyone else at sign-in: a
  * customer's admin never sees the Tenants screen in the sidebar or search.
+ * `region.manage`: a workspace's country (India / United Kingdom) is set by Lexisora when it
+ * provisions the tenant; customers' own admins cannot see or switch it.
  */
-export const PLATFORM_ONLY_PERMISSIONS: readonly PermissionKey[] = ['tenants.manage'];
+export const PLATFORM_ONLY_PERMISSIONS: readonly PermissionKey[] = ['tenants.manage', 'region.manage'];
+
+export const isPlatformOnlyPermission = (key: string): boolean => (PLATFORM_ONLY_PERMISSIONS as readonly string[]).includes(key);
 
 /** The user's permissions without the platform-only ones, unless they are a platform administrator. */
 export function withoutPlatformOnly<T extends string>(permissions: readonly T[], isPlatformAdmin: boolean): T[] {

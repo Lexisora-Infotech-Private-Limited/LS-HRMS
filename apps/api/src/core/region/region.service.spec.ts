@@ -13,7 +13,8 @@ const ctx = (roleKey: string, extra: Partial<RequestContext> = {}): RequestConte
   permissions: new Set(['region.manage']),
   ...extra,
 });
-const admin = ctx('admin');
+// The region belongs to Lexisora: only a platform administrator may read or switch it.
+const admin = ctx('admin', { isPlatformAdmin: true });
 const hr = ctx('hr'); // holds region.manage (e.g. granted before it became Admin-only) but is not Admin
 const statusOf = (e: unknown) => (e as { status?: number }).status;
 const codeOf = (e: unknown) => ((e as { getResponse?: () => { code?: string } }).getResponse?.() ?? {}).code;
@@ -59,15 +60,16 @@ afterEach(() => {
 });
 
 describe('country switch: who may switch', () => {
-  it('the Admin / CEO can switch India → United Kingdom', async () => {
+  it('a Lexisora platform admin can switch India → United Kingdom', async () => {
     const { svc, tenant } = makeRegion();
     await runWithContext(admin, () => svc.setRegion({ region: 'GB' }));
     expect(tenant.region).toBe('GB');
     expect(regionOfTenant('t1')).toBe('GB');
   });
 
-  for (const role of ['hr', 'manager', 'lead', 'employee']) {
-    it(`${role} is refused even when holding region.manage`, async () => {
+  // A customer's own Admin / CEO included: the country is set by Lexisora when it provisions the tenant.
+  for (const role of ['admin', 'hr', 'manager', 'lead', 'employee']) {
+    it(`a tenant ${role} is refused even when holding region.manage`, async () => {
       const { svc, prisma } = makeRegion();
       const err = await runWithContext(ctx(role), () => svc.setRegion({ region: 'GB' })).catch((e) => e);
       expect(statusOf(err)).toBe(403);
@@ -75,10 +77,12 @@ describe('country switch: who may switch', () => {
     });
   }
 
-  it('a non-Admin cannot read the region page or set the VAT number either', async () => {
+  it('a tenant user, Admin / CEO included, cannot read the region page or set the VAT number either', async () => {
     const { svc } = makeRegion({ region: 'GB', gstin: null });
-    expect(statusOf(await runWithContext(hr, () => svc.status()).catch((e) => e))).toBe(403);
-    expect(statusOf(await runWithContext(hr, () => svc.setCompanyTax({ vatNumber: 'GB980780684' })).catch((e) => e))).toBe(403);
+    for (const who of [hr, ctx('admin')]) {
+      expect(statusOf(await runWithContext(who, () => svc.status()).catch((e) => e))).toBe(403);
+      expect(statusOf(await runWithContext(who, () => svc.setCompanyTax({ vatNumber: 'GB980780684' })).catch((e) => e))).toBe(403);
+    }
   });
 });
 
@@ -133,9 +137,9 @@ describe('country switch: blockers', () => {
     });
   }
 
-  it('a tenant Admin cannot use force; a Lexisora platform admin can', async () => {
+  it('blockers hold without force; a Lexisora platform admin can force past them', async () => {
     const blocked = makeRegion({ counts: { runs: 2 } });
-    expect(statusOf(await runWithContext(admin, () => blocked.svc.setRegion({ region: 'GB', force: true })).catch((e) => e))).toBe(409);
+    expect(statusOf(await runWithContext(admin, () => blocked.svc.setRegion({ region: 'GB' })).catch((e) => e))).toBe(409);
     const forced = makeRegion({ counts: { runs: 2 } });
     await runWithContext(ctx('admin', { isPlatformAdmin: true }), () => forced.svc.setRegion({ region: 'GB', force: true }));
     expect(forced.tenant.region).toBe('GB');

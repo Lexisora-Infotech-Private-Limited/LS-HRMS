@@ -245,6 +245,22 @@ export class EmployeesService {
     return out;
   }
 
+  /**
+   * Master-data links (department, designation, branch, shift, work location) must point at this
+   * workspace's own rows. The lookups go through the tenant-scoped client, so another company's id
+   * reads as missing and is refused instead of being stored (and its name shown back through includes).
+   */
+  private async assertMasters(i: { departmentId?: string | null; designationId?: string | null; branchId?: string | null; shiftId?: string | null; workLocationId?: string | null }) {
+    const checks: Array<[string | null | undefined, () => Promise<unknown>, string, string]> = [
+      [i.departmentId, () => this.prisma.department.findFirst({ where: { id: i.departmentId! }, select: { id: true } }), 'Pick a department', 'DEPARTMENT_INVALID'],
+      [i.designationId, () => this.prisma.designation.findFirst({ where: { id: i.designationId! }, select: { id: true } }), 'Pick a designation', 'DESIGNATION_INVALID'],
+      [i.branchId, () => this.prisma.branch.findFirst({ where: { id: i.branchId! }, select: { id: true } }), 'Pick a branch', 'BRANCH_INVALID'],
+      [i.shiftId, () => this.prisma.shift.findFirst({ where: { id: i.shiftId! }, select: { id: true } }), 'Pick a shift', 'SHIFT_INVALID'],
+      [i.workLocationId, () => this.prisma.workLocation.findFirst({ where: { id: i.workLocationId! }, select: { id: true } }), 'Pick a work location', 'WORK_LOCATION_INVALID'],
+    ];
+    for (const [id, find, message, code] of checks) if (id && !(await find())) throw badRequest(message, code);
+  }
+
   private async assertManager(managerId: string | null | undefined, selfId?: string) {
     if (!managerId) return;
     if (managerId === selfId) throw badRequest('An employee cannot report to themselves', 'MANAGER_INVALID');
@@ -297,6 +313,7 @@ export class EmployeesService {
     ]);
     if (!dept) throw badRequest('Pick a department', 'DEPARTMENT_INVALID');
     if (!desig) throw badRequest('Pick a designation', 'DESIGNATION_INVALID');
+    await this.assertMasters({ branchId: input.branchId, shiftId: input.shiftId, workLocationId: input.workLocationId });
     await this.assertManager(input.managerId);
     const joiningProblem = joiningDateError(input.joiningDate, todayKey());
     if (joiningProblem) throw badRequest(joiningProblem, 'JOINING_DATE_INVALID');
@@ -496,6 +513,7 @@ export class EmployeesService {
       delete dto[k];
     }
     this.checkBank(bank, before.bankIfsc);
+    await this.assertMasters(dto);
     if (dto.managerId !== undefined) await this.assertManager(dto.managerId, id);
     // Emp ID: every screen reads it from this row, so one change shows everywhere. No two people share one.
     if (dto.empCode !== undefined && dto.empCode === before.empCode) delete dto.empCode;
@@ -957,8 +975,9 @@ export class EmployeesService {
   templateCsv(): string {
     return [
       EMPLOYEE_CSV_HEADERS.join(','),
-      'Aditya Kulkarni,aditya.kulkarni@lexisora.com,+91 98250 11111,Development,React Developer,neha.kapoor@lexisora.com,Full-time,Remote,2026-10-12,aditya.k@gmail.com,Ahmedabad',
-      'Tanvi Shah,tanvi.shah@lexisora.com,+91 98250 22222,Design,Intern,vikram.joshi@lexisora.com,Intern,Office,12-10-2026,,Pune',
+      // Sample rows only: neutral names and example.com addresses, never another company's people.
+      'Aditya Kulkarni,aditya.kulkarni@example.com,+91 98250 11111,Development,React Developer,manager@example.com,Full-time,Remote,2026-10-12,aditya.k@gmail.com,Ahmedabad',
+      'Tanvi Shah,tanvi.shah@example.com,+91 98250 22222,Design,Intern,manager@example.com,Intern,Office,12-10-2026,,Pune',
     ].join('\n');
   }
 

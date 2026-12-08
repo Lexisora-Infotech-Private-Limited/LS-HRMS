@@ -19,12 +19,16 @@ function savedWorkspace() {
   // A link from an invite email (/login?workspace=ridex.hrms.app) wins over the last one used.
   const fromLink = new URLSearchParams(window.location.search).get('workspace')?.trim();
   if (fromLink) return fromLink;
+  // No default: every customer signs in on this page, so prefilling Lexisora's workspace misleads them.
   try {
-    return localStorage.getItem('lx.workspace') ?? 'lexisora.hrms.app';
+    return localStorage.getItem('lx.workspace') ?? '';
   } catch {
-    return 'lexisora.hrms.app';
+    return '';
   }
 }
+
+/** Workspace of the demo accounts below. */
+const DEMO_WORKSPACE = 'lexisora.hrms.app';
 
 export function LoginPage() {
   const { login } = useAuth();
@@ -37,12 +41,12 @@ export function LoginPage() {
   const [info, setInfo] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  async function submit(e?: React.FormEvent, override?: { email: string; password: string }) {
+  async function submit(e?: React.FormEvent, override?: { workspace: string; email: string; password: string }) {
     e?.preventDefault();
     setBusy(true);
     setError(null);
     try {
-      await login({ workspace, email: override?.email ?? email, password: override?.password ?? password });
+      await login({ workspace: override?.workspace ?? workspace, email: override?.email ?? email, password: override?.password ?? password });
       nav(loc.state?.from ?? '/dashboard', { replace: true });
     } catch (err) {
       setError((err as Error).message);
@@ -76,11 +80,11 @@ export function LoginPage() {
           </div>
           <div className="field">
             <label htmlFor="ws">Workspace</label>
-            <input id="ws" className="input" value={workspace} onChange={(e) => setWorkspace(e.target.value)} autoComplete="organization" required />
+            <input id="ws" className="input" placeholder="yourcompany.hrms.app" value={workspace} onChange={(e) => setWorkspace(e.target.value)} autoComplete="organization" required />
           </div>
           <div className="field">
             <label htmlFor="em">Official email</label>
-            <input id="em" className="input" type="email" placeholder="name@lexisora.com" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" required />
+            <input id="em" className="input" type="email" placeholder="name@yourcompany.com" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" required />
           </div>
           <div className="field">
             <label htmlFor="pw">Password</label>
@@ -96,9 +100,10 @@ export function LoginPage() {
                     type="button"
                     className="btn btn-secondary btn-sm"
                     onClick={() => {
+                      setWorkspace(DEMO_WORKSPACE);
                       setEmail(em);
                       setPassword('password');
-                      void submit(undefined, { email: em, password: 'password' });
+                      void submit(undefined, { workspace: DEMO_WORKSPACE, email: em, password: 'password' });
                     }}
                   >
                     {label}
