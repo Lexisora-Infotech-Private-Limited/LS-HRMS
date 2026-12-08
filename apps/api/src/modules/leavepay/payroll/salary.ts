@@ -187,6 +187,16 @@ export function pickTemplate(templates: SalaryTemplateData[], q: { payType: 'SAL
   return open.find((t) => t.isDefault) ?? open[0] ?? null;
 }
 
+/**
+ * A salary revision can't start before the employee joined. Payroll takes the salary in force at the end of each
+ * month and prorates the joining month on eligible days, so the earliest allowed date is the joining month's 1st.
+ */
+export function salaryEffectiveFromError(effectiveFrom: string, joiningDate: string | null): string | null {
+  if (!joiningDate) return null;
+  const earliest = `${joiningDate.slice(0, 7)}-01`;
+  return effectiveFrom < earliest ? `The salary can't take effect before the employee joined (${joiningDate}). Use ${earliest} or later.` : null;
+}
+
 /** Two templates overlap when they can both apply to the same CTC and employment type. */
 export function templatesOverlap(a: Pick<SalaryTemplateData, 'minCtcPaise' | 'maxCtcPaise' | 'employmentTypes'>, b: Pick<SalaryTemplateData, 'minCtcPaise' | 'maxCtcPaise' | 'employmentTypes'>): boolean {
   const aLo = a.minCtcPaise ?? 0;

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { designationShort, mentionTokens } from '@lexisora/shared';
-import { eotmEligible, eotmMonthError, eotmMonthOptions, eotmPostBody, kudosLimitError, shiftMonth, shortName, topBadge } from './kudos.rules';
-import { canEditPost, feedOrder, postMeta, resolveMentions, threadParent } from '../feed/feed.rules';
+import { eotmEligible, eotmMonthError, eotmMonthOptions, eotmPostBody, kudosEnabled, kudosLimitError, shiftMonth, shortName, topBadge } from './kudos.rules';
+import { canEditPost, contributionsEnabled, feedOrder, myPostState, postMeta, resolveMentions, threadParent } from '../feed/feed.rules';
 import { sanitizeHtml } from '../common/html';
 
 const ist = (s: string) => new Date(`${s}:00+05:30`);
@@ -41,6 +41,22 @@ describe('Employee of the Month', () => {
     expect(eotmMonthError('2026-09', '2026-09-29')).toBeNull();
     expect(eotmMonthError('2026-10', '2026-09-29')?.code).toBe('EOTM_FUTURE');
     expect(eotmMonthError('2026-05', '2026-09-29')?.code).toBe('EOTM_MONTH');
+  });
+
+  it('India: offers the last 12 months so past winners can be backfilled', () => {
+    const opts = eotmMonthOptions('2026-12-07', 'IN');
+    expect(opts).toHaveLength(12);
+    expect(opts[0]).toBe('2026-12');
+    expect(opts[11]).toBe('2026-01');
+    expect(eotmMonthError('2026-09', '2026-12-07', 'IN')).toBeNull();
+    expect(eotmMonthError('2026-09', '2026-12-07', 'GB')?.code).toBe('EOTM_MONTH');
+    expect(eotmMonthError('2025-12', '2026-12-07', 'IN')?.message).toBe('Pick the current month or one of the previous 11');
+    expect(eotmMonthError('2027-01', '2026-12-07', 'IN')?.code).toBe('EOTM_FUTURE');
+  });
+
+  it('kudos are off in India', () => {
+    expect(kudosEnabled('IN')).toBe(false);
+    expect(kudosEnabled('GB')).toBe(true);
   });
 
   it('requires the recipient to be on the rolls during the month', () => {
@@ -98,6 +114,8 @@ describe('feed rules', () => {
     expect(canEditPost({ status: 'DRAFT', authorEmployeeId: 'kavya', kind: 'BLOG' }, 'rohit', true)).toBe(false);
     expect(canEditPost({ status: 'PUBLISHED', authorEmployeeId: 'kavya', kind: 'BLOG' }, 'rohit', true)).toBe(true);
     expect(canEditPost({ status: 'PUBLISHED', authorEmployeeId: 'rohit', kind: 'EOTM' }, 'rohit', true)).toBe(false);
+    expect(canEditPost({ status: 'PUBLISHED', authorEmployeeId: 'rohit', kind: 'BIRTHDAY' }, 'rohit', true)).toBe(false);
+    expect(canEditPost({ status: 'PUBLISHED', authorEmployeeId: 'rohit', kind: 'ANNIVERSARY' }, 'rohit', true)).toBe(false);
     expect(canEditPost({ status: 'PUBLISHED', authorEmployeeId: 'priya', kind: 'BLOG' }, 'priya', false)).toBe(false);
   });
 
@@ -116,5 +134,19 @@ describe('feed rules', () => {
   it('sanitises composer HTML (toolbar output survives, scripts and handlers do not)', () => {
     const html = sanitizeHtml('<h2>Timelines</h2><ul><li><b>1 Oct</b></li></ul><a href="https://x.dev" onclick="evil()">KRA</a><img src="/api/v1/files/abc123?access_token=t" onerror="x()"><script>alert(1)</script>');
     expect(html).toBe('<h2>Timelines</h2><ul><li><strong>1 Oct</strong></li></ul><a href="https://x.dev" rel="noopener nofollow" target="_blank">KRA</a><img src="/api/v1/files/abc123" alt="">');
+  });
+});
+
+describe('employee posts with HR review', () => {
+  it('is India-only', () => {
+    expect(contributionsEnabled('IN')).toBe(true);
+    expect(contributionsEnabled('GB')).toBe(false);
+  });
+  it('shows the author where the post stands', () => {
+    expect(myPostState({ status: 'DRAFT', reviewNote: null })).toBe('DRAFT');
+    expect(myPostState({ status: 'DRAFT', reviewNote: 'Remove the client name' })).toBe('RETURNED');
+    expect(myPostState({ status: 'PENDING_REVIEW', reviewNote: null })).toBe('IN_REVIEW');
+    expect(myPostState({ status: 'PUBLISHED', reviewNote: null })).toBe('LIVE');
+    expect(myPostState({ status: 'ARCHIVED', reviewNote: null })).toBe('ARCHIVED');
   });
 });

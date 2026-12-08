@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_SLA } from '@lexisora/shared';
 import { addBusinessMinutes, businessMinutesBetween, calendarWith, DEFAULT_CALENDAR, nextBusinessOpen } from './business-hours';
-import { canReopen, canTransition, dueDatesFor, escalationTargets, evaluateSla, pickAssignee, resolvedSlaState, resumeClock, slaLabel, type ClockTicket } from './helpdesk.rules';
+import { canReopen, canTransition, dueDatesFor, escalationTargets, evaluateSla, pickAssignee, requesterMayEscalate, resolvedSlaState, resumeClock, slaLabel, type ClockTicket } from './helpdesk.rules';
 
 /** IST wall clock → instant. */
 const ist = (s: string) => new Date(`${s}:00+05:30`);
@@ -186,5 +186,18 @@ describe('demo tickets (wireframe rows)', () => {
     expect(fmt(t.resolutionDueAt)).toBe('2026-09-25 16:20');
     expect(resolvedSlaState(t, ist('2026-09-24T12:15'))).toBe('MET');
     expect(fmt(clock(ist('2026-09-22T09:50'), 'LOW').resolutionDueAt)).toBe('2026-10-05 09:50');
+  });
+});
+
+describe('requester escalation', () => {
+  const base = { isRequester: true, open: true, slaState: 'AT_RISK', escalationLevel: 0, requesterEscalatedAt: null };
+  it('is allowed once while the SLA is at risk or breached', () => {
+    expect(requesterMayEscalate(base)).toBe(true);
+    expect(requesterMayEscalate({ ...base, slaState: 'BREACHED', escalationLevel: 1 })).toBe(true);
+    expect(requesterMayEscalate({ ...base, slaState: 'ON_TRACK' })).toBe(false);
+    expect(requesterMayEscalate({ ...base, requesterEscalatedAt: new Date() })).toBe(false);
+    expect(requesterMayEscalate({ ...base, escalationLevel: 2 })).toBe(false);
+    expect(requesterMayEscalate({ ...base, open: false })).toBe(false);
+    expect(requesterMayEscalate({ ...base, isRequester: false })).toBe(false);
   });
 });

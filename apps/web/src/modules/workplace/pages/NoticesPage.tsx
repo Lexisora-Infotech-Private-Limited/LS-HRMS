@@ -105,7 +105,7 @@ export default function NoticesPage() {
         })}
       </div>
 
-      {tab === 'events' && <EventsTab />}
+      {tab === 'events' && <EventsTab focusId={params.get('event')} />}
       {tab === 'quotes' && can('quotes.manage') && <QuotesTab />}
       {tab !== 'events' && tab !== 'quotes' && (
         <>
@@ -217,19 +217,25 @@ const EVENT_FIELDS: FieldDef[] = [
   { name: 'description', label: 'Details', type: 'area' },
 ];
 
-function EventsTab() {
+function EventsTab({ focusId }: { focusId: string | null }) {
   const can = useCan();
   const manage = can('notices.publish.global');
   const events = useQuery({ queryKey: wpKeys.events, queryFn: () => wpApi.events(60) });
   const cel = useQuery({ queryKey: wpKeys.celebrations, queryFn: () => wpApi.celebrations(14) });
   const [form, setForm] = useState<{ row: CompanyEventRow | null } | null>(null);
   const [cancel, setCancel] = useState<CompanyEventRow | null>(null);
+  const [remove, setRemove] = useState<CompanyEventRow | null>(null);
   const inv = [wpKeys.events, wpKeys.dashboard];
   const save = useAction(
     (a: { id?: string; body: Parameters<typeof wpApi.createEvent>[0] }) => (a.id ? wpApi.updateEvent(a.id, a.body) : wpApi.createEvent(a.body)),
     { success: (_r, a) => (a.id ? 'Event updated' : 'Event added'), invalidate: inv },
   );
   const doCancel = useAction((id: string) => wpApi.cancelEvent(id), { success: 'Event cancelled', invalidate: inv });
+  const doDelete = useAction((id: string) => wpApi.deleteEvent(id), { success: 'Event deleted', invalidate: inv });
+  // Deep link from the "New event" alert: bring the event into view.
+  useEffect(() => {
+    if (focusId && events.data?.some((e) => e.id === focusId)) document.getElementById(`ev-${focusId}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, [focusId, events.data]);
 
   return (
     <div className="nb-events">
@@ -251,7 +257,7 @@ function EventsTab() {
         {!!events.data?.length && (
           <ul className="nb-evs">
             {events.data.map((e) => (
-              <li key={e.id} className={`nb-ev k-${e.kind.toLowerCase()}${e.cancelled ? ' cancelled' : ''}`}>
+              <li key={e.id} id={`ev-${e.id}`} aria-current={e.id === focusId || undefined} className={`nb-ev k-${e.kind.toLowerCase()}${e.cancelled ? ' cancelled' : ''}`} style={e.id === focusId ? { outline: '2px solid var(--accent, #2563eb)', outlineOffset: 2, borderRadius: 12 } : undefined}>
                 <span className="nb-ev-ic" aria-hidden="true">
                   <Icon name={EVENT_ICON[e.kind] ?? 'calendar'} size={19} />
                 </span>
@@ -269,13 +275,20 @@ function EventsTab() {
                   </span>
                 </span>
                 {e.cancelled ? <Tag tone="danger">Cancelled</Tag> : <Tag tone={e.kind === 'TOWN_HALL' ? 'accent' : 'neutral'}>{WP_EVENT_KIND_LABEL[e.kind]}</Tag>}
-                {manage && !e.cancelled && (
+                {manage && (
                   <span className="nb-ev-acts">
-                    <button className="btn btn-ghost btn-sm" onClick={() => setForm({ row: e })}>
-                      Edit
-                    </button>
-                    <button className="btn btn-ghost btn-sm" onClick={() => setCancel(e)}>
-                      Cancel
+                    {!e.cancelled && (
+                      <>
+                        <button className="btn btn-ghost btn-sm" onClick={() => setForm({ row: e })}>
+                          Edit
+                        </button>
+                        <button className="btn btn-ghost btn-sm" onClick={() => setCancel(e)}>
+                          Cancel
+                        </button>
+                      </>
+                    )}
+                    <button className="btn btn-ghost btn-sm wk-danger-ghost" onClick={() => setRemove(e)}>
+                      Delete
                     </button>
                   </span>
                 )}
@@ -327,7 +340,7 @@ function EventsTab() {
       {cancel && (
         <ConfirmDialog
           title={`Cancel ${cancel.title}?`}
-          body="It will show as cancelled for 24 hours, then disappear from dashboards."
+          body="It stays listed here as cancelled until its day has passed, and disappears from dashboards straight away."
           confirmLabel="Cancel event"
           danger
           busy={doCancel.isPending}
@@ -335,6 +348,20 @@ function EventsTab() {
           onConfirm={() => {
             doCancel.mutate(cancel.id);
             setCancel(null);
+          }}
+        />
+      )}
+      {remove && (
+        <ConfirmDialog
+          title={`Delete ${remove.title}?`}
+          body="The event is removed for everyone. To keep a record that it was called off, cancel it instead."
+          confirmLabel="Delete event"
+          danger
+          busy={doDelete.isPending}
+          onClose={() => setRemove(null)}
+          onConfirm={() => {
+            doDelete.mutate(remove.id);
+            setRemove(null);
           }}
         />
       )}

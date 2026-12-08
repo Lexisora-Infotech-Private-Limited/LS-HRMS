@@ -5,7 +5,8 @@ import { useMe } from '@/lib/auth';
 import { useAction } from '@/lib/query';
 import { FormModal } from '@/components/form';
 import { DataTable, type Column } from '@/components/table';
-import { Empty, ErrorBlock, Loading, PageHeader, Tabs, Tag, humanize, type Tone } from '@/components/ui';
+import { ErrorBlock, Loading, Tabs, Tag, humanize, type Tone } from '@/components/ui';
+import { RcEmpty } from '@/modules/people/recruit-ui';
 import { Icon } from '@/components/icons';
 import { HealthPill, Person, StatTiles, WorkHero, type Health } from '@/components/premium';
 import { workApi, workKeys } from '../api';
@@ -45,8 +46,8 @@ export default function InternsPage() {
 function NotIntern() {
   return (
     <>
-      <PageHeader title="Intern task sheets" sub="Interns have a separate dashboard with daily task sheets, tracked apart from full-time staff." />
-      <Empty>You have no interns to mentor and no intern task sheet.</Empty>
+      <WorkHero icon="graduation" title="Intern task sheets" sub="Interns have a separate dashboard with daily task sheets, tracked apart from full-time staff." />
+      <RcEmpty icon="graduation" title="Nothing to show here yet.">You have no interns to mentor and no intern task sheet.</RcEmpty>
     </>
   );
 }
@@ -179,13 +180,18 @@ function MySheet({ today, lastSheetDate }: { today: string; lastSheetDate: strin
   const me = myId ? sheet.data?.find((r) => r.internEmployeeId === myId) : undefined;
   return (
     <>
-      <PageHeader title="My task sheet" sub="Your daily tasks from your mentor. Update status and hours as you go; your mentor scores the week." />
+      <WorkHero
+        icon="listChecks"
+        title="My task sheet"
+        sub="Your daily tasks from your mentor. Update status and hours as you go; your mentor scores the week."
+        kicker={<><Icon name="graduation" size={13} />Internship</>}
+      />
       {sheet.isLoading ? (
         <Loading />
       ) : sheet.error ? (
         <ErrorBlock error={sheet.error} />
       ) : !me ? (
-        <Empty>No task sheet found.</Empty>
+        <RcEmpty icon="listChecks" title="No task sheet found.">Your mentor hasn't assigned tasks yet. They appear here as soon as they do.</RcEmpty>
       ) : (
         <WeekView internId={me.internEmployeeId} startDate={lastSheetDate ?? today} />
       )}

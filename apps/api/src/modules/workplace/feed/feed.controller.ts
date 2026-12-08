@@ -1,6 +1,16 @@
 import { Body, Controller, Delete, Get, Param, Post, Put, Query } from '@nestjs/common';
 import { z } from 'zod';
-import { feedListQuery, feedPinSchema, pollVoteSchema, postCommentSchema, postUpsertSchema, type PostUpsertInput } from '@lexisora/shared';
+import {
+  contributionSchema,
+  feedListQuery,
+  feedPinSchema,
+  pollVoteSchema,
+  postCommentSchema,
+  postUpsertSchema,
+  returnPostSchema,
+  type ContributionInput,
+  type PostUpsertInput,
+} from '@lexisora/shared';
 import { RequirePerm } from '../../../core/auth/decorators';
 import { ZodPipe } from '../../../core/http/zod.pipe';
 import { FeedService } from './feed.service';
@@ -68,6 +78,56 @@ export class FeedController {
   @RequirePerm('feed.publish')
   remove(@Param('id') id: string) {
     return this.svc.removeDraft(id);
+  }
+
+  // ── Employee posts with HR review (India) ──
+
+  @Get('mine')
+  @RequirePerm('feed.view')
+  mine() {
+    return this.svc.myPosts();
+  }
+
+  @Post('mine')
+  @RequirePerm('feed.view')
+  contribute(@Body(new ZodPipe(contributionSchema)) dto: ContributionInput) {
+    return this.svc.contribute(dto);
+  }
+
+  @Put('mine/:id')
+  @RequirePerm('feed.view')
+  editContribution(@Param('id') id: string, @Body(new ZodPipe(contributionSchema)) dto: ContributionInput) {
+    return this.svc.editContribution(id, dto);
+  }
+
+  @Post('mine/:id/withdraw')
+  @RequirePerm('feed.view')
+  withdraw(@Param('id') id: string) {
+    return this.svc.withdraw(id);
+  }
+
+  @Delete('mine/:id')
+  @RequirePerm('feed.view')
+  deleteContribution(@Param('id') id: string) {
+    return this.svc.deleteContribution(id);
+  }
+
+  @Get('review')
+  @RequirePerm('feed.publish')
+  reviewQueue() {
+    return this.svc.reviewQueue();
+  }
+
+  @Post('posts/:id/approve')
+  @RequirePerm('feed.publish')
+  approve(@Param('id') id: string) {
+    return this.svc.approve(id);
+  }
+
+  @Post('posts/:id/return')
+  @RequirePerm('feed.publish')
+  sendBack(@Param('id') id: string, @Body(new ZodPipe(returnPostSchema)) b: z.infer<typeof returnPostSchema>) {
+    return this.svc.sendBack(id, b.note);
   }
 
   @Put('posts/:id/like')

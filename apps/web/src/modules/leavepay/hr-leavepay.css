@@ -32,7 +32,7 @@
 .hrl-flag.hr { color: #6d28d9; background: #efe7ff; border-color: #ddd0fb; }
 
 /* Quota: big number chip */
-.hrl-quota { display: inline-flex; align-items: baseline; gap: 4px; padding: 5px 12px; border-radius: 12px; background: #fff; border: 1px solid #cfdcf5; box-shadow: 0 4px 10px -8px rgba(11, 45, 110, .5); white-space: nowrap; }
+.hrl-quota { display: inline-flex; align-items: baseline; gap: 4px; padding: 5px 12px; border-radius: 12px; background: #fff; border: 1px solid var(--color-accent-200); box-shadow: 0 4px 10px -8px rgba(11, 45, 110, .5); white-space: nowrap; }
 .hrl-quota b { font-family: var(--font-heading); font-size: 22px; line-height: 1; font-weight: 700; color: var(--color-accent-700); }
 .hrl-quota small { font-size: 11.5px; font-weight: 600; color: var(--color-neutral-600); }
 .hrl-quota.sm { padding: 3px 10px; }
@@ -74,7 +74,7 @@
 .hrl-act.danger:hover:not(:disabled) { color: #fff; background: #d92d20; border-color: #d92d20; }
 
 /* Notes / alerts */
-.hrl-note { display: flex; align-items: flex-start; gap: 10px; padding: 12px 16px; border-radius: 14px; font-size: 13px; line-height: 1.5; color: var(--color-neutral-700); background: linear-gradient(180deg, #f6f9ff, #eef4ff); border: 1px solid #dbe7ff; }
+.hrl-note { display: flex; align-items: flex-start; gap: 10px; padding: 12px 16px; border-radius: 14px; font-size: 13px; line-height: 1.5; color: var(--color-neutral-700); background: linear-gradient(180deg, #f6f9ff, var(--color-accent-100)); border: 1px solid color-mix(in srgb, var(--color-accent) 14%, #fff); }
 .hrl-note > .icon { flex: none; margin-top: 1px; color: var(--color-accent-600); }
 .hrl-note.danger { color: #912018; background: #fff4f2; border-color: #fbd2ce; }
 .hrl-note.danger > .icon { color: #d92d20; }
@@ -111,7 +111,7 @@
   display: flex; flex-direction: column; align-items: center; overflow: hidden; border-radius: 14px; background: #fff; border: 1px solid #dbe5f6;
   box-shadow: 0 8px 16px -12px rgba(11, 45, 110, .6);
 }
-.hrl-hol-mon { align-self: stretch; text-align: center; padding: 3px 0; font-size: 11px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #fff; background: linear-gradient(135deg, color-mix(in srgb, var(--hc) 85%, #fff), color-mix(in srgb, var(--hc) 80%, #0b1d44)); }
+.hrl-hol-mon { align-self: stretch; text-align: center; padding: 3px 0; font-size: 11px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #fff; background: linear-gradient(135deg, color-mix(in srgb, var(--hc) 85%, #fff), color-mix(in srgb, var(--hc) 80%, var(--brand-ink))); }
 .hrl-hol-day { font-family: var(--font-heading); font-size: 28px; font-weight: 700; line-height: 1.15; padding-top: 4px; color: var(--color-text); }
 .hrl-hol-wd { font-size: 11px; font-weight: 600; color: var(--color-neutral-600); padding-bottom: 6px; }
 .hrl-hol-body { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
@@ -134,7 +134,7 @@
 .hrl-period { display: inline-flex; align-items: center; gap: 8px; padding: 0 6px 0 12px; border-radius: 12px; color: #fff; background: rgba(255, 255, 255, .08); border: 1px solid rgba(255, 255, 255, .28); }
 .hrl-period select { font: inherit; font-size: 14px; font-weight: 600; color: #fff; background: transparent; border: 0; padding: 10px 4px; cursor: pointer; max-width: 230px; }
 .hrl-period select:focus-visible { outline: 2px solid #fff; outline-offset: 2px; border-radius: 6px; }
-.hrl-period option { color: #0b1d44; background: #fff; }
+.hrl-period option { color: var(--brand-ink); background: #fff; }
 
 .hrl-run { display: flex; flex-direction: column; gap: 12px; padding: 16px 18px; border-radius: 18px; background: linear-gradient(180deg, #ffffff, #f3f7ff); border: 1px solid #dde7f7; box-shadow: 0 18px 40px -28px rgba(11, 45, 110, .45); }
 .hrl-run-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px 20px; }
@@ -166,7 +166,7 @@
 /* Money figures */
 .hrl-money { font-variant-numeric: tabular-nums; font-feature-settings: 'tnum'; white-space: nowrap; font-weight: 600; color: var(--color-neutral-800, #1f2937); }
 .hrl-money.ded { color: #b42318; }
-.hrl-money.net { display: inline-block; padding: 3px 9px; border-radius: 9px; font-weight: 700; color: var(--color-accent-800); background: #fff; border: 1px solid #cfdcf5; }
+.hrl-money.net { display: inline-block; padding: 3px 9px; border-radius: 9px; font-weight: 700; color: var(--color-accent-800); background: #fff; border: 1px solid var(--color-accent-200); }
 .hrl-days { white-space: nowrap; font-weight: 600; }
 .hrl-days small { font-size: 11px; font-weight: 500; color: var(--color-neutral-500); }
 .hrl-paytable .table td, .hrl-paytable .table th { padding-left: 10px; padding-right: 10px; }
@@ -176,11 +176,11 @@
 .hrl-page .em-table tfoot .hrl-money.net { background: var(--color-accent-700); border-color: transparent; color: #fff; }
 
 /* Payroll item dialog */
-.hrl-lines { padding: 12px 14px; border-radius: 14px; border: 1px solid #dbe7ff; background: linear-gradient(180deg, #f6f9ff, #fff); }
+.hrl-lines { padding: 12px 14px; border-radius: 14px; border: 1px solid color-mix(in srgb, var(--color-accent) 14%, #fff); background: linear-gradient(180deg, #f6f9ff, #fff); }
 .hrl-lines.ded { border-color: #fbd2ce; background: linear-gradient(180deg, #fff6f5, #fff); }
 .hrl-lines-h { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; font-size: 11.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--color-accent-700); }
 .hrl-lines.ded .hrl-lines-h { color: #b42318; }
-.hrl-netbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; padding: 14px 18px; border-radius: 16px; color: #fff; background: linear-gradient(135deg, #123072, #0b1d44); box-shadow: 0 14px 30px -18px rgba(11, 29, 68, .8); }
+.hrl-netbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; padding: 14px 18px; border-radius: 16px; color: #fff; background: linear-gradient(135deg, var(--brand-ink-hi), var(--brand-ink)); box-shadow: 0 14px 30px -18px color-mix(in srgb, var(--brand-ink) 80%, transparent); }
 .hrl-netbar strong { font-family: var(--font-heading); font-size: 24px; }
 .hrl-netbar-emp { margin-left: auto; font-size: 12.5px; color: rgba(226, 234, 246, .75); }
 

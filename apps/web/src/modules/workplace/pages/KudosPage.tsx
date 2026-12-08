@@ -13,6 +13,7 @@ import { Pager } from '@/components/table';
 import { FormModal, type FieldDef } from '@/components/form';
 import { opts, useLookups } from '@/components/lookups';
 import { dayMonthOf, wpApi, wpKeys } from '../api';
+import { EotmPhoto } from '../components/EotmPhoto';
 import '../workplace.css';
 import './kudos.css';
 
@@ -99,14 +100,16 @@ export default function KudosPage() {
   const me = useMe();
   const { toastError } = useToast();
   const [params, setParams] = useSearchParams();
-  const tab = (params.get('tab') as PageTab) || 'all';
+  // India has Employee of the Month only: no kudos wall, badges or "Give kudos" (the API refuses them too).
+  const india = me.region !== 'GB';
+  const tab = india ? 'eotm' : (params.get('tab') as PageTab) || 'all';
   const [page, setPage] = useState(1);
-  const [form, setForm] = useState<'kudos' | 'eotm' | null>(params.get('give') === '1' ? 'kudos' : null);
+  const canGive = !india && can('kudos.give');
+  const canEotm = can('kudos.eotm');
+  const [form, setForm] = useState<'kudos' | 'eotm' | null>(params.get('give') === '1' && canGive ? 'kudos' : null);
   const [revoke, setRevoke] = useState<KudosRow | null>(null);
   const [badgeFilter, setBadgeFilter] = useState<string | null>(null);
   const [search, setSearch] = useState('');
-  const canGive = can('kudos.give');
-  const canEotm = can('kudos.eotm');
 
   useEffect(() => {
     if (params.get('give') === '1' && canGive) setForm('kudos');
@@ -158,12 +161,16 @@ export default function KudosPage() {
     <div data-screen-label="Kudos & Employee of the Month" className="stack kd2" style={{ gap: 20 }}>
       <WorkHero
         icon="trophy"
-        title="Kudos & Employee of the Month"
-        sub="Managers award badges for great work; Employee of the Month is announced on the feed with a verifiable certificate."
+        title={india ? 'Employee of the Month' : 'Kudos & Employee of the Month'}
+        sub={
+          india
+            ? 'HR announces one Employee of the Month every month on the company feed, with a verifiable certificate.'
+            : 'Managers award badges for great work; Employee of the Month is announced on the feed with a verifiable certificate.'
+        }
         kicker={
           <>
             <Icon name="sparkle" size={13} />
-            Recognition{kpis ? ` · ${plural(kpis.thisMonth, 'kudos', 'kudos')} this month` : ''}
+            {india ? `Recognition · ${plural(hall.filter((r) => !r.revoked).length, 'winner')} so far` : `Recognition${kpis ? ` · ${plural(kpis.thisMonth, 'kudos', 'kudos')} this month` : ''}`}
           </>
         }
         actions={
@@ -187,12 +194,19 @@ export default function KudosPage() {
       />
 
       {kpis && (
-        <div className="kd2-top">
-          <section className="kd2-spot" aria-label="Employee of the Month">
+        <div className={`kd2-top${india ? ' is-solo' : ''}`}>
+          <section className={`kd2-spot${india ? ' is-brand' : ''}`} aria-label="Employee of the Month">
             <span className="kd2-spot-glow" aria-hidden="true" />
             <span className="kd2-spot-rays" aria-hidden="true" />
+            {india && (
+              <span className="kd2-brand-art" aria-hidden="true">
+                <span className="kd2-brand-cyan" />
+                <span className="kd2-brand-white" />
+              </span>
+            )}
             <div className="kd2-spot-art">
-              <TrophyArt size={112} />
+              {/* India: the winner's photo in the spotlight; elsewhere the trophy. */}
+              {india && current ? <EotmPhoto name={current.name} photoFileId={current.photoFileId} size={138} /> : <TrophyArt size={112} />}
             </div>
             <div className="kd2-spot-main">
               <span className="kd2-spot-k">
@@ -201,10 +215,17 @@ export default function KudosPage() {
               </span>
               {current || kpis.eotm ? (
                 <>
-                  <div className="kd2-spot-who">
-                    <Ava name={current?.name ?? kpis.eotm!.name} size={52} ring />
-                    <h3>{current?.name ?? kpis.eotm!.name}</h3>
-                  </div>
+                  {india ? (
+                    <div className="kd2-brand-who">
+                      <h3>{current?.name ?? kpis.eotm!.name}</h3>
+                      {current?.designation && <span className="kd2-brand-role">{current.designation}</span>}
+                    </div>
+                  ) : (
+                    <div className="kd2-spot-who">
+                      <Ava name={current?.name ?? kpis.eotm!.name} size={52} ring />
+                      <h3>{current?.name ?? kpis.eotm!.name}</h3>
+                    </div>
+                  )}
                   {current?.citation && <p className="kd2-spot-cite">“{current.citation}”</p>}
                   <div className="kd2-spot-acts">
                     {current?.certificateId && (
@@ -213,7 +234,14 @@ export default function KudosPage() {
                         Certificate
                       </button>
                     )}
-                    <button className="kd2-spot-btn" onClick={() => setTab('eotm')}>
+                    <button
+                      className="kd2-spot-btn"
+                      onClick={() => {
+                        setTab('eotm');
+                        // Already on the EOTM view (always, in India): scroll down to the hall of fame.
+                        window.setTimeout(() => document.getElementById('eotm-hall')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
+                      }}
+                    >
                       Hall of fame
                       <Icon name="arrowRight" size={14} />
                     </button>
@@ -234,8 +262,13 @@ export default function KudosPage() {
                 </>
               )}
             </div>
+            {india && current && (
+              <div className="kd2-brand-trophy" aria-hidden="true">
+                <TrophyArt size={104} />
+              </div>
+            )}
           </section>
-          <StatTiles
+          {!india && <StatTiles
             items={[
               { icon: 'heart', tone: 'violet', label: 'Kudos this month', value: kpis.thisMonth, sub: counts ? `${counts.all} all time` : undefined },
               {
@@ -248,11 +281,11 @@ export default function KudosPage() {
               { icon: 'gift', tone: 'green', label: 'Received by you', value: counts?.received ?? 0, sub: counts?.received ? 'Well deserved!' : 'Your kudos land here' },
               { icon: 'send', tone: 'blue', label: 'Given by you', value: counts?.given ?? 0, sub: canGive ? (counts?.given ? 'Thanks for recognising' : 'Celebrate someone today') : 'Managers give kudos' },
             ]}
-          />
+          />}
         </div>
       )}
 
-      <PillTabs<PageTab> label="Kudos" tabs={tabs} value={tab} onChange={setTab} />
+      {!india && <PillTabs<PageTab> label="Kudos" tabs={tabs} value={tab} onChange={setTab} />}
 
       {isWall && (
         <div className={`kd2-wall-wrap${tab === 'all' && items.length > 1 ? ' has-side' : ''}`}>
@@ -602,7 +635,7 @@ function EotmHistory({ canManage, rows, loading, error, retry, onAnnounce }: { c
   const latestId = rows.find((r) => !r.revoked)?.id;
   const winners = new Set(rows.filter((r) => !r.revoked).map((r) => r.employeeId)).size;
   return (
-    <div className="pcard wk-list-card">
+    <div className="pcard wk-list-card" id="eotm-hall" style={{ scrollMarginTop: 80 }}>
       <SectionHead
         icon="trophy"
         title="Hall of fame"
@@ -650,7 +683,7 @@ function EotmHistory({ canManage, rows, loading, error, retry, onAnnounce }: { c
                     <b className="tnum">{y}</b>
                   </span>
                   <div className="kd2-hof-who">
-                    <Ava name={r.name} size={40} />
+                    {r.photoFileId ? <EotmPhoto name={r.name} photoFileId={r.photoFileId} size={44} medal={false} /> : <Ava name={r.name} size={40} />}
                     <div>
                       <b>{r.name}</b>
                       <span>{r.monthLabel}</span>

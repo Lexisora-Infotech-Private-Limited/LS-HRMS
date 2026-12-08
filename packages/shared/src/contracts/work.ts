@@ -311,16 +311,20 @@ export type ProjectDetail = ProjectRow & {
 export const boardQuery = z.object({ includeDone: z.coerce.boolean().optional() });
 export const boardMemberInput = z.object({ employeeId: z.string().min(1) });
 
+/** One limit for a task estimate, on create and on edit: bigger work is split into several tasks. */
+export const TASK_MAX_ESTIMATE_HOURS = 16;
+const taskEstimate = z
+  .number({ required_error: 'Estimate is required', invalid_type_error: 'Estimate is required' })
+  .positive('Estimate must be more than 0 hours')
+  .max(TASK_MAX_ESTIMATE_HOURS, `Estimate cannot be more than ${TASK_MAX_ESTIMATE_HOURS} hours — split the task`);
+
 export const taskCreateInput = z
   .object({
     title: z.string().trim().min(2, 'Title is required').max(200),
     projectId: z.string().min(1, 'Project is required'),
     moduleName: optText(60),
     assigneeEmployeeId: z.union([z.string().min(1), z.literal(''), z.null()]).optional().transform((v) => (v ? v : null)),
-    estimatedHours: z
-      .number({ required_error: 'Estimate is required', invalid_type_error: 'Estimate is required' })
-      .positive('Estimate must be more than 0 hours')
-      .max(16, 'Estimate cannot be more than 16 hours — split the task'),
+    estimatedHours: taskEstimate,
     dueDate: optDate,
     departmentId: z.string().min(1, 'Team board is required'),
     description: optText(8000),
@@ -332,7 +336,7 @@ export const taskUpdateInput = z
     title: z.string().trim().min(2).max(200),
     moduleName: z.string().trim().max(60).nullable(),
     assigneeEmployeeId: z.string().min(1).nullable(),
-    estimatedHours: z.number().min(0.25).max(200, 'Estimate over 200h — split the task').nullable(),
+    estimatedHours: taskEstimate.nullable(),
     dueDate: z.union([dateStr, z.null()]),
     description: z.string().max(8000).nullable(),
   })

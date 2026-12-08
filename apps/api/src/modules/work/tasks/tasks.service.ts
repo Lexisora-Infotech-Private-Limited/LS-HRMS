@@ -73,6 +73,43 @@ export class TasksService {
     return [...new Set([...(d?.leadEmployeeId ? [d.leadEmployeeId] : []), ...members.map((m) => m.employeeId)])];
   }
 
+  /**
+   * The assignee must be on the board. A project member from the board's own department who is not
+   * on it yet (projects staffed before members were auto-allocated) is allocated on the spot by the
+   * board manager doing the assignment, instead of a dead end.
+   */
+  private async ensureOnBoard(project: { id: string; isSystem: boolean }, departmentId: string | null, boardName: string, employeeId: string, by: { employeeId: string | null; canManage: boolean }) {
+    const people = await this.boardPeople(project.id, departmentId, project.isSystem);
+    if (people.includes(employeeId)) return;
+    if (departmentId && !project.isSystem && by.canManage) {
+      const [member, emp] = await Promise.all([
+        this.prisma.projectMember.count({ where: { projectId: project.id, employeeId } }),
+        this.prisma.employee.findFirst({ where: { id: employeeId, status: { not: 'EXITED' } }, select: { departmentId: true, userId: true } }),
+      ]);
+      if (member && emp?.departmentId === departmentId) {
+        await this.prisma.boardMember.createMany({ data: [{ tenantId: currentTenantId(), projectId: project.id, departmentId, employeeId, allocatedByEmployeeId: by.employeeId }], skipDuplicates: true });
+        if (emp.userId) this.events.accessChanged([emp.userId], project.id, departmentId);
+        return;
+      }
+    }
+    throw new AppError(422, 'ASSIGNEE_NOT_ON_BOARD', `The assignee must be a member of the ${boardName} board — add them to the project, or allocate them from the board's Members`);
+  }
+
+  /** Who can actually pass QA on this card, by name (the QA team, or the board / project leads when there is none). */
+  private async qaPassMessage(t: { key: string; assigneeEmployeeId: string | null; departmentId: string | null }, project: { id: string; leadEmployeeId: string | null }, me: string | null, qaReviewer: boolean): Promise<string> {
+    const team = await this.access.qaTeam(project.id);
+    let who = [...team];
+    if (!who.length) {
+      const d = t.departmentId ? await this.prisma.department.findFirst({ where: { id: t.departmentId }, select: { leadEmployeeId: true } }) : null;
+      who = [d?.leadEmployeeId, project.leadEmployeeId].filter((x): x is string => !!x);
+    }
+    const others = [...new Set(who)].filter((id) => id !== me && id !== t.assigneeEmployeeId);
+    const names = [...(await this.access.names(others)).values()].slice(0, 3);
+    const ask = names.length ? `ask ${names.join(', ')}` : 'ask a manager';
+    if (t.assigneeEmployeeId === me && qaReviewer) return `You can't pass QA on your own task · ${ask} to test ${t.key}`;
+    return `Only the ${team.size ? 'QA team' : 'board lead'} can pass ${t.key} · ${ask} to test it`;
+  }
+
   private recompute(projectId: string) {
     void this.metrics.recomputeProject(projectId).catch((e) => this.log.warn(`recompute ${projectId}: ${(e as Error).message}`));
   }
@@ -92,9 +129,8 @@ export class TasksService {
     const rights = await this.access.boardRights(v, project, input.departmentId);
     if (!rights.canView) throw this.access.boardLockedError(dept.name, dept.id);
     if (input.assigneeEmployeeId) {
-      const people = await this.boardPeople(project.id, input.departmentId, project.isSystem);
-      if (!people.includes(input.assigneeEmployeeId)) throw new AppError(422, 'ASSIGNEE_NOT_ON_BOARD', `The assignee must be a member of the ${dept.name} board`);
       if (!rights.canManage && input.assigneeEmployeeId !== v.employeeId) throw forbidden('Only the board lead can assign tasks to others');
+      await this.ensureOnBoard(project, input.departmentId, dept.name, input.assigneeEmployeeId, { employeeId: v.employeeId, canManage: rights.canManage });
     }
     if (input.moduleName) {
       const m = await this.prisma.projectModule.findFirst({ where: { projectId: project.id, name: input.moduleName } });
@@ -244,9 +280,9 @@ export class TasksService {
     let statusChange: { from: TaskStatus; to: TaskStatus } | null = null;
     if (input.assigneeEmployeeId !== undefined && input.assigneeEmployeeId !== t.assigneeEmployeeId) {
       if (input.assigneeEmployeeId) {
-        const people = await this.boardPeople(project.id, t.departmentId, project.isSystem);
-        if (!people.includes(input.assigneeEmployeeId)) throw new AppError(422, 'ASSIGNEE_NOT_ON_BOARD', 'The assignee must be a member of this board');
         if (!rights.canManage && input.assigneeEmployeeId !== v.employeeId) throw forbidden('Only the board lead can assign tasks to others');
+        const board = t.departmentId ? await this.prisma.department.findFirst({ where: { id: t.departmentId }, select: { name: true } }) : null;
+        await this.ensureOnBoard(project, t.departmentId, board?.name ?? 'team', input.assigneeEmployeeId, { employeeId: v.employeeId, canManage: rights.canManage });
       } else if (!rights.canManage && !isAssignee) throw forbidden('Only the board lead can unassign this task');
       newAssignee = input.assigneeEmployeeId;
       data.assigneeEmployeeId = newAssignee;
@@ -308,9 +344,7 @@ export class TasksService {
     // and only the QA team passes QA. Picking up an unassigned card is checked just below.
     const moves = allowedMoves({ status: from, canManage: rights.canManage, canView: rights.canView, locked: false, assigneeEmployeeId: t.assigneeEmployeeId, me, qaReviewer: rights.qaReviewer });
     if (!moves.includes(to)) {
-      if (from === 'QA' && to === 'DONE') {
-        throw new AppError(403, 'QA_REVIEW_REQUIRED', t.assigneeEmployeeId === me && rights.qaReviewer ? `You can't pass QA on your own task · ask someone else on the QA team to test ${t.key}` : `Only the QA team can pass ${t.key} · it moves to Done after QA tests it`);
-      }
+      if (from === 'QA' && to === 'DONE') throw new AppError(403, 'QA_REVIEW_REQUIRED', await this.qaPassMessage(t, project, me, rights.qaReviewer));
       const next = moves.map((s) => STATUS_LABEL[s]);
       throw new AppError(422, 'MOVE_ONE_STEP', `${t.key} moves one column at a time${next.length ? ` · from ${STATUS_LABEL[from]} it can go to ${next.join(' or ')}` : ''}`);
     }

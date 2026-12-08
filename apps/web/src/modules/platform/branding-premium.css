@@ -73,7 +73,7 @@
 .bd-pal-name { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-weight: 700; font-size: 14px; }
 .bd-pal-tag { font-size: 12px; color: var(--bd-muted); }
 .bd-pal-badge { font-style: normal; padding: 1px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 700; letter-spacing: .03em; }
-.bd-pal-badge.def { color: #1e3a8a; background: #dbe7ff; }
+.bd-pal-badge.def { color: var(--color-accent-800); background: color-mix(in srgb, var(--color-accent) 14%, #fff); }
 .bd-pal-badge.live { color: #047857; background: #d1fae5; }
 .bd-pal-hex { display: flex; gap: 10px; margin-top: 3px; flex-wrap: wrap; }
 .bd-pal-hex span { display: inline-flex; align-items: center; gap: 5px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; color: var(--bd-muted); }
@@ -82,7 +82,7 @@
 /* Custom tile: dashed, with a colour wheel. */
 .bd-pal-custom { border-style: dashed; background: linear-gradient(160deg, #fbfcff, #fff); --bd-p: var(--color-accent-600); }
 .bd-pal-custom.on { border-style: solid; }
-.bd-custom-art { position: relative; height: 78px; border-radius: 12px; display: grid; place-items: center; background: radial-gradient(circle at 30% 20%, #eef4ff, #f8fafc); border: 1px solid rgba(15, 23, 42, .06); }
+.bd-custom-art { position: relative; height: 78px; border-radius: 12px; display: grid; place-items: center; background: radial-gradient(circle at 30% 20%, var(--color-accent-100), #f8fafc); border: 1px solid rgba(15, 23, 42, .06); }
 .bd-custom-wheel { width: 44px; height: 44px; border-radius: 50%; background: conic-gradient(#ef4444, #f59e0b, #eab308, #22c55e, #06b6d4, #3b82f6, #8b5cf6, #ec4899, #ef4444); box-shadow: 0 10px 20px -10px rgba(0, 0, 0, .45); }
 .bd-custom-wheel::after { content: ''; position: absolute; inset: 0; margin: auto; width: 16px; height: 16px; border-radius: 50%; background: #fff; }
 .bd-custom-dots { position: absolute; right: 10px; bottom: 10px; display: flex; }

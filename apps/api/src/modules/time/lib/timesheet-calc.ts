@@ -1,4 +1,5 @@
 /** Pure timesheet rules (spec-time J3/J5). */
+import { addDays, mondayOf } from './time-utils';
 
 /** The parts of a cell that count: tracked + approved idle + accepted outside hours + counted adjustment. */
 export type CellParts = { trackedMinutes: number; idleAsWorkMinutes: number; outsideHoursMinutes: number; adjustmentMinutes: number };
@@ -181,4 +182,59 @@ export function claimsInStepScope<C extends { taskId: string | null; projectId?:
 export function hmm(minutes: number): string {
   if (!minutes) return '–';
   return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}`;
+}
+
+// ── Month view for payroll ───────────────────────────────────────────────
+
+/** Weeks (Monday keys) of `days` that hold at least one working day: each needs a timesheet. */
+export function requiredWeeks(days: string[], isWorking: (date: string) => boolean): string[] {
+  return [...new Set(days.filter(isWorking).map(mondayOf))].sort();
+}
+
+export type MonthTimesheetStatus = 'APPROVED' | 'PENDING' | 'MISSING';
+
+/**
+ * Timesheet state of a month for payroll: APPROVED only when every required week has an approved
+ * (or locked) sheet. A week that is over with no sheet / an unsubmitted draft is MISSING; a week
+ * submitted but not approved yet — or not over yet — is PENDING. MISSING outranks PENDING.
+ * Periods are "weekStart..weekEnd".
+ */
+export function monthTimesheetStatus(weeks: string[], sheets: { weekStart: string; status: string }[], today: string): { status: MonthTimesheetStatus; pendingPeriods: string[]; missingPeriods: string[] } {
+  const pendingPeriods: string[] = [];
+  const missingPeriods: string[] = [];
+  for (const w of weeks) {
+    const label = `${w}..${addDays(w, 6)}`;
+    const st = sheets.find((t) => t.weekStart === w)?.status;
+    if (st === 'APPROVED' || st === 'LOCKED') continue;
+    if (st && st !== 'DRAFT' && st !== 'RETURNED') pendingPeriods.push(label);
+    else if (addDays(w, 6) < today) missingPeriods.push(label);
+    else pendingPeriods.push(label);
+  }
+  return { status: missingPeriods.length ? 'MISSING' : pendingPeriods.length ? 'PENDING' : 'APPROVED', pendingPeriods, missingPeriods };
+}
+
+/** Hours on a day of approved full-day leave can't be logged: the dates (with time) that break it. */
+export function leaveDayConflicts(days: { date: string; leaveFraction: number; minutes: number }[]): string[] {
+  return days.filter((d) => d.leaveFraction >= 1 && d.minutes > 0).map((d) => d.date);
+}
+
+/**
+ * Approver warning: time logged on a day attendance has as ABSENT with no punches (or on a full-day
+ * leave). The sheet can still be approved; the day is flagged.
+ */
+export function attendanceMismatch(p: { minutes: number; attendanceStatus: string | null; hasPunches: boolean; leaveFraction: number }): boolean {
+  if (p.minutes <= 0) return false;
+  return p.leaveFraction >= 1 || (p.attendanceStatus === 'ABSENT' && !p.hasPunches);
+}
+
+/**
+ * The day a week's submission opens (15:00 that day): the last working day up to Friday — a Friday
+ * holiday moves it to Thursday. With no working day Monday–Friday, the Friday.
+ */
+export function submitOpenDay(weekStart: string, isOff: (date: string) => boolean): string {
+  for (let i = 4; i >= 0; i--) {
+    const d = addDays(weekStart, i);
+    if (!isOff(d)) return d;
+  }
+  return addDays(weekStart, 4);
 }

@@ -84,6 +84,9 @@ function applySidebar(root: CSSStyleDeclaration, s: string) {
   root.setProperty('--color-sidebar-rail', fg);
   root.setProperty('--color-sidebar-rail-strong', `color-mix(in srgb, ${fg} 30%, ${s})`);
   root.setProperty('--color-sidebar-group', `color-mix(in srgb, ${fg} 62%, ${s})`);
+  // Heroes, active chips and table heads carry white text on the brand ink: a light secondary is
+  // darkened for them (the sidebar itself keeps the exact colour, with dark text).
+  if (fg !== '#ffffff') root.setProperty('--brand-ink-base', `color-mix(in srgb, ${s} 28%, #0b1220)`);
 }
 
 const BRAND_KEYS = [
@@ -104,4 +107,5 @@ const BRAND_KEYS = [
   '--color-sidebar-rail',
   '--color-sidebar-rail-strong',
   '--color-sidebar-group',
+  '--brand-ink-base',
 ];

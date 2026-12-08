@@ -33,6 +33,7 @@ export function maxCodeNumber(codes: string[], type: EmpType): number {
 
 // PAN / Aadhaar rules live in @lexisora/shared (identity.ts) so the web forms validate the same way.
 export { aadhaarError, isValidAadhaar, isValidPan, panError, verhoeffDigit, verhoeffValid } from '@lexisora/shared';
+import { maskAadhaar as sharedMaskAadhaar, maskBankAccount, maskPan as sharedMaskPan } from '@lexisora/shared';
 
 export function isValidIfsc(ifsc: string): boolean {
   return /^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifsc);
@@ -45,9 +46,28 @@ export function validateBank(i: { accountNumber: string; confirmAccountNumber: s
   return null;
 }
 
-export const maskPan = (pan: string | null | undefined) => (pan && pan.length === 10 ? `XXXXX${pan.slice(5, 9)}X` : '—');
-export const maskAadhaar = (last4: string | null | undefined) => (last4 ? `XXXX XXXX ${last4}` : '—');
-export const maskAccount = (last4: string | null | undefined) => (last4 ? `XXXXXX${last4}` : '—');
+/**
+ * HR edit of bank & statutory details: field → problem (empty when valid). Blank fields are "unchanged" and skipped.
+ * A new account number needs an IFSC, either in the same edit or already on file.
+ */
+export function bankStatutoryErrors(i: { bankAccountNumber?: string | null; bankIfsc?: string | null; uan?: string | null; esicNumber?: string | null }, onFile: { ifsc: string | null }): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (i.bankAccountNumber) {
+    const ifsc = i.bankIfsc || onFile.ifsc;
+    const err = validateBank({ accountNumber: i.bankAccountNumber, confirmAccountNumber: i.bankAccountNumber, ifsc: ifsc ?? '' });
+    if (err && !/IFSC/.test(err)) out.bankAccountNumber = err;
+    else if (!ifsc) out.bankIfsc = 'Enter the IFSC for this account';
+  }
+  if (i.bankIfsc && !isValidIfsc(i.bankIfsc)) out.bankIfsc = 'Enter a valid IFSC (e.g. HDFC0001234)';
+  if (i.uan && !/^\d{12}$/.test(i.uan)) out.uan = 'UAN must be exactly 12 digits';
+  if (i.esicNumber && !/^(\d{10}|\d{17})$/.test(i.esicNumber)) out.esicNumber = 'ESIC IP number is 10 (or 17) digits';
+  return out;
+}
+
+// Display masks: the shared helpers (last 4 only, same everywhere), with "—" when nothing is on file.
+export const maskPan = (pan: string | null | undefined) => sharedMaskPan(pan) ?? '—';
+export const maskAadhaar = (last4: string | null | undefined) => sharedMaskAadhaar(last4) ?? '—';
+export const maskAccount = (last4: string | null | undefined) => maskBankAccount(last4) ?? '—';
 
 /** Bundled IFSC → bank lookup (stub adapter; real adapter would call ifsc.razorpay.com). */
 const IFSC_BANKS: Record<string, string> = {
@@ -86,6 +106,15 @@ export function addDays(s: string, n: number): string {
 }
 export function daysBetween(a: string, b: string): number {
   return Math.round((dateOnly(b).getTime() - dateOnly(a).getTime()) / 86400_000);
+}
+
+/** Why a joining date is not acceptable on create / edit, or null: not before 2000, and at most one year ahead of today. */
+export function joiningDateError(joiningDate: string, today: string): string | null {
+  if (joiningDate < '2000-01-01') return 'Joining date looks wrong';
+  const limit = dateOnly(today);
+  limit.setUTCFullYear(limit.getUTCFullYear() + 1);
+  if (joiningDate > ymd(limit)) return `Joining date can't be more than a year from today (latest ${ymd(limit)})`;
+  return null;
 }
 
 // ── CSV import rows ────────────────────────────────────────────────────────
@@ -199,6 +228,7 @@ export function validateCsvRow(
   const joiningDate = parseFlexibleDate(g('joining_date'));
   if (!joiningDate) errors.push({ row, field: 'joining_date', message: 'Joining date must be YYYY-MM-DD or DD-MM-YYYY' });
   else if (daysBetween(joiningDate, ctx.today) > 365) errors.push({ row, field: 'joining_date', message: 'Joining date is more than a year ago' });
+  else if (joiningDateError(joiningDate, ctx.today)) errors.push({ row, field: 'joining_date', message: joiningDateError(joiningDate, ctx.today)! });
 
   let managerId: string | null = null;
   if (managerEmail) {

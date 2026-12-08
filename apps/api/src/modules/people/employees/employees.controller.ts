@@ -138,7 +138,8 @@ export class EmployeesController {
 
   // ── Edit & lifecycle ──
   @Patch('me')
-  updateSelf(@Body(new ZodPipe(updateSelfSchema)) dto: UpdateSelfInput) {
+  // passthrough: fields an employee may not change reach the service, which rejects them by name (400).
+  updateSelf(@Body(new ZodPipe(updateSelfSchema.passthrough())) dto: UpdateSelfInput & Record<string, unknown>) {
     return this.employees.updateSelf(dto);
   }
 

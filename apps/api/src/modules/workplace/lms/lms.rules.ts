@@ -13,22 +13,48 @@ export function bucketCount(durationSec: number): number {
   return Math.max(1, Math.ceil(Math.max(0, durationSec) / BUCKET_SEC));
 }
 
+/** Wall-clock check: playback may run up to 2× (the reported rate, never below 1.25×) plus a little network slack. */
+export const WALL_MIN_RATE = 1.25;
+export const WALL_MAX_RATE = 2;
+export const WALL_GRACE_SEC = 3;
+
+/**
+ * Seconds of video that can really have played in `elapsedSec` of wall-clock time since the
+ * previous progress call. The grace never exceeds the elapsed time, so back-to-back calls earn ~0.
+ */
+export function wallAllowance(elapsedSec: number, rate: number): number {
+  const e = Math.max(0, elapsedSec);
+  return e * Math.min(WALL_MAX_RATE, Math.max(WALL_MIN_RATE, rate || 1)) + Math.min(WALL_GRACE_SEC, e);
+}
+
 /**
  * Credits the buckets between the last reported position and the new one, only when the
- * delta looks like real playback (0 < delta ≤ 20 s × rate, with 2 s of network slack).
+ * delta looks like real playback (0 < delta ≤ 20 s × rate, with 2 s of network slack), and
+ * only as far as the wall-clock time since the previous call allows (`elapsedSec`; see
+ * wallAllowance). When the wall clock cuts the credit short, `position` is where the credit
+ * stopped, so the next call measures from there (faked positions cannot skip ahead).
  * Bitmaps from parallel tabs merge as a set union, so nothing is double counted.
  */
-export function creditBuckets(existing: number[], lastPos: number, newPos: number, rate: number, durationSec: number): { buckets: number[]; credited: boolean } {
+export function creditBuckets(
+  existing: number[],
+  lastPos: number,
+  newPos: number,
+  rate: number,
+  durationSec: number,
+  elapsedSec = Number.POSITIVE_INFINITY,
+): { buckets: number[]; credited: boolean; position: number } {
   const total = bucketCount(durationSec);
   const set = new Set(existing.filter((b) => b >= 0 && b < total));
   const delta = newPos - lastPos;
-  const credited = delta > 0 && delta <= MAX_CREDIT_SEC * Math.max(0.5, rate) + 2;
+  const playback = delta > 0 && delta <= MAX_CREDIT_SEC * Math.max(0.5, rate) + 2;
+  const end = playback ? Math.min(newPos, lastPos + wallAllowance(elapsedSec, rate)) : newPos;
+  const credited = playback && end > lastPos;
   if (credited) {
     const from = Math.max(0, Math.floor(lastPos / BUCKET_SEC));
-    const to = Math.min(total - 1, Math.floor(Math.max(newPos - 0.001, 0) / BUCKET_SEC));
+    const to = Math.min(total - 1, Math.floor(Math.max(end - 0.001, 0) / BUCKET_SEC));
     for (let b = from; b <= to; b++) set.add(b);
   }
-  return { buckets: [...set].sort((a, b) => a - b), credited };
+  return { buckets: [...set].sort((a, b) => a - b), credited, position: playback ? end : newPos };
 }
 
 export function videoWatchedShare(buckets: number[], durationSec: number): number {

@@ -64,6 +64,52 @@ function identityFields(onFile: ProfileIdentity | null): FieldDef[] {
   ];
 }
 
+const IFSC_RE = /^[A-Z]{4}0[A-Z0-9]{6}$/;
+const digitsOnly = (max: number) => (raw: string) => raw.replace(/\D/g, '').slice(0, max);
+
+/**
+ * Bank & statutory details (India) on HR's Edit employee: what is on file shows masked in the hint; a value typed here
+ * replaces it, a blank field keeps it. Employees cannot change these themselves.
+ */
+function bankFields(onFile: ProfileIdentity | null): FieldDef[] {
+  const keep = (v: string | null | undefined, fallback: string) => (v ? `On file: ${v} · leave blank to keep` : fallback);
+  return [
+    {
+      name: 'bankAccountNumber',
+      label: 'Bank account number',
+      type: 'text',
+      inputMode: 'numeric',
+      maxLength: 18,
+      format: digitsOnly(18),
+      validate: (v) => (v && !/^\d{9,18}$/.test(v) ? 'Account number must be 9 to 18 digits' : null),
+      hint: keep(onFile?.bankAccountMasked, '9 to 18 digits · saved encrypted, marked verified for payroll'),
+    },
+    {
+      name: 'bankAccountConfirm',
+      label: 'Confirm account number',
+      type: 'text',
+      inputMode: 'numeric',
+      maxLength: 18,
+      format: digitsOnly(18),
+      showIf: (v) => !!v.bankAccountNumber,
+      validate: (v, { values }) => (values.bankAccountNumber && v !== values.bankAccountNumber ? 'Account numbers do not match' : null),
+    },
+    {
+      name: 'bankIfsc',
+      label: 'IFSC',
+      type: 'text',
+      placeholder: 'HDFC0001234',
+      maxLength: 11,
+      format: (raw) => raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 11),
+      validate: (v, { values }) => (v && !IFSC_RE.test(v) ? 'Enter a valid IFSC (e.g. HDFC0001234)' : !v && values.bankAccountNumber && !onFile?.bankIfsc ? 'Enter the IFSC for this account' : null),
+      hint: keep(onFile?.bankIfsc, '11 characters, e.g. HDFC0001234'),
+    },
+    { name: 'bankName', label: 'Bank name', type: 'text', maxLength: 80, hint: keep(onFile?.bankName, 'Filled from the IFSC if left blank') },
+    { name: 'uan', label: 'UAN (PF)', type: 'text', inputMode: 'numeric', maxLength: 12, format: digitsOnly(12), validate: (v) => (v && !/^\d{12}$/.test(v) ? 'UAN must be exactly 12 digits' : null), hint: keep(onFile?.uan, '12 digits') },
+    { name: 'esicNumber', label: 'ESIC IP number', type: 'text', inputMode: 'numeric', maxLength: 17, format: digitsOnly(17), validate: (v) => (v && !/^(\d{10}|\d{17})$/.test(v) ? 'ESIC IP number is 10 (or 17) digits' : null), hint: keep(onFile?.esicNumber, '10 digits') },
+  ];
+}
+
 /** Add employee (FORMS.employee) or HR edit of an employee. */
 export function EmployeeFormModal({ profile, onClose, onCreated }: { profile?: ProfileDto | null; onClose: () => void; onCreated?: (id: string) => void }) {
   const lk = useLookups(['departments', 'designations', 'managers', 'shifts', 'branches', 'locations']);
@@ -134,6 +180,7 @@ export function EmployeeFormModal({ profile, onClose, onCreated }: { profile?: P
         ] as FieldDef[])
       : []),
     ...(isUk() ? [] : identityFields(profile?.identity ?? null)),
+    ...(editing && !isUk() && profile?.identity ? bankFields(profile.identity) : []),
     { name: 'photoFileId', label: 'Photo', type: 'file', category: 'avatar', accept: 'image/*', span: 2, crop: true, hint: 'Shown on the ID card and as the profile picture. You can move, zoom and rotate it after choosing.' },
   ];
   const initial: FormValues = editing
@@ -161,6 +208,7 @@ export function EmployeeFormModal({ profile, onClose, onCreated }: { profile?: P
       }}
       onSubmit={async (v) => {
         const body: FormValues = { ...v };
+        delete body.bankAccountConfirm; // checked in the form only
         for (const k of Object.keys(body)) if (body[k] === null && !editing) delete body[k];
         if (editing) await update.mutateAsync(body);
         else {

@@ -37,7 +37,7 @@ import { LeaveAdminService } from './leave-admin.service';
 const yearQuery = z.object({ year: z.coerce.number().int().min(2000).max(2100).optional() });
 const teamQuery = z.object({ tab: z.enum(['PENDING', 'HISTORY']).default('PENDING') });
 const previewQuery = z.object({ employeeId: z.string().optional() });
-const runRuleBody = z.object({ periodKey: z.string().regex(/^\d{4}(-\d{2})?$/, 'Use 2026 or 2026-09').optional() });
+const runRuleBody = z.object({ periodKey: z.string().regex(/^\d{4}(-(0[1-9]|1[0-2]))?$/, 'Use 2026 or 2026-09').optional() });
 const compOffDecision = z.object({ comment: z.string().trim().max(500).optional() });
 
 @Controller('leave')

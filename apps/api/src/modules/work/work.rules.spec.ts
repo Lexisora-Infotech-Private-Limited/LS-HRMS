@@ -252,8 +252,8 @@ describe('board access', () => {
   it('managers/admin (tasks.viewAllBoards) see every board', () => {
     expect(boardAccess({ ...none, viewAll: true })).toEqual({ canView: true, canManage: true, canAllocate: true });
   });
-  it('project lead views and manages every board of their project but cannot allocate', () => {
-    expect(boardAccess({ ...none, isProjectLead: true })).toEqual({ canView: true, canManage: true, canAllocate: false });
+  it('project lead views, manages and allocates on every board of their project', () => {
+    expect(boardAccess({ ...none, isProjectLead: true })).toEqual({ canView: true, canManage: true, canAllocate: true });
   });
   it('members move their own or unassigned cards; managers move anything', () => {
     const member = { canManage: false, canView: true, me: 'priya' };

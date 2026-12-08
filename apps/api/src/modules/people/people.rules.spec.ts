@@ -3,6 +3,8 @@ import {
   applicationScore,
   applyOnboardingEvent,
   bandFor,
+  bankStatutoryErrors,
+  joiningDateError,
   buildIcs,
   buildVcf,
   canAssetMove,
@@ -83,7 +85,8 @@ describe('statutory validation', () => {
     expect(isValidPan('ABCPS1234K')).toBe(true);
     expect(isValidPan('ABCD1234F')).toBe(false);
     expect(isValidPan('ABCCS1234K')).toBe(false);
-    expect(maskPan('ABCPS1234K')).toBe('XXXXX1234X');
+    expect(maskPan('ABCPS1234K')).toBe('••••••234K');
+    expect(maskPan(null)).toBe('—');
   });
   it('validates Aadhaar with the Verhoeff checksum', () => {
     const base = '23456789012';
@@ -92,7 +95,7 @@ describe('statutory validation', () => {
     const bad = base + ((verhoeffDigit(base) + 1) % 10);
     expect(isValidAadhaar(bad)).toBe(false);
     expect(isValidAadhaar('1' + good.slice(1))).toBe(false); // first digit 2-9
-    expect(maskAadhaar('4821')).toBe('XXXX XXXX 4821');
+    expect(maskAadhaar('4821')).toBe('•••• •••• 4821');
   });
   it('validates IFSC and account confirmation', () => {
     expect(isValidIfsc('HDFC0001234')).toBe(true);
@@ -100,6 +103,24 @@ describe('statutory validation', () => {
     expect(validateBank({ accountNumber: '50100234567890', confirmAccountNumber: '50100234567890', ifsc: 'HDFC0001234' })).toBeNull();
     expect(validateBank({ accountNumber: '50100234567890', confirmAccountNumber: '50100234567891', ifsc: 'HDFC0001234' })).toMatch(/do not match/);
     expect(validateBank({ accountNumber: '1234', confirmAccountNumber: '1234', ifsc: 'HDFC0001234' })).toMatch(/9 to 18/);
+  });
+  it('HR bank / UAN / ESIC edit: blank is unchanged, bad values name the field', () => {
+    expect(bankStatutoryErrors({}, { ifsc: null })).toEqual({});
+    expect(bankStatutoryErrors({ bankAccountNumber: '50100234567890' }, { ifsc: 'HDFC0001234' })).toEqual({});
+    expect(bankStatutoryErrors({ bankAccountNumber: '50100234567890' }, { ifsc: null })).toEqual({ bankIfsc: 'Enter the IFSC for this account' });
+    expect(bankStatutoryErrors({ bankAccountNumber: '12', bankIfsc: 'HDFC0001234' }, { ifsc: null }).bankAccountNumber).toMatch(/9 to 18/);
+    expect(bankStatutoryErrors({ bankIfsc: 'HDFC1001234' }, { ifsc: null }).bankIfsc).toMatch(/valid IFSC/);
+    expect(bankStatutoryErrors({ uan: '12345', esicNumber: '123' }, { ifsc: null })).toEqual({ uan: 'UAN must be exactly 12 digits', esicNumber: 'ESIC IP number is 10 (or 17) digits' });
+    expect(bankStatutoryErrors({ uan: '100123456789', esicNumber: '3112345678' }, { ifsc: null })).toEqual({});
+  });
+});
+
+describe('joining date', () => {
+  it('rejects dates more than a year ahead or before 2000', () => {
+    expect(joiningDateError('2027-12-07', '2026-12-07')).toBeNull();
+    expect(joiningDateError('2027-12-08', '2026-12-07')).toMatch(/more than a year/);
+    expect(joiningDateError('1999-12-31', '2026-12-07')).toBe('Joining date looks wrong');
+    expect(joiningDateError('2026-01-15', '2026-12-07')).toBeNull();
   });
 });
 

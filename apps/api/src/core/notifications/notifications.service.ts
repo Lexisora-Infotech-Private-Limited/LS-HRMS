@@ -74,8 +74,22 @@ export class NotificationsService {
     return users.map((u) => u.id);
   }
 
-  list(userId: string, take = 50) {
-    return this.prisma.notification.findMany({ where: { userId }, orderBy: { createdAt: 'desc' }, take });
+  /**
+   * One page of a user's alerts, newest first. `before` is the id of the last alert of the
+   * previous page (the `nextCursor` we returned); ties on createdAt are broken by id.
+   * Items carry no tenantId / userId.
+   */
+  async list(userId: string, opts: { before?: string; limit?: number } = {}) {
+    const take = Math.min(100, Math.max(1, opts.limit ?? 50));
+    const cursor = opts.before ? await this.prisma.notification.findFirst({ where: { id: opts.before, userId }, select: { id: true, createdAt: true } }) : null;
+    const rows = await this.prisma.notification.findMany({
+      where: { userId, ...(cursor ? { OR: [{ createdAt: { lt: cursor.createdAt } }, { createdAt: cursor.createdAt, id: { lt: cursor.id } }] } : {}) },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: take + 1,
+      select: { id: true, type: true, title: true, body: true, link: true, fromLabel: true, readAt: true, createdAt: true },
+    });
+    const items = rows.slice(0, take);
+    return { items, nextCursor: rows.length > take ? items[items.length - 1]!.id : null };
   }
 
   unreadCount(userId: string) {

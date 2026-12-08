@@ -8,8 +8,13 @@ import { UK_HOLIDAY_CALENDARS } from './uk-leave';
  * regularizations, period locks).
  */
 
-const dateKey = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD');
-const monthKey = z.string().regex(/^\d{4}-\d{2}$/, 'Use YYYY-MM');
+/** A real calendar date: "2026-02-30" / "2026-13-45" fail (they used to reach the database as Invalid Date). */
+const isRealDate = (v: string) => {
+  const d = new Date(`${v}T00:00:00.000Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
+};
+const dateKey = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD').refine(isRealDate, 'Use a real date (YYYY-MM-DD)');
+const monthKey = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Use YYYY-MM');
 const hhmm = z.string().regex(/^([01]?\d|2[0-3]):[0-5]\d$/, 'Use HH:MM');
 const intish = (min: number, max: number) => z.coerce.number().int().min(min).max(max);
 
@@ -626,6 +631,10 @@ export type TimesheetDay = {
   expectedMinutes: number;
   /** Attendance worked minutes that day: entering more than this (without tracker data) needs a reason. */
   attendanceWorkedMinutes: number;
+  /** Attendance status of the day (ABSENT, PRESENT, …; null when not computed yet). */
+  attendanceStatus: string | null;
+  /** Time is logged on a day attendance shows as absent with no punches (or on full-day leave): the approver sees a warning. */
+  mismatch: boolean;
 };
 export type TimesheetWeek = {
   id: string;
@@ -702,7 +711,15 @@ export type PayrollInputRow = {
   idleMinutes: number;
   idleDeductibleMinutes: number;
   missedPunchDays: number;
-  timesheetStatus: 'APPROVED' | 'PENDING' | 'NOT_REQUIRED';
+  /**
+   * APPROVED only when every required week of the month (a week with a working day) is approved;
+   * MISSING when a finished week has no submitted timesheet; PENDING when submitted but not yet
+   * approved (or the week is not over yet); NOT_REQUIRED for interns / policy off.
+   */
+  timesheetStatus: 'APPROVED' | 'PENDING' | 'MISSING' | 'NOT_REQUIRED';
+  /** Weeks submitted but not approved yet (or not over yet): "weekStart..weekEnd". */
   pendingPeriods: string[];
+  /** Finished weeks with no submitted timesheet: "weekStart..weekEnd". */
+  missingPeriods: string[];
   locked: boolean;
 };

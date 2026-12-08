@@ -119,6 +119,23 @@ describe('adjustments and rounding', () => {
     expect(r.lines.some((l) => l.componentCode === 'ROUNDING')).toBe(true);
     expect(r.totalEarningsPaise - r.totalDeductionsPaise).toBe(r.netPaise);
   });
+  it('full LOP: ₹0 gross earned → ₹0 TDS, net ₹0, no error', () => {
+    const r = calculateItem(input({ gross: 300_000, tax: { ytdMonths: 5, missingPriorMonths: 0, ytdTaxablePaise: P(300_000 * 5), ytdTdsPaise: 0, ytdPfEePaise: P(9_000), ytdPtPaise: P(1_000) }, days: { workingDays: 22, eligibleDays: 22, paidLeaveDays: 0, unpaidLeaveDays: 0, absentDays: 22, projectedDays: 0 } }));
+    expect(r.grossEarnedPaise).toBe(0);
+    expect(r.tdsPaise).toBe(0);
+    expect(r.netPaise).toBe(0);
+    expect(r.errors).toEqual([]);
+  });
+  it('TDS is capped at what is left after PF/ESI/PT/other deductions', () => {
+    const uncapped = calculateItem(input({ gross: 300_000, tax: { ytdMonths: 5, missingPriorMonths: 0, ytdTaxablePaise: P(300_000 * 5), ytdTdsPaise: 0, ytdPfEePaise: P(9_000), ytdPtPaise: P(1_000) } }));
+    expect(uncapped.tdsPaise).toBeGreaterThan(P(10_000));
+    // 1 paid day of 22 → ~₹13,636 earned; the projected TDS is far more than that.
+    const r = calculateItem(input({ gross: 300_000, tax: { ytdMonths: 5, missingPriorMonths: 0, ytdTaxablePaise: P(300_000 * 5), ytdTdsPaise: 0, ytdPfEePaise: P(9_000), ytdPtPaise: P(1_000) }, days: { workingDays: 22, eligibleDays: 22, paidLeaveDays: 0, unpaidLeaveDays: 0, absentDays: 21, projectedDays: 0 } }));
+    expect(r.tdsPaise).toBe(Math.max(0, r.grossEarnedPaise - r.pfEePaise - r.esiEePaise - r.ptPaise - r.idleDeductionPaise));
+    expect(r.tdsPaise).toBeLessThan(uncapped.tdsPaise);
+    expect(r.netPaise).toBeGreaterThanOrEqual(0);
+    expect(r.errors).toEqual([]);
+  });
   it('missing structure is an error item', () => {
     const r = calculateItem({ ...input(), structure: [], grossFixedPaise: 0 });
     expect(r.errors).toContain('No salary structure');

@@ -18,6 +18,7 @@ import {
 import { PrismaService } from '../../../core/prisma/prisma.service';
 import { ApprovalCountsService } from '../../../core/registry/registries';
 import { AuditService } from '../../../core/audit/audit.service';
+import { NotificationsService } from '../../../core/notifications/notifications.service';
 import { hasPerm } from '../../../core/auth/decorators';
 import { currentTenantId, requireContext, type RequestContext } from '../../../core/context/request-context';
 import { badRequest, notFound } from '../../../core/http/errors';
@@ -40,6 +41,7 @@ export class DashboardService {
     private readonly spine: SpineReader,
     private readonly notices: NoticesService,
     private readonly audit: AuditService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   /** GET /dashboard — parallel sections; a slow/failed section degrades to an empty value. */
@@ -339,11 +341,15 @@ export class DashboardService {
     return localDateKey(e.startsAt);
   }
 
-  /** Audience-filtered events between two instants; cancelled ones linger 24 h when asked. */
+  /**
+   * Audience-filtered events between two instants. When asked, cancelled events are included
+   * (shown as cancelled) until their day has passed; cancelled events older than today never are.
+   */
   async eventsBetween(from: Date, to: Date, includeCancelled: boolean) {
     const ctx = requireContext();
+    const startOfToday = istInstant(todayKey(), '00:00');
     const rows = await this.prisma.companyEvent.findMany({
-      where: { startsAt: { gte: from, lt: to }, OR: includeCancelled ? [{ cancelledAt: null }, { cancelledAt: { gt: new Date(Date.now() - DAY_MS) } }] : [{ cancelledAt: null }] },
+      where: { startsAt: { gte: from, lt: to }, OR: includeCancelled ? [{ cancelledAt: null }, { startsAt: { gte: startOfToday } }] : [{ cancelledAt: null }] },
       orderBy: { startsAt: 'asc' },
     });
     const out: CompanyEvent[] = [];
@@ -391,7 +397,29 @@ export class DashboardService {
       data: { tenantId: currentTenantId(), title: dto.title, description: dto.description, kind: dto.kind, startsAt, endsAt, location: dto.location, createdByEmployeeId: ctx.employeeId ?? null, audiences: [] },
     });
     await this.audit.record({ action: 'event.create', entity: 'CompanyEvent', entityId: e.id, meta: { title: e.title } });
+    // In-app alert for the event's audience (everyone for now), linking to the event on the Events tab.
+    if (e.startsAt.getTime() > Date.now()) {
+      const people = await this.audience.resolve((e.audiences ?? []) as WpAudienceRule[]);
+      const users = (await this.audience.userIds(people)).filter((u) => u !== ctx.userId);
+      await this.notifications.notify({
+        userIds: users,
+        type: 'event.created',
+        title: `New event: ${e.title}`,
+        body: `${dayMonth(e.startsAt)}, ${shortTime(e.startsAt)}${e.location ? ` · ${e.location}` : ''}`,
+        link: `/notices?tab=events&event=${e.id}`,
+        from: 'HR',
+      });
+    }
     return this.eventRow(e, true);
+  }
+
+  /** HR delete: removes the event outright (the model has no soft-delete; "Cancel" is the visible alternative). */
+  async deleteEvent(id: string): Promise<{ ok: true }> {
+    const cur = await this.prisma.companyEvent.findFirst({ where: { id } });
+    if (!cur) throw notFound('Event');
+    await this.prisma.companyEvent.delete({ where: { id } });
+    await this.audit.record({ action: 'event.delete', entity: 'CompanyEvent', entityId: id, meta: { title: cur.title, startsAt: cur.startsAt.toISOString() } });
+    return { ok: true };
   }
 
   async updateEvent(id: string, dto: CompanyEventInput): Promise<CompanyEventRow> {

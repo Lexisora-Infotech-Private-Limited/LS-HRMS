@@ -43,10 +43,11 @@ import {
   shiftWindow,
   sourceLabel,
   summarizeMonth,
+  unrecordedLopDays,
   type SourceKey,
 } from '../lib/day-calc';
 import { AWAY_PREFIX, freePart, idleSpanLabel, isOpenAway, splitByIdle, uncoveredMs } from '../lib/idle-spans';
-import { NOT_EMPTY_DRAFT } from '../lib/timesheet-calc';
+import { monthTimesheetStatus, NOT_EMPTY_DRAFT, requiredWeeks } from '../lib/timesheet-calc';
 import { KeyedLock } from '../lib/keyed-lock';
 import { monthLockState } from '../lib/compliance';
 import { effectiveAudience, evaluatePunch, modeNote, trackerMode, webPunchAllowed, type GeoInput } from '../lib/policy';
@@ -573,6 +574,36 @@ export class AttendanceService {
         if (await this.recomputeDay(d.employeeId, keyOf(d.date))) n++;
       } catch (e) {
         this.log.error(`finalize ${d.employeeId} ${keyOf(d.date)}: ${(e as Error).message}`);
+      }
+    }
+    return n;
+  }
+
+  /**
+   * Nightly (and at start-up): materialise every past day of the current month (up to yesterday) that
+   * has no attendance row — the night job only ever did "yesterday", so a night it didn't run left a
+   * hole that payroll used to pay as a normal day. A working day with no punches becomes ABSENT, an
+   * off day WEEKLY_OFF / HOLIDAY, leave LEAVE (same computeDay rules). Idempotent: days that already
+   * have a row are untouched; days before joining / after exit and locked dates are skipped.
+   */
+  async backfillMissingDays(now = new Date()): Promise<number> {
+    const yesterday = addDays(istKeyOf(now), -1);
+    const { from } = monthRange(monthOf(yesterday));
+    const emps = await this.prisma.employee.findMany({ where: { status: { in: ACTIVE_STATUSES as any } }, select: { id: true, joiningDate: true, exitDate: true } });
+    if (!emps.length) return 0;
+    const rows = await this.prisma.attendanceDay.findMany({ where: { date: { gte: dateOf(from), lte: dateOf(yesterday) } }, select: { employeeId: true, date: true } });
+    const have = new Set(rows.map((r) => `${r.employeeId}|${keyOf(r.date)}`));
+    const open: string[] = [];
+    for (const d of daysBetween(from, yesterday)) if (!(await this.locks.isLocked(d))) open.push(d);
+    let n = 0;
+    for (const e of emps) {
+      for (const d of open) {
+        if (have.has(`${e.id}|${d}`) || (e.joiningDate && d < keyOf(e.joiningDate)) || (e.exitDate && d > keyOf(e.exitDate))) continue;
+        try {
+          if (await this.recomputeDay(e.id, d)) n++;
+        } catch (err) {
+          this.log.error(`backfill ${e.id} ${d}: ${(err as Error).message}`);
+        }
       }
     }
     return n;
@@ -1193,6 +1224,10 @@ export class AttendanceService {
     const holidays = await this.policies.holidaysBetween(from, to);
     const leaves = await this.cross.leaveDays(emps.map((e) => e.id), from, to);
     const sheets = await this.prisma.timesheet.findMany({ where: { employeeId: { in: emps.map((e) => e.id) }, weekEnd: { gte: dateOf(from) }, weekStart: { lte: dateOf(to) }, ...NOT_EMPTY_DRAFT }, select: { employeeId: true, status: true, weekStart: true, weekEnd: true, idleMinutes: true } });
+    // Approved corrections: a regularized day is never an unrecorded absence.
+    const regs = await this.prisma.attendanceRegularization.findMany({ where: { employeeId: { in: emps.map((e) => e.id) }, status: 'APPROVED', date: { gte: dateOf(from), lte: dateOf(to) } }, select: { employeeId: true, date: true } });
+    const today = istKeyOf(new Date());
+    const yesterday = addDays(today, -1);
     const out: PayrollInputRow[] = [];
     for (const e of emps) {
       const days = await this.prisma.attendanceDay.findMany({ where: { employeeId: e.id, date: { gte: dateOf(from), lte: dateOf(to) } } });
@@ -1216,14 +1251,25 @@ export class AttendanceService {
         if (isWeeklyOff(d, shift) || this.policies.holidayName(holidays, d, e.workLocationId)) continue;
         const row = byDate.get(d);
         const paidL = myLeaves.filter((l) => l.date === d && l.isPaid).reduce((a, l) => a + l.units, 0);
-        if (!row) continue; // not yet computed (future) → not LOP
+        if (!row) continue; // no row: counted below (past working day = absent; today / future = not LOP)
         if (row.status === 'PENDING') continue;
         lop += Math.max(0, 1 - row.presentFraction - Math.max(paidL, row.leaveTypeCode ? row.leaveFraction : 0));
       }
+      // Past working days the nightly job never materialised are absences (same rule as that job).
+      lop += unrecordedLopDays({
+        days: range,
+        lastPast: yesterday < end ? yesterday : end,
+        recorded: new Set(byDate.keys()),
+        isOff: (d) => isWeeklyOff(d, shift) || !!this.policies.holidayName(holidays, d, e.workLocationId),
+        leaveUnits: (d) => myLeaves.filter((l) => l.date === d).reduce((a, l) => a + l.units, 0),
+        regularized: new Set(regs.filter((r) => r.employeeId === e.id).map((r) => keyOf(r.date))),
+      });
       lop += policy.latePenaltySource === 'LOP' ? penalty : 0;
       const mySheets = sheets.filter((t) => t.employeeId === e.id);
       const required = policy.timesheetRequired && e.employmentType !== 'INTERN';
-      const pendingPeriods = mySheets.filter((t) => t.status !== 'APPROVED' && t.status !== 'LOCKED').map((t) => `${keyOf(t.weekStart)}..${keyOf(t.weekEnd)}`);
+      // Every week of the month with a working day needs an approved sheet; none / unsubmitted = missing.
+      const weeks = requiredWeeks(range, (d) => !isWeeklyOff(d, shift) && !this.policies.holidayName(holidays, d, e.workLocationId) && myLeaves.filter((l) => l.date === d).reduce((a, l) => a + l.units, 0) < 1);
+      const ts = monthTimesheetStatus(weeks, mySheets.map((t) => ({ weekStart: keyOf(t.weekStart), status: t.status })), today);
       const approvedIdle = mySheets.filter((t) => t.status === 'APPROVED' || t.status === 'LOCKED').reduce((a, t) => a + t.idleMinutes, 0);
       const idleDeductible = policy.deductIdleFromPayroll ? Math.max(0, days.reduce((a, d) => a + d.idleDeductibleMinutes, 0) - policy.monthlyIdleAllowanceMinutes) : 0;
       out.push({
@@ -1241,8 +1287,9 @@ export class AttendanceService {
         idleMinutes: approvedIdle || s.idleMinutes,
         idleDeductibleMinutes: idleDeductible,
         missedPunchDays: s.missedPunchDays,
-        timesheetStatus: !required ? 'NOT_REQUIRED' : pendingPeriods.length ? 'PENDING' : 'APPROVED',
-        pendingPeriods,
+        timesheetStatus: !required ? 'NOT_REQUIRED' : ts.status,
+        pendingPeriods: required ? ts.pendingPeriods : [],
+        missingPeriods: required ? ts.missingPeriods : [],
         locked,
       });
     }

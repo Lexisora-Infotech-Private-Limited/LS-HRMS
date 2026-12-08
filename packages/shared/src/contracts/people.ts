@@ -135,8 +135,23 @@ export const createEmployeeSchema = z.object({
 });
 export type CreateEmployeeInput = z.infer<typeof createEmployeeSchema>;
 
+/**
+ * Bank & statutory details HR enters or corrects after onboarding (India; Edit employee). Empty = unchanged.
+ * The account number is stored encrypted (only its last 4 are kept in clear); employees cannot change these themselves.
+ */
+const employeeBankFields = {
+  bankName: z.string().trim().max(80).optional().nullable(),
+  bankAccountNumber: noSpaces.optional().nullable(),
+  bankIfsc: noSpaces.transform((s) => s.toUpperCase()).optional().nullable(),
+  uan: noSpaces.optional().nullable(),
+  esicNumber: noSpaces.optional().nullable(),
+};
+export const EMPLOYEE_BANK_KEYS = Object.keys(employeeBankFields) as (keyof typeof employeeBankFields)[];
+export type EmployeeBankInput = { [K in keyof typeof employeeBankFields]?: string | null };
+
 export const updateEmployeeSchema = z.object({
   ...employeeIdentityFields,
+  ...employeeBankFields,
   fullName: z.string().trim().min(2).max(120).optional(),
   /** HR renames the Emp ID; it must not be used by anyone else (deleted records included). */
   empCode: empCodeSchema.optional(),
@@ -162,7 +177,7 @@ export const updateEmployeeSchema = z.object({
 });
 export type UpdateEmployeeInput = z.infer<typeof updateEmployeeSchema>;
 
-/** Fields an employee may change on their own profile. */
+/** Fields an employee may change on their own profile (anything else in PATCH /employees/me is rejected with 400). */
 export const updateSelfSchema = z.object({
   phone: z.string().trim().regex(/^\+?[0-9 ()X-]{10,18}$/, 'Enter a valid phone number').optional(),
   personalEmail: z.string().trim().toLowerCase().email().optional().nullable(),
@@ -339,6 +354,12 @@ export type ProfileDto = {
 export type ProfileIdentity = {
   panMasked: string | null;
   aadhaarMasked: string | null;
+  /** Bank & statutory details on file (account masked to its last 4). */
+  bankAccountMasked: string | null;
+  bankIfsc: string | null;
+  bankName: string | null;
+  uan: string | null;
+  esicNumber: string | null;
   panFrontFileId: string | null;
   panBackFileId: string | null;
   aadhaarFrontFileId: string | null;

@@ -1,5 +1,6 @@
 import { Body, Controller, Delete, Get, Header, Headers, Param, Patch, Post, Put, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
+import { RegularizationStatus, TimesheetStatus } from '@prisma/client';
 import { z } from 'zod';
 import {
   addLineSchema,
@@ -62,7 +63,8 @@ import { AppError, badRequest } from '../../core/http/errors';
 import { ZodPipe } from '../../core/http/zod.pipe';
 import { OrgService } from '../../core/org/org.service';
 import { defaultLockUpTo, lockRangeError } from './lib/compliance';
-import { istHm, istKeyOf, monthOf, monthRange, shortDur } from './lib/time-utils';
+import { enumParam, optDateParam, optMonthParam } from './lib/query-params';
+import { isDateKey, istHm, istKeyOf, monthOf, monthRange, shortDur } from './lib/time-utils';
 import { ApprovalService } from './services/approval.service';
 import { AttendanceService } from './services/attendance.service';
 import { BiometricService } from './services/biometric.service';
@@ -73,10 +75,13 @@ import { PolicyService } from './services/policy.service';
 import { RegularizationService } from './services/regularization.service';
 import { TimesheetService } from './services/timesheet.service';
 
-const dateKey = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
-const monthKey = z.string().regex(/^\d{4}-\d{2}$/);
-const optDate = (v?: string) => (v && dateKey.safeParse(v).success ? v : undefined);
-const optMonth = (v?: string) => (v && monthKey.safeParse(v).success ? v : monthOf(istKeyOf(new Date())));
+const dateKey = z.string().refine(isDateKey, 'Use a real date (YYYY-MM-DD)');
+/** Absent → undefined; present but not a real calendar date → 400. */
+const optDate = (v?: string, name = 'date') => optDateParam(v, name);
+/** Absent → this month; present but not a real month → 400. */
+const optMonth = (v?: string) => optMonthParam(v, monthOf(istKeyOf(new Date())));
+const REG_STATUSES = Object.values(RegularizationStatus);
+const SHEET_STATUSES = Object.values(TimesheetStatus);
 
 // ── Attendance ─────────────────────────────────────────────────────────────
 @Controller('attendance')
@@ -129,7 +134,7 @@ export class AttendanceController {
   @Put('me/days/:date/late-reason')
   @RequirePerm('attendance.self')
   lateReason(@Param('date') date: string, @Body(new ZodPipe(lateReasonSchema)) body: { reason: string }) {
-    if (!dateKey.safeParse(date).success) throw badRequest('Use YYYY-MM-DD');
+    if (!isDateKey(date)) throw badRequest('date must be a real date in the form YYYY-MM-DD', 'INVALID_DATE');
     return this.attendance.setLateReason(this.org.myEmployeeId(), date, body.reason);
   }
 
@@ -450,13 +455,14 @@ export class HolidaysController {
   /** Readable by every signed-in user (leave calendar, dashboard). */
   @Get()
   list(@Query('year') year?: string) {
+    if (year && !/^(19|20|21)\d{2}$/.test(year)) throw badRequest('year must be a 4-digit year', 'INVALID_YEAR');
     const y = Number(year) || Number(istKeyOf(new Date()).slice(0, 4));
     return this.masters.listHolidays(y);
   }
 
   @Get('upcoming')
   upcoming(@Query('from') from?: string, @Query('limit') limit?: string) {
-    return this.masters.upcoming(optDate(from), Math.min(20, Math.max(1, Number(limit) || 8)));
+    return this.masters.upcoming(optDate(from, 'from'), Math.min(20, Math.max(1, Number(limit) || 8)));
   }
 
   @Post()
@@ -541,7 +547,7 @@ export class RegularizationsController {
   @Get('mine')
   @RequirePerm('attendance.self')
   mine(@Query('month') month?: string) {
-    return this.regs.mine(month && monthKey.safeParse(month).success ? month : undefined);
+    return this.regs.mine(optMonthParam(month));
   }
 
   @Post(':id/cancel')
@@ -552,8 +558,8 @@ export class RegularizationsController {
 
   @Get()
   @RequirePerm('attendance.regularize.approve', 'attendance.manage')
-  list(@Query('status') status = 'PENDING') {
-    return this.regs.list(status.toUpperCase());
+  list(@Query('status') status?: string) {
+    return this.regs.list(enumParam(status, REG_STATUSES, { extra: ['ALL'], fallback: 'PENDING' })!);
   }
 
   @Post(':id/approve')
@@ -582,8 +588,7 @@ export class PeriodLocksController {
 
   @Get('readiness')
   readiness(@Query('month') month?: string) {
-    const m = month && monthKey.safeParse(month).success ? month : monthOf(istKeyOf(new Date()));
-    return this.locks.readiness(m);
+    return this.locks.readiness(optMonth(month));
   }
 
   @Post()
@@ -596,7 +601,7 @@ export class PeriodLocksController {
 
   @Post(':month/unlock')
   unlock(@Param('month') month: string, @Body(new ZodPipe(periodUnlockSchema)) body: { reason: string }) {
-    return this.locks.unlock(month, body.reason);
+    return this.locks.unlock(optMonthParam(month, ''), body.reason);
   }
 }
 
@@ -608,7 +613,7 @@ export class TimesheetsController {
   @Get('me/week')
   @RequirePerm('timesheet.self')
   myWeek(@Query('weekStart') weekStart?: string) {
-    return this.sheets.myWeek(optDate(weekStart));
+    return this.sheets.myWeek(optDate(weekStart, 'weekStart'));
   }
 
   @Get('me')
@@ -626,13 +631,13 @@ export class TimesheetsController {
   @Get()
   @RequirePerm('attendance.manage', 'payroll.manage', 'attendance.team', 'timesheet.approve.l2')
   list(@Query('status') status?: string, @Query('weekStart') weekStart?: string, @Query('employeeId') employeeId?: string) {
-    return this.sheets.list({ status: status?.toUpperCase(), weekStart: optDate(weekStart), employeeId: employeeId || undefined });
+    return this.sheets.list({ status: enumParam(status, SHEET_STATUSES, { extra: ['ALL'] }), weekStart: optDate(weekStart, 'weekStart'), employeeId: employeeId || undefined });
   }
 
   @Get('employee/:employeeId/week')
   @RequirePerm('attendance.manage', 'payroll.manage', 'attendance.team', 'timesheet.approve.l1', 'timesheet.approve.l2')
   employeeWeek(@Ctx() ctx: RequestContext, @Param('employeeId') employeeId: string, @Query('weekStart') weekStart?: string) {
-    return this.sheets.weekFor(ctx, employeeId, optDate(weekStart) ?? istKeyOf(new Date()));
+    return this.sheets.weekFor(ctx, employeeId, optDate(weekStart, 'weekStart') ?? istKeyOf(new Date()));
   }
 
   @Put(':id/cells')

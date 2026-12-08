@@ -29,9 +29,12 @@ import { AuditService } from '../../../core/audit/audit.service';
 import { NotificationsService } from '../../../core/notifications/notifications.service';
 import { SettingsService } from '../../../core/settings/settings.service';
 import { OrgService } from '../../../core/org/org.service';
-import { addDays, dayMonth, dd, diffDays, dk, MONTHS_SHORT, monthBounds, nextPeriod, todayKey, yearOf, type DateKey } from '../common/dates';
+import { addDays, dayMonth, dd, diffDays, dk, MONTHS_SHORT, nextPeriod, todayKey, yearOf, type DateKey } from '../common/dates';
 import { DEFAULT_SHIFT_NET_MINUTES, WorkCalendarService } from '../common/calendar.service';
-import { compOffEarned, creditPerPeriod, fmtDays, monthlyCreditMonths, planAutoCompOff, prorateYearly, round2, yearEndSplit, type CompOffRule } from './leave-calc';
+import { catchUpPeriodKeys, compOffEarned, creditDaysFor, creditPerPeriod, currentPeriodKey, fmtDays, periodInfo, planAutoCompOff, round2, yearEndSplit, type CompOffRule } from './leave-calc';
+
+// Moved to leave-calc (pure, shared with the request checks); re-exported for existing importers.
+export { creditDaysFor, currentPeriodKey } from './leave-calc';
 import { LeaveLedgerService, type LedgerPost } from './leave-ledger.service';
 import { DEFAULT_LEAVE_SETTINGS, LEAVE_SETTINGS_KEY } from './leave.common';
 import { LeaveRequestsService } from './leave-requests.service';
@@ -83,35 +86,6 @@ export function toLeaveTypeRow(t: LeaveType, hasLedger = false): LeaveTypeRow {
     active: t.active,
     hasLedger,
   };
-}
-
-/** Period key → months of `year` it credits, and a label. */
-function periodInfo(freq: string, periodKey: string) {
-  const year = Number(periodKey.slice(0, 4));
-  if (freq === 'YEARLY') return { year, month: 1, label: String(year), start: `${year}-01-01`, end: `${year}-12-31` };
-  const month = Number(periodKey.slice(5, 7));
-  const b = monthBounds(periodKey.slice(0, 7));
-  return { year, month, label: `${MONTHS_SHORT[month - 1]} ${year}`, start: b.start, end: freq === 'QUARTERLY' ? monthBounds(`${year}-${String(Math.min(12, month + 2)).padStart(2, '0')}`).end : b.end };
-}
-
-export function currentPeriodKey(freq: string, today: DateKey): string {
-  if (freq === 'YEARLY') return today.slice(0, 4);
-  if (freq === 'QUARTERLY') {
-    const m = Number(today.slice(5, 7));
-    const q = Math.floor((m - 1) / 3) * 3 + 1;
-    return `${today.slice(0, 4)}-${String(q).padStart(2, '0')}`;
-  }
-  return today.slice(0, 7);
-}
-
-/** Days a rule credits an employee for a period (pure). */
-export function creditDaysFor(rule: { frequency: string; daysPerPeriod: number; prorateOnJoin: boolean }, periodKey: string, joinDate: DateKey | null): number {
-  const { year, month } = periodInfo(rule.frequency, periodKey);
-  if (rule.frequency === 'YEARLY') return rule.prorateOnJoin ? prorateYearly(rule.daysPerPeriod, joinDate, year) : joinDate && yearOf(joinDate) > year ? 0 : rule.daysPerPeriod;
-  const months = monthlyCreditMonths(rule.prorateOnJoin ? joinDate : joinDate && yearOf(joinDate) === year ? `${year}-${joinDate.slice(5, 7)}-01` : joinDate, year);
-  if (rule.frequency === 'MONTHLY') return months.includes(month) ? rule.daysPerPeriod : 0;
-  // QUARTERLY: credited if any month of the quarter is a credit month.
-  return [month, month + 1, month + 2].some((m) => months.includes(m)) ? rule.daysPerPeriod : 0;
 }
 
 @Injectable()
@@ -309,18 +283,18 @@ export class LeaveAdminService {
         const join = e.joiningDate ? dk(e.joiningDate) : null;
         const days = creditDaysFor(rule, key, join);
         if (days <= 0) continue;
-        if (opts.employeeIds) {
-          // "Basic (annual)" from the credit form: skip employees already credited for this period.
-          const dup = await this.prisma.leaveLedgerEntry.count({ where: { employeeId: e.id, leaveTypeId: rule.leaveTypeId, txType: { in: ['ACCRUAL', 'PRORATED_ACCRUAL'] }, effectiveDate: { gte: dd(info.start), lte: dd(info.end) } } });
-          if (dup) continue;
-        }
+        // Never credit an employee twice for one period, whatever batch key an earlier run used
+        // (older batches were keyed without the employment-type suffix).
+        const dup = await this.prisma.leaveLedgerEntry.count({ where: { employeeId: e.id, leaveTypeId: rule.leaveTypeId, txType: { in: ['ACCRUAL', 'PRORATED_ACCRUAL'] }, effectiveDate: { gte: dd(info.start), lte: dd(info.end) } } });
+        if (dup) continue;
         const full = rule.frequency === 'YEARLY' ? rule.daysPerPeriod : days;
         entries.push({ employeeId: e.id, leaveTypeId: rule.leaveTypeId, leaveYear: info.year, txType: days < full ? 'PRORATED_ACCRUAL' : 'ACCRUAL', days, effectiveDate: info.start, batchId: batch.id, note: `${FREQ_LABEL[rule.frequency]} credit · ${info.label}` });
       }
       await this.ledger.post(entries);
       const total = round2(entries.reduce((s, x) => s + x.days, 0));
       await this.prisma.leaveCreditBatch.update({ where: { id: batch.id }, data: { status: 'COMPLETED', employeeCount: entries.length, totalDays: total, completedAt: new Date() } });
-      if (!opts.employeeIds) await this.prisma.leaveCreditRule.update({ where: { id: rule.id }, data: { lastRunAt: new Date(), lastPeriodKey: key, lastRunStatus: 'COMPLETED' } });
+      // A catch-up of an older period must not move lastPeriodKey back.
+      if (!opts.employeeIds) await this.prisma.leaveCreditRule.update({ where: { id: rule.id }, data: { lastRunAt: new Date(), lastPeriodKey: !rule.lastPeriodKey || key >= rule.lastPeriodKey ? key : rule.lastPeriodKey, lastRunStatus: 'COMPLETED' } });
       await this.audit.record({ action: 'leave.credit.run', entity: 'LeaveCreditBatch', entityId: batch.id, meta: { rule: rule.id, period: key, employees: entries.length, days: total } });
       return { batchId: batch.id, employees: entries.length, totalDays: total, label: info.label, leaveType: rule.leaveType.name };
     } catch (e) {
@@ -330,19 +304,56 @@ export class LeaveAdminService {
     }
   }
 
-  /** Scheduled: every active rule whose period is due (called by the monthly cron inside a tenant context). */
-  async runDueRules(today = todayKey()) {
+  /**
+   * Scheduled (daily cron + once at start-up, inside a tenant context): every period of the current
+   * leave cycle up to today's that has no completed batch for the rule is credited, oldest first — a
+   * missed 1st (server down, failed run) is caught up instead of lost. Idempotent per rule + period
+   * (LeaveCreditBatch), and never before the rule's effectiveFrom. Returns the number of runs.
+   */
+  async runDueRules(today = todayKey()): Promise<number> {
     const rules = await this.prisma.leaveCreditRule.findMany({ where: { active: true, leaveType: { active: true } } });
+    let runs = 0;
     for (const r of rules) {
-      const key = currentPeriodKey(r.frequency, today);
-      if (r.lastPeriodKey === key) continue;
-      if (r.frequency === 'QUARTERLY' && key.slice(5, 7) !== today.slice(5, 7)) continue;
-      try {
-        await this.runRule(r.id, key);
-      } catch (e) {
-        if ((e as AppError).getStatus?.() !== 409) this.log.warn(`Credit rule ${r.id} failed: ${(e as Error).message}`);
+      const keys = catchUpPeriodKeys(r.frequency, today, { from: dk(r.effectiveFrom), to: r.effectiveTo ? dk(r.effectiveTo) : null });
+      if (!keys.length) continue;
+      const done = await this.completedPeriods(r, keys);
+      for (const key of keys) {
+        if (done.has(key)) continue;
+        try {
+          await this.runRule(r.id, key);
+          runs++;
+        } catch (e) {
+          if ((e as AppError).getStatus?.() !== 409) this.log.warn(`Credit rule ${r.id} (${key}) failed: ${(e as Error).message}`);
+        }
       }
     }
+    return runs;
+  }
+
+  /** Period keys (of `keys`) a rule already has a completed scheduled batch for. */
+  private async completedPeriods(r: { leaveTypeId: string; employmentType: string; frequency: string }, keys: string[]): Promise<Set<string>> {
+    const type = r.frequency === 'YEARLY' ? 'ANNUAL' : r.frequency === 'QUARTERLY' ? 'QUARTERLY' : 'MONTHLY';
+    const rows = await this.prisma.leaveCreditBatch.findMany({ where: { type, leaveTypeId: r.leaveTypeId, status: 'COMPLETED', periodKey: { in: keys.map((k) => `${k}:${r.employmentType}`) } }, select: { periodKey: true } });
+    return new Set(rows.map((b) => b.periodKey.slice(0, b.periodKey.lastIndexOf(':'))));
+  }
+
+  /**
+   * Start-up / daily catch-up: year-end of last year if the 1 Jan run was missed (in January only, and
+   * only when that year has balances), then every missing credit period of this cycle.
+   */
+  async catchUp(today = todayKey()): Promise<{ yearEnd: boolean; runs: number }> {
+    const prev = yearOf(today) - 1;
+    let yearEnd = false;
+    const done = await this.prisma.leaveCreditBatch.findFirst({ where: { type: 'YEAR_END', periodKey: `ye:${prev}`, status: 'COMPLETED' }, select: { id: true } });
+    if (!done && today.slice(5, 7) === '01' && (await this.prisma.leaveBalance.count({ where: { year: prev } })) > 0) {
+      try {
+        await this.runYearEnd(prev);
+        yearEnd = true;
+      } catch (e) {
+        if ((e as AppError).getStatus?.() !== 409) this.log.warn(`Year-end ${prev}: ${(e as Error).message}`);
+      }
+    }
+    return { yearEnd, runs: await this.runDueRules(today) };
   }
 
   // ── manual credit ─────────────────────────────────────────────────────
@@ -644,19 +655,39 @@ export class LeaveAdminService {
     return rows.map((h) => ({ id: h.id, date: h.date, name: h.name, type: h.type, day: DAYS[dd(h.date).getUTCDay()]! }));
   }
 
-  /** employee.created: open balances and credit the joining-year YEARLY quota (pro-rated). */
+  /**
+   * employee.created: open balances and credit the joining-year YEARLY quota (pro-rated), plus the
+   * MONTHLY / QUARTERLY accrual of the cycle's periods that already ran before the employee existed
+   * (each scheduled batch only credits the people on file then). Periods that have not run yet are
+   * left to the scheduler, which includes this employee. Pro-ration follows creditDaysFor (join month
+   * counts when joined on/before the 15th); periods before joining credit 0.
+   */
   async onEmployeeCreated(employeeId: string) {
     const emp = await this.prisma.employee.findUnique({ where: { id: employeeId }, select: { id: true, employmentType: true, joiningDate: true } });
     if (!emp) return;
-    const year = yearOf(todayKey());
-    const rules = await this.prisma.leaveCreditRule.findMany({ where: { active: true, frequency: 'YEARLY', employmentType: emp.employmentType, leaveType: { active: true } } });
+    const today = todayKey();
+    const year = yearOf(today);
+    const rules = await this.prisma.leaveCreditRule.findMany({ where: { active: true, frequency: { in: ['YEARLY', 'MONTHLY', 'QUARTERLY'] }, employmentType: emp.employmentType, leaveType: { active: true } } });
     const join = emp.joiningDate ? dk(emp.joiningDate) : null;
     const entries: LedgerPost[] = [];
     for (const r of rules) {
-      const already = await this.prisma.leaveLedgerEntry.count({ where: { employeeId, leaveTypeId: r.leaveTypeId, leaveYear: year, txType: { in: ['ACCRUAL', 'PRORATED_ACCRUAL'] } } });
-      if (already) continue;
-      const days = creditDaysFor(r, String(year), join);
-      if (days > 0) entries.push({ employeeId, leaveTypeId: r.leaveTypeId, leaveYear: year, txType: days < r.daysPerPeriod ? 'PRORATED_ACCRUAL' : 'ACCRUAL', days, effectiveDate: join && join > `${year}-01-01` ? join : `${year}-01-01`, note: 'Joining credit' });
+      if (r.frequency === 'YEARLY') {
+        const already = await this.prisma.leaveLedgerEntry.count({ where: { employeeId, leaveTypeId: r.leaveTypeId, leaveYear: year, txType: { in: ['ACCRUAL', 'PRORATED_ACCRUAL'] } } });
+        if (already) continue;
+        const days = creditDaysFor(r, String(year), join);
+        if (days > 0) entries.push({ employeeId, leaveTypeId: r.leaveTypeId, leaveYear: year, txType: days < r.daysPerPeriod ? 'PRORATED_ACCRUAL' : 'ACCRUAL', days, effectiveDate: join && join > `${year}-01-01` ? join : `${year}-01-01`, note: 'Joining credit' });
+        continue;
+      }
+      const keys = catchUpPeriodKeys(r.frequency, today, { from: dk(r.effectiveFrom), to: r.effectiveTo ? dk(r.effectiveTo) : null });
+      const ran = await this.completedPeriods(r, keys);
+      for (const key of keys.filter((k) => ran.has(k))) {
+        const info = periodInfo(r.frequency, key);
+        const days = creditDaysFor(r, key, join);
+        if (days <= 0) continue;
+        const dup = await this.prisma.leaveLedgerEntry.count({ where: { employeeId, leaveTypeId: r.leaveTypeId, txType: { in: ['ACCRUAL', 'PRORATED_ACCRUAL'] }, effectiveDate: { gte: dd(info.start), lte: dd(info.end) } } });
+        if (dup) continue;
+        entries.push({ employeeId, leaveTypeId: r.leaveTypeId, leaveYear: info.year, txType: 'ACCRUAL', days, effectiveDate: info.start, note: `${FREQ_LABEL[r.frequency]} credit · ${info.label} (joined after it ran)` });
+      }
     }
     await this.ledger.post(entries);
     await this.ledger.ensureBalances(employeeId, year);

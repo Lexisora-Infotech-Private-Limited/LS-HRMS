@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
 import { z } from 'zod';
-import { GAME_KEYS, gameCompleteSchema, leaderboardQuery, type GameKey } from '@lexisora/shared';
+import { GAME_KEYS, gameCompleteSchema, gameHintSchema, leaderboardQuery, type GameKey } from '@lexisora/shared';
 import { RequirePerm } from '../../../core/auth/decorators';
 import { ZodPipe } from '../../../core/http/zod.pipe';
 import { badRequest } from '../../../core/http/errors';
@@ -45,6 +45,11 @@ export class WellnessController {
   @Post(':game/start')
   start(@Param('game') game: string) {
     return this.wellness.start(gameKey(game));
+  }
+
+  @Post(':game/hint')
+  hint(@Param('game') game: string, @Body(new ZodPipe(gameHintSchema)) dto: z.infer<typeof gameHintSchema>) {
+    return this.wellness.hint(gameKey(game), dto);
   }
 
   @Post(':game/complete')

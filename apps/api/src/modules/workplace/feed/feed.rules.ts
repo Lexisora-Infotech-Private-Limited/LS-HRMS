@@ -11,6 +11,19 @@ export const ALERT_BATCH_MS = 15 * 60_000;
 
 export type Person = { id: string; fullName: string; firstName: string };
 
+/** Employee posts with HR review: India workspaces only. */
+export const contributionsEnabled = (region: string) => region === 'IN';
+/** An author can have at most this many posts waiting for review at once. */
+export const MAX_IN_REVIEW = 5;
+
+/** How the author sees their post: a draft HR sent back carries a review note. */
+export function myPostState(p: { status: string; reviewNote: string | null }): 'DRAFT' | 'IN_REVIEW' | 'RETURNED' | 'LIVE' | 'ARCHIVED' {
+  if (p.status === 'PENDING_REVIEW') return 'IN_REVIEW';
+  if (p.status === 'PUBLISHED') return 'LIVE';
+  if (p.status === 'ARCHIVED') return 'ARCHIVED';
+  return p.reviewNote ? 'RETURNED' : 'DRAFT';
+}
+
 /**
  * Resolves "@Priya" / "@Priya Sharma" mentions to employee ids: an exact full-name match
  * wins, else a first name that only one person has.
@@ -42,7 +55,7 @@ export type PostState = { status: string; authorEmployeeId: string; kind: string
 /** Authors edit their drafts; publishers edit published posts (sets editedAt). System posts are not editable. */
 export function canEditPost(p: PostState, me: string | null, publisher: boolean): boolean {
   // System posts (EOTM, Kudos, new-joiner Welcome) are generated, not edited; HR can still archive them.
-  if (p.kind === 'EOTM' || p.kind === 'KUDOS' || p.kind === 'WELCOME') return false;
+  if (p.kind === 'EOTM' || p.kind === 'KUDOS' || p.kind === 'WELCOME' || p.kind === 'BIRTHDAY' || p.kind === 'ANNIVERSARY') return false;
   if (p.status === 'DRAFT') return !!me && p.authorEmployeeId === me && publisher;
   if (p.status === 'PUBLISHED') return publisher;
   return false;

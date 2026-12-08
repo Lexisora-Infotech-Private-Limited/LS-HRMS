@@ -432,6 +432,44 @@ export function summarizeMonth(days: MonthDayLike[], allowanceMinutes = 0) {
 }
 
 /** Late-mark penalty (B5): after the shift's `allowed` free marks, every N late marks cost `penaltyDays`. */
+/**
+ * Past working days that have no attendance row at all (the nightly job never materialised them:
+ * server down, employee added late) are absences, as that job would have recorded them: each counts
+ * 1 day LOP less any leave booked on it. Off days (weekly off per shift, holiday), days after
+ * `lastPast` (today / future) and regularized days are not counted. Days with a row are counted by
+ * the caller from the row.
+ */
+export function unrecordedLopDays(p: {
+  days: string[];
+  lastPast: string;
+  recorded: ReadonlySet<string>;
+  isOff: (date: string) => boolean;
+  leaveUnits: (date: string) => number;
+  regularized?: ReadonlySet<string>;
+}): number {
+  let lop = 0;
+  for (const d of p.days) {
+    if (d > p.lastPast || p.recorded.has(d) || p.isOff(d) || p.regularized?.has(d)) continue;
+    lop += Math.max(0, 1 - Math.min(1, p.leaveUnits(d)));
+  }
+  return round2(lop);
+}
+
+/**
+ * A corrected in/out pair: out at or before in is only a night shift running past midnight
+ * (e.g. 22:00 → 06:00), so it is accepted only when the employee's shift that day crosses midnight.
+ */
+export function reversedTimesError(inMinute: number, outMinute: number, shift: Pick<ShiftLike, 'startMinute' | 'endMinute'>): string | null {
+  if (outMinute > inMinute) return null;
+  return crossesMidnight(shift) ? null : 'The punch-out must be after the punch-in · your shift does not run past midnight';
+}
+
+/** A correction on a weekly off / holiday is only for a day that has punches (worked on the off day). */
+export function offDayCorrectionError(p: { weeklyOff: boolean; holidayName: string | null; hasPunches: boolean }): string | null {
+  if (p.hasPunches || (!p.weeklyOff && !p.holidayName)) return null;
+  return p.holidayName ? `${p.holidayName} is a holiday · no correction needed` : "It's a weekly off · no correction needed";
+}
+
 export function latePenaltyDays(lateMarks: number, perPenalty: number, penaltyDays: number, allowed = 0): number {
   if (perPenalty <= 0) return 0;
   return Math.floor(Math.max(0, lateMarks - allowed) / perPenalty) * penaltyDays;
