@@ -34,6 +34,8 @@ model Tenant {
   brandAccent String          @default("#b68235")
   brandAccent2 String         @default("#2d2b2b")
   brandName   String?
+  /// Font pairing key (FONT_PAIRS); null = Lexisora classic.
+  brandFont   String?
   logoFileId  String?
   createdAt   DateTime        @default(now())
   updatedAt   DateTime        @updatedAt
@@ -261,6 +263,9 @@ model Employee {
   deletedAt             DateTime?
   deletedByName         String?
   deleteReason          String?
+  /// Erased for good (Deleted tab → Erase, or the auto-erase after N days): personal data wiped, Emp ID
+  /// and email freed. The row stays only because history (payslips, attendance…) still points at it.
+  erasedAt              DateTime?
   createdAt             DateTime       @default(now())
   updatedAt             DateTime       @updatedAt
 

@@ -1,9 +1,13 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { Post, Prisma } from '@prisma/client';
 import {
+  CONTRIB_KINDS,
   FEED_KIND_LABEL,
   FEED_REACTIONS,
   initialsOf,
+  type ContributionInput,
+  type FeedReviewItem,
+  type MyFeedPostRow,
   type FeedComment,
   type FeedDraftRow,
   type FeedListResponse,
@@ -26,8 +30,10 @@ import { badRequest, conflict, forbidden, notFound } from '../../../core/http/er
 import { AudienceService } from '../common/audience';
 import { excerptOf, htmlToText, imageFileIds, sanitizeHtml } from '../common/html';
 import { addDaysKey, istInstant, monthLabel, todayKey, weekStartKey } from '../common/dates';
-import { ALERT_BATCH_MS, canEditPost, FEED_IMAGE_MAX_BYTES, FEED_ORDER_BY, isFeedImageType, MAX_PINNED, postMeta, postUsesFile, resolveMentions, threadParent } from './feed.rules';
-import { shortName } from '../kudos/kudos.rules';
+import { ALERT_BATCH_MS, canEditPost, contributionsEnabled, MAX_IN_REVIEW, myPostState,FEED_IMAGE_MAX_BYTES, FEED_ORDER_BY, isFeedImageType, MAX_PINNED, postMeta, postUsesFile, resolveMentions, threadParent } from './feed.rules';
+import { kudosEnabled, shortName } from '../kudos/kudos.rules';
+import { currentRegion } from '../../../core/region/region-cache';
+import { celebrationsWithin } from '../dashboard/dashboard.rules';
 
 type ListQuery = z.infer<typeof feedListQuery>;
 type Viewer = { me: string | null; publisher: boolean; userId: string | null };
@@ -62,21 +68,35 @@ export class FeedService {
 
   async list(q: ListQuery): Promise<FeedListResponse> {
     const v = this.viewer();
-    const where: Prisma.PostWhereInput = { status: 'PUBLISHED', deletedAt: null, ...(q.kind ? { kind: q.kind } : {}) };
-    const [rows, total, drafts] = await Promise.all([
+    // India has no kudos: its kudos posts (e.g. from before the switch) stay off the feed.
+    const where: Prisma.PostWhereInput = {
+      status: 'PUBLISHED',
+      deletedAt: null,
+      ...(q.kind ? { kind: q.kind } : {}),
+      ...(kudosEnabled(currentRegion()) ? {} : { NOT: { kind: 'KUDOS' } }),
+    };
+    const contrib = contributionsEnabled(currentRegion());
+    const canContribute = contrib && !v.publisher && !!v.me;
+    const [rows, total, drafts, pendingReview, myOpen] = await Promise.all([
       this.prisma.post.findMany({ where, orderBy: [...FEED_ORDER_BY], skip: (q.page - 1) * q.pageSize, take: q.pageSize }),
       this.prisma.post.count({ where }),
       v.publisher && v.me ? this.prisma.post.count({ where: { status: 'DRAFT', deletedAt: null, authorEmployeeId: v.me } }) : Promise.resolve(0),
+      contrib && v.publisher ? this.prisma.post.count({ where: { status: 'PENDING_REVIEW', deletedAt: null } }) : Promise.resolve(0),
+      canContribute
+        ? this.prisma.post.count({ where: { authorEmployeeId: v.me!, deletedAt: null, OR: [{ status: 'PENDING_REVIEW' }, { status: 'DRAFT', reviewNote: { not: null } }] } })
+        : Promise.resolve(0),
     ]);
-    return { items: await this.views(rows, v), total, page: q.page, pageSize: q.pageSize, canPublish: v.publisher, drafts };
+    return { items: await this.views(rows, v), total, page: q.page, pageSize: q.pageSize, canPublish: v.publisher, drafts, canContribute, pendingReview, myOpen };
   }
 
   async get(id: string): Promise<FeedPostView> {
     const v = this.viewer();
     const p = await this.prisma.post.findFirst({ where: { id, deletedAt: null } });
     if (!p) throw notFound('Post');
-    const mineDraft = p.status === 'DRAFT' && !!v.me && p.authorEmployeeId === v.me;
-    if (p.status !== 'PUBLISHED' && !mineDraft && !(v.publisher && p.status === 'ARCHIVED')) throw notFound('Post');
+    const mine = !!v.me && p.authorEmployeeId === v.me;
+    const mineUnpublished = (p.status === 'DRAFT' || p.status === 'PENDING_REVIEW') && mine;
+    const reviewing = v.publisher && (p.status === 'ARCHIVED' || p.status === 'PENDING_REVIEW');
+    if (p.status !== 'PUBLISHED' && !mineUnpublished && !reviewing) throw notFound('Post');
     return (await this.views([p], v))[0]!;
   }
 
@@ -98,7 +118,7 @@ export class FeedService {
     ]);
     const pollIds = rows.filter((r) => r.kind === 'POLL').map((r) => r.id);
     const [recipients, reactionCounts, mine, options, voteCounts, myVotes] = await Promise.all([
-      this.audience.briefs([...kudos.map((k) => k.recipientEmployeeId), ...rows.map((r) => r.welcomeEmployeeId)]),
+      this.audience.briefs([...kudos.map((k) => k.recipientEmployeeId), ...rows.map((r) => r.welcomeEmployeeId), ...rows.map((r) => r.celebrationEmployeeId)]),
       this.prisma.postReaction.groupBy({ by: ['postId', 'reaction'], where: { postId: { in: ids } }, _count: { _all: true } }),
       v.me ? this.prisma.postReaction.findMany({ where: { postId: { in: ids }, employeeId: v.me }, select: { postId: true, reaction: true } }) : Promise.resolve([] as { postId: string; reaction: string }[]),
       pollIds.length ? this.prisma.postPollOption.findMany({ where: { postId: { in: pollIds } }, orderBy: { position: 'asc' } }) : Promise.resolve([]),
@@ -129,6 +149,7 @@ export class FeedService {
       const award = p.eotmAwardId ? awards.find((x) => x.id === p.eotmAwardId) : undefined;
       const k = p.kudosId ? kudos.find((x) => x.id === p.kudosId) : undefined;
       const w = p.welcomeEmployeeId ? recipients.get(p.welcomeEmployeeId) : undefined;
+      const cel = p.celebrationEmployeeId ? recipients.get(p.celebrationEmployeeId) : undefined;
       const isMine = !!v.me && p.authorEmployeeId === v.me;
       return {
         id: p.id,
@@ -149,6 +170,16 @@ export class FeedService {
         myReactions: mine.filter((m) => m.postId === p.id).map((m) => m.reaction as FeedReaction),
         poll: pollOf(p),
         welcome: p.welcomeEmployeeId ? { employeeId: p.welcomeEmployeeId, name: w?.name ?? '—', designation: w?.designation ?? null, department: w?.department ?? null } : null,
+        celebration: p.celebrationEmployeeId
+          ? {
+              employeeId: p.celebrationEmployeeId,
+              name: cel?.name ?? '—',
+              designation: cel?.designation ?? null,
+              department: cel?.department ?? null,
+              photoFileId: cel?.photoFileId ?? null,
+              years: p.celebrationYears,
+            }
+          : null,
         commentCount: p.commentCount,
         certificateId: award && !award.revokedAt ? award.certificateId : null,
         canModerate: v.publisher,
@@ -423,6 +454,306 @@ export class FeedService {
     await this.afterPublish(p);
   }
 
+  // ── Employee posts with HR review (India) ────────────────────────────────
+
+  /** The employee writing (India only, not a publisher — publishers post directly). */
+  private contributor(): string {
+    const v = this.viewer();
+    if (!contributionsEnabled(currentRegion())) throw forbidden('Employee posts are not enabled for this workspace');
+    if (!v.me) throw forbidden('Only employees can write posts');
+    return v.me;
+  }
+
+  private async myPost(id: string, me: string) {
+    const p = await this.prisma.post.findFirst({ where: { id, deletedAt: null, authorEmployeeId: me } });
+    if (!p) throw notFound('Post');
+    return p;
+  }
+
+  private async checkReviewLimit(me: string, exceptId?: string) {
+    const open = await this.prisma.post.count({ where: { authorEmployeeId: me, status: 'PENDING_REVIEW', deletedAt: null, ...(exceptId ? { id: { not: exceptId } } : {}) } });
+    if (open >= MAX_IN_REVIEW) throw conflict(`You already have ${MAX_IN_REVIEW} posts waiting for review — wait for HR to go through them`, 'FEED_REVIEW_LIMIT');
+  }
+
+  /** Live refresh: review queues, counts and "My posts" re-fetch (no content in the event). */
+  private reviewChanged() {
+    this.realtime.toTenant(currentTenantId(), 'feed:review', {});
+  }
+
+  /** Tell everyone who can publish that a post is waiting (not the author, if they could). */
+  private async alertReviewers(p: Post) {
+    const author = (await this.audience.briefs([p.authorEmployeeId])).get(p.authorEmployeeId);
+    const users = new Set(await this.notifications.usersWithPermission('feed.publish'));
+    if (author?.userId) users.delete(author.userId);
+    if (!users.size) return;
+    await this.notifications.notify({
+      userIds: [...users],
+      type: 'feed.post.submitted',
+      title: `${author?.name ?? 'An employee'} submitted a post for review`,
+      body: p.title,
+      link: `/feed?review=${p.id}`,
+      from: author?.name ?? 'Company feed',
+    });
+  }
+
+  /** My posts, newest first, with where each one stands. */
+  async myPosts(): Promise<MyFeedPostRow[]> {
+    const me = this.contributor();
+    const rows = await this.prisma.post.findMany({
+      where: { authorEmployeeId: me, deletedAt: null, kind: { in: [...CONTRIB_KINDS] } },
+      orderBy: { updatedAt: 'desc' },
+      take: 50,
+    });
+    const reviewers = await this.audience.briefs(rows.map((r) => r.reviewedByEmployeeId));
+    return rows.map((r) => ({
+      id: r.id,
+      title: r.title,
+      kind: r.kind,
+      kindLabel: FEED_KIND_LABEL[r.kind],
+      state: myPostState(r),
+      excerpt: r.excerpt,
+      reviewNote: r.reviewNote,
+      reviewer: r.reviewedByEmployeeId ? (reviewers.get(r.reviewedByEmployeeId)?.name ?? null) : null,
+      updatedAt: r.updatedAt.toISOString(),
+      submittedAt: iso(r.submittedAt),
+      publishedAt: iso(r.publishedAt),
+      likeCount: r.likeCount,
+      commentCount: r.commentCount,
+    }));
+  }
+
+  /** Write a post: keep it as a draft, or send it to HR for review. */
+  async contribute(dto: ContributionInput): Promise<FeedPostView> {
+    const me = this.contributor();
+    const submitting = dto.action === 'submit';
+    const body = this.clean(dto, submitting, dto.kind);
+    await this.checkImages(body.bodyHtml, dto.coverFileId);
+    if (submitting) await this.checkReviewLimit(me);
+    const p = await this.prisma.post.create({
+      data: {
+        kind: dto.kind,
+        status: submitting ? 'PENDING_REVIEW' : 'DRAFT',
+        title: dto.title,
+        ...body,
+        coverFileId: dto.coverFileId ?? null,
+        authorEmployeeId: me,
+        submittedAt: submitting ? new Date() : null,
+      } as Prisma.PostUncheckedCreateInput,
+    });
+    if (submitting) {
+      await this.audit.record({ action: 'feed.post.submit', entity: 'Post', entityId: p.id, meta: { title: p.title } });
+      await this.alertReviewers(p);
+      this.reviewChanged();
+    }
+    return this.get(p.id);
+  }
+
+  /** Edit my draft, sent-back or in-review post; `submit` (re)sends it for review. */
+  async editContribution(id: string, dto: ContributionInput): Promise<FeedPostView> {
+    const me = this.contributor();
+    const p = await this.myPost(id, me);
+    if (p.status !== 'DRAFT' && p.status !== 'PENDING_REVIEW') throw conflict('This post is already live — ask HR if it needs a change', 'FEED_POST_LIVE');
+    const submitting = dto.action === 'submit' || p.status === 'PENDING_REVIEW';
+    const body = this.clean(dto, submitting, dto.kind);
+    await this.checkImages(body.bodyHtml, dto.coverFileId);
+    const newlySubmitted = submitting && p.status === 'DRAFT';
+    if (newlySubmitted) await this.checkReviewLimit(me, id);
+    const updated = await this.prisma.post.update({
+      where: { id },
+      data: {
+        title: dto.title,
+        kind: dto.kind,
+        ...body,
+        coverFileId: dto.coverFileId ?? null,
+        ...(newlySubmitted ? { status: 'PENDING_REVIEW', submittedAt: new Date() } : {}),
+      },
+    });
+    if (newlySubmitted) {
+      await this.audit.record({ action: 'feed.post.submit', entity: 'Post', entityId: id, meta: { title: updated.title, resubmitted: !!p.reviewNote } });
+      await this.alertReviewers(updated);
+      this.reviewChanged();
+    }
+    return this.get(id);
+  }
+
+  /** Take my post back out of review (it becomes a draft again). */
+  async withdraw(id: string): Promise<{ ok: true }> {
+    const me = this.contributor();
+    const p = await this.myPost(id, me);
+    if (p.status !== 'PENDING_REVIEW') throw conflict('Only a post waiting for review can be withdrawn', 'FEED_NOT_IN_REVIEW');
+    await this.prisma.post.updateMany({ where: { id, status: 'PENDING_REVIEW' }, data: { status: 'DRAFT', submittedAt: null } });
+    this.reviewChanged();
+    return { ok: true };
+  }
+
+  /** Delete my draft / in-review post (a live post stays; HR archives those). */
+  async deleteContribution(id: string): Promise<{ ok: true }> {
+    const me = this.contributor();
+    const p = await this.myPost(id, me);
+    if (p.status !== 'DRAFT' && p.status !== 'PENDING_REVIEW') throw conflict('A live post can only be removed by HR', 'FEED_POST_LIVE');
+    await this.prisma.post.update({ where: { id }, data: { deletedAt: new Date() } });
+    if (p.status === 'PENDING_REVIEW') this.reviewChanged();
+    return { ok: true };
+  }
+
+  /** HR's queue: employee posts waiting for review, oldest first. */
+  async reviewQueue(): Promise<FeedReviewItem[]> {
+    const v = this.viewer();
+    if (!v.publisher) throw forbidden();
+    const rows = await this.prisma.post.findMany({ where: { status: 'PENDING_REVIEW', deletedAt: null }, orderBy: { submittedAt: 'asc' }, take: 50 });
+    const [views, people] = await Promise.all([this.views(rows, v), this.audience.briefs(rows.map((r) => r.authorEmployeeId))]);
+    return views.map((view, i) => {
+      const a = people.get(rows[i]!.authorEmployeeId);
+      return { ...view, submittedAt: iso(rows[i]!.submittedAt), authorPhotoFileId: a?.photoFileId ?? null, authorDepartment: a?.department ?? null };
+    });
+  }
+
+  private async pendingPost(id: string) {
+    const v = this.viewer();
+    if (!v.publisher || !v.me) throw forbidden();
+    const p = await this.prisma.post.findFirst({ where: { id, deletedAt: null } });
+    if (!p) throw notFound('Post');
+    if (p.status !== 'PENDING_REVIEW') throw conflict(p.status === 'PUBLISHED' ? 'This post is already live' : 'The author took this post back', 'FEED_NOT_IN_REVIEW');
+    return { p, me: v.me };
+  }
+
+  /** Approve: the post goes live under the author's name; the author and the company are told. */
+  async approve(id: string): Promise<FeedPostView> {
+    const { p, me } = await this.pendingPost(id);
+    this.clean(p, true, p.kind);
+    const now = new Date();
+    const r = await this.prisma.post.updateMany({
+      where: { id, status: 'PENDING_REVIEW' },
+      data: { status: 'PUBLISHED', publishedAt: now, publishedByEmployeeId: me, reviewedByEmployeeId: me, reviewNote: null },
+    });
+    if (r.count !== 1) throw conflict('Someone else already reviewed this post', 'FEED_NOT_IN_REVIEW');
+    const updated = await this.prisma.post.findUniqueOrThrow({ where: { id } });
+    await this.audit.record({ action: 'feed.post.approve', entity: 'Post', entityId: id, meta: { title: p.title, author: p.authorEmployeeId } });
+    const reviewer = (await this.audience.briefs([me])).get(me);
+    await this.notifications.notify({
+      userIds: await this.audience.userIds([p.authorEmployeeId]),
+      type: 'feed.post.approved',
+      title: `Your post “${p.title}” is live on the company feed`,
+      body: reviewer ? `Approved by ${reviewer.name}` : undefined,
+      link: `/feed?post=${id}`,
+      from: reviewer?.name ?? 'Company feed',
+    });
+    await this.afterPublish(updated);
+    this.reviewChanged();
+    return this.get(id);
+  }
+
+  /** Send back: the post returns to the author as a draft with HR's note. */
+  async sendBack(id: string, note: string): Promise<{ ok: true }> {
+    const { p, me } = await this.pendingPost(id);
+    const r = await this.prisma.post.updateMany({ where: { id, status: 'PENDING_REVIEW' }, data: { status: 'DRAFT', reviewNote: note, reviewedByEmployeeId: me } });
+    if (r.count !== 1) throw conflict('Someone else already reviewed this post', 'FEED_NOT_IN_REVIEW');
+    await this.audit.record({ action: 'feed.post.return', entity: 'Post', entityId: id, meta: { title: p.title, note } });
+    const reviewer = (await this.audience.briefs([me])).get(me);
+    await this.notifications.notify({
+      userIds: await this.audience.userIds([p.authorEmployeeId]),
+      type: 'feed.post.returned',
+      title: `${reviewer?.name ?? 'HR'} sent back your post “${p.title}”`,
+      body: note.slice(0, 160),
+      link: `/feed?mine=${id}`,
+      from: reviewer?.name ?? 'Company feed',
+    });
+    this.reviewChanged();
+    return { ok: true };
+  }
+
+  /** Count for the dashboard's "Awaiting your approval" card. */
+  async pendingReviewCount(): Promise<number> {
+    if (!contributionsEnabled(currentRegion())) return 0;
+    return this.prisma.post.count({ where: { status: 'PENDING_REVIEW', deletedAt: null } });
+  }
+
+  // ── Birthday / work-anniversary posts (India, daily job) ─────────────────
+
+  /**
+   * India workspaces: one "Happy birthday" / "Happy work anniversary" post per person whose day is
+   * today (IST), written in the name of HR (else the first admin). Idempotent through
+   * `celebrationKey`, so the hourly catch-up never posts twice. Returns "KIND:employeeId" → post id
+   * for today's celebrations (new or already posted), so the alerts can link to the post.
+   */
+  async celebrationPosts(today = todayKey()): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    if (currentRegion() !== 'IN') return out;
+    const people = await this.prisma.employee.findMany({
+      where: { status: { in: ['ACTIVE', 'NOTICE_PERIOD'] } },
+      select: { id: true, fullName: true, firstName: true, dateOfBirth: true, joiningDate: true },
+    });
+    const due = celebrationsWithin(
+      people.map((p) => ({ id: p.id, name: p.fullName, dob: p.dateOfBirth, joined: p.joiningDate })),
+      today,
+      0,
+    );
+    if (!due.length) return out;
+    const year = today.slice(0, 4);
+    const author = await this.celebrationAuthor();
+    if (!author) return out;
+    const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+    for (const c of due) {
+      const [tag, employeeId] = c.id.split(':') as [string, string];
+      const p = people.find((x) => x.id === employeeId);
+      if (!p) continue;
+      const kind = tag === 'bday' ? 'BIRTHDAY' : 'ANNIVERSARY';
+      const key = `${kind}:${p.id}:${year}`;
+      const existing = await this.prisma.post.findFirst({ where: { celebrationKey: key }, select: { id: true } });
+      if (existing) {
+        out.set(`${kind}:${p.id}`, existing.id);
+        continue;
+      }
+      const years = kind === 'ANNIVERSARY' && p.joiningDate ? +year - p.joiningDate.getUTCFullYear() : null;
+      const name = esc(p.fullName);
+      const html =
+        kind === 'BIRTHDAY'
+          ? `<p>Wishing <strong>${name}</strong> a very happy birthday! 🎂</p><p>May the year ahead bring you joy, good health and success. Team — drop your wishes in the comments!</p>`
+          : `<p>Today <strong>${name}</strong> completes <strong>${years} year${years === 1 ? '' : 's'}</strong> with us. 🎉</p><p>Thank you for your hard work and everything you bring to the team. Join us in congratulating ${esc(p.firstName)} in the comments!</p>`;
+      const bodyHtml = sanitizeHtml(html);
+      const now = new Date();
+      try {
+        const post = await this.prisma.post.create({
+          data: {
+            kind,
+            status: 'PUBLISHED',
+            title: kind === 'BIRTHDAY' ? `Happy birthday, ${p.firstName}!` : `Happy work anniversary, ${p.firstName}!`,
+            bodyHtml,
+            excerpt: excerptOf(bodyHtml, 300),
+            authorEmployeeId: author,
+            publishedAt: now,
+            publishedByEmployeeId: author,
+            celebrationEmployeeId: p.id,
+            celebrationKey: key,
+            celebrationYears: years,
+          } as Prisma.PostUncheckedCreateInput,
+        });
+        out.set(`${kind}:${p.id}`, post.id);
+        // The 07:00 celebration alerts already tell teammates, so no separate "new post" alert.
+        await this.afterPublish(post, { notify: false });
+      } catch (e) {
+        // Another run created it first (unique celebrationKey).
+        const again = await this.prisma.post.findFirst({ where: { celebrationKey: key }, select: { id: true } });
+        if (again) out.set(`${kind}:${p.id}`, again.id);
+        else this.log.warn(`Celebration post failed for ${p.id}: ${(e as Error).message}`);
+      }
+    }
+    return out;
+  }
+
+  /** Who celebration posts are written by: the longest-serving active HR, else admin. */
+  private async celebrationAuthor(): Promise<string | null> {
+    for (const role of ['hr', 'admin']) {
+      const e = await this.prisma.employee.findFirst({
+        where: { status: 'ACTIVE', user: { role: { key: role } } },
+        orderBy: { joiningDate: 'asc' },
+        select: { id: true },
+      });
+      if (e) return e.id;
+    }
+    return null;
+  }
+
   // ── Comments ─────────────────────────────────────────────────────────────
 
   async comments(id: string): Promise<FeedComment[]> {
@@ -502,6 +833,28 @@ export class FeedService {
   async sidebar(): Promise<FeedSidebar> {
     const today = todayKey();
     const month = today.slice(0, 7);
+    if (!kudosEnabled(currentRegion())) {
+      // India: a month's winner is announced early the next month, so the card shows the latest
+      // award (not only this month's) with the two before it.
+      const recent = await this.prisma.eotmAward.findMany({ where: { revokedAt: null, month: { lte: month } }, orderBy: { month: 'desc' }, take: 3 });
+      const names = await this.audience.briefs(recent.map((a) => a.employeeId));
+      const [top, ...rest] = recent;
+      return {
+        eotm: top
+          ? {
+              month: monthLabel(top.month),
+              name: names.get(top.employeeId)?.name ?? '—',
+              citation: top.citation,
+              certificateId: top.certificateId,
+              photoFileId: names.get(top.employeeId)?.photoFileId ?? null,
+              designation: names.get(top.employeeId)?.designation ?? null,
+            }
+          : null,
+        lastEotm: null,
+        previousEotm: rest.map((a) => ({ month: monthLabel(a.month), name: names.get(a.employeeId)?.name ?? '—', photoFileId: names.get(a.employeeId)?.photoFileId ?? null })),
+        kudosThisWeek: [],
+      };
+    }
     const awards = await this.prisma.eotmAward.findMany({ where: { revokedAt: null, month: { lte: month } }, orderBy: { month: 'desc' }, take: 1 });
     // "Employee of the month" is this month's award only; an older one is shown as "Last: …" (L3).
     const latest = awards[0] ?? null;
@@ -530,7 +883,12 @@ export class FeedService {
     const ctx = requireContext();
     if (!hasPerm(ctx, 'feed.view')) return false;
     const rows = await this.prisma.post.findMany({
-      where: { deletedAt: null, OR: [{ status: 'PUBLISHED' }, { authorEmployeeId: ctx.employeeId ?? '__none__' }], AND: [{ OR: [{ coverFileId: fileId }, { bodyHtml: { contains: `/api/v1/files/${fileId}` } }] }] },
+      where: {
+        deletedAt: null,
+        // Reviewers see the images of posts waiting for review.
+        OR: [{ status: 'PUBLISHED' }, { authorEmployeeId: ctx.employeeId ?? '__none__' }, ...(hasPerm(ctx, 'feed.publish') ? [{ status: 'PENDING_REVIEW' as const }] : [])],
+        AND: [{ OR: [{ coverFileId: fileId }, { bodyHtml: { contains: `/api/v1/files/${fileId}` } }] }],
+      },
       select: { coverFileId: true, bodyHtml: true },
       take: 20,
     });
@@ -540,7 +898,7 @@ export class FeedService {
   }
 
   async search(q: string) {
-    const rows = await this.prisma.post.findMany({ where: { status: 'PUBLISHED', deletedAt: null, OR: [{ title: { contains: q, mode: 'insensitive' } }, { excerpt: { contains: q, mode: 'insensitive' } }] }, orderBy: { publishedAt: 'desc' }, take: 6 });
+    const rows = await this.prisma.post.findMany({ where: { status: 'PUBLISHED', deletedAt: null, ...(kudosEnabled(currentRegion()) ? {} : { NOT: { kind: 'KUDOS' } }), OR: [{ title: { contains: q, mode: 'insensitive' } }, { excerpt: { contains: q, mode: 'insensitive' } }] }, orderBy: { publishedAt: 'desc' }, take: 6 });
     return rows.map((p) => ({ type: 'Feed', id: p.id, title: p.title, subtitle: FEED_KIND_LABEL[p.kind], link: `/feed?post=${p.id}` }));
   }
 }

@@ -1,20 +1,74 @@
-import { useState } from 'react';
+import { useState, type CSSProperties, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { formatINR, formatINRCompact, type PayrollItemRow, type PayrollPeriodView, type SalaryListRow } from '@lexisora/shared';
 import { useAction } from '@/lib/query';
 import { FormModal, type FieldDef } from '@/components/form';
 import { DataTable, type Column } from '@/components/table';
-import { ConfirmDialog, ErrorBlock, Kpis, Loading, Modal, PageHeader, Tabs, Tag, type Tone } from '@/components/ui';
+import { ConfirmDialog, ErrorBlock, Loading, Modal, type Tone } from '@/components/ui';
+import { Icon, type IconName } from '@/components/icons';
+import { hueOf } from '@/components/premium';
+import { RC_DLG, RcAvatar, RcDlgTitle, RcHero, RcSeg, type RcTone } from '@/modules/people/recruit-ui';
 import { currentPeriod, fmtDays, fmtHm, lpApi, lpKeys } from '../api';
 import { SalaryEditor } from './SalaryEditor';
 import { UkFpsCard, UkRatesCard } from './UkPayroll';
 import { useMe } from '@/lib/auth';
 import '../leavepay.css';
+import '../hr-leavepay.css';
 
 const ITEM_TONE: Record<string, Tone> = { READY: 'accent', FINALIZED: 'accent', PAID: 'accent', TIMESHEET_PENDING: 'outline', ON_HOLD: 'outline', STALE: 'outline', EXCLUDED: 'neutral', ERROR: 'danger' };
 const RUN_LABEL: Record<string, string> = { CALCULATING: 'Calculating', CALCULATED: 'Calculated · review', FINALIZED: 'Finalized', PAID: 'Paid', FAILED: 'Failed', DRAFT: 'Draft', CANCELLED: 'Voided' };
+/** Item tone → shared directory pill colour. */
+const TONE_PILL: Record<Tone, string> = { accent: 's-active', outline: 's-notice', neutral: 's-exited', danger: 's-deleted' };
+const itemPill = (status: string) => TONE_PILL[ITEM_TONE[status] ?? 'neutral'];
+/** Precheck tone → pill colour. */
+const PRE_PILL: Record<string, string> = { outline: 's-notice', neutral: 's-other', danger: 's-deleted' };
 
 type Tab = 'run' | 'salaries' | 'uk';
+
+/** Hero KPI: same look as RcFigure, with a sub line. */
+function Kpi({ icon, tone, value, label, sub, money }: { icon: IconName; tone: RcTone; value: ReactNode; label: ReactNode; sub?: ReactNode; money?: boolean }) {
+  return (
+    <div className={`rc-fig t-${tone} hrl-kpi${money ? ' money' : ''}`}>
+      <span className="rc-fig-ic" aria-hidden="true"><Icon name={icon} size={15} /></span>
+      <span className="rc-fig-n tnum">{value}</span>
+      <span className="rc-fig-l">{label}</span>
+      {sub && <span className="hrl-kpi-sub">{sub}</span>}
+    </div>
+  );
+}
+
+const STEPS = ['Preview', 'Calculated', 'Finalized', 'Paid'] as const;
+/** Where the run sits on Preview → Calculated → Finalized → Paid. */
+function stepOf(status: string | undefined): { at: number; state: 'ok' | 'busy' | 'fail' | 'void' } {
+  switch (status) {
+    case 'CALCULATING': return { at: 1, state: 'busy' };
+    case 'CALCULATED': return { at: 1, state: 'ok' };
+    case 'FAILED': return { at: 1, state: 'fail' };
+    case 'FINALIZED': return { at: 2, state: 'ok' };
+    case 'PAID': return { at: 3, state: 'ok' };
+    case 'CANCELLED': return { at: 0, state: 'void' };
+    default: return { at: 0, state: 'ok' };
+  }
+}
+
+function RunStepper({ status }: { status: string | undefined }) {
+  const s = stepOf(status);
+  return (
+    <ol className={`hrl-steps st-${s.state}`} aria-label="Payroll run progress">
+      {STEPS.map((label, i) => {
+        const cls = i < s.at ? 'done' : i === s.at ? 'cur' : '';
+        return (
+          <li key={label} className={`hrl-step ${cls}`} aria-current={i === s.at ? 'step' : undefined}>
+            <span className="hrl-step-dot" aria-hidden="true">
+              {i < s.at || (i === s.at && s.state === 'ok' && i === 3) ? <Icon name="check" size={13} /> : i === s.at && s.state === 'fail' ? <Icon name="x" size={13} /> : <span className="tnum">{i + 1}</span>}
+            </span>
+            <span className="hrl-step-l">{label}</span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
 
 export default function PayrollPage() {
   const [tab, setTab] = useState<Tab>('run');
@@ -31,30 +85,83 @@ export default function PayrollPage() {
   const run = v?.run ?? null;
   const editable = !run || ['CALCULATED', 'FAILED'].includes(run.status);
   const uk = useMe().region === 'GB';
+  const k = v?.kpis;
+  const delta = k ? (k.grossDeltaPct === null ? 'first run on record' : `${k.grossDeltaPct >= 0 ? '+' : ''}${k.grossDeltaPct}% vs ${k.prevPeriodLabel}`) : '';
 
   return (
-    <div data-screen-label="Payroll run" className="stack" style={{ gap: 18 }}>
-      <PageHeader
+    <div data-screen-label="Payroll run" className="stack rc-page em-page hrl-page" style={{ gap: 18 }}>
+      <RcHero
+        icon="wallet"
         title={uk ? 'Pay run (PAYE)' : 'Payroll run'}
         sub={uk ? 'PAYE tax, National Insurance, student loans, workplace pension and statutory pay from approved timesheets and absence. Lock attendance before running.' : 'Payroll uses RM-approved timesheets, leave and idle deductions. Lock attendance before running.'}
         actions={
           tab === 'run' && v ? (
             <>
-              <select className="input" style={{ width: 150 }} value={period} onChange={(e) => setPeriod(e.target.value)} aria-label="Payroll month">
-                {v.periods.map((p) => (
-                  <option key={p.period} value={p.period}>{p.label}{p.status ? ` · ${RUN_LABEL[p.status] ?? p.status}` : ''}</option>
-                ))}
-              </select>
-              {editable && <button className={`btn ${run ? 'btn-secondary' : 'btn-primary'}`} onClick={() => setForm(true)}>Run payroll · {short}</button>}
-              {run?.status === 'CALCULATING' && <button className="btn btn-secondary" disabled>Calculating…</button>}
-              {run && ['CALCULATED', 'FAILED', 'CALCULATING'].includes(run.status) && <button className="btn btn-ghost" onClick={() => setConfirm('void')}>Void run</button>}
-              {run?.status === 'CALCULATED' && <button className="btn btn-primary" onClick={() => setConfirm('finalize')}>Finalize &amp; publish payslips</button>}
-              {run?.status === 'FINALIZED' && <button className="btn btn-primary" onClick={() => setConfirm('paid')}>Mark as paid</button>}
+              <label className="hrl-period">
+                <Icon name="calendar" size={15} />
+                <select value={period} onChange={(e) => setPeriod(e.target.value)} aria-label="Payroll month">
+                  {v.periods.map((p) => (
+                    <option key={p.period} value={p.period}>{p.label}{p.status ? ` · ${RUN_LABEL[p.status] ?? p.status}` : ''}</option>
+                  ))}
+                </select>
+              </label>
+              {editable && (
+                <button className={`btn ${run ? 'rc-btn-ghost' : 'rc-btn-glow'}`} onClick={() => setForm(true)}>
+                  <Icon name={run ? 'refresh' : 'play'} size={16} />
+                  Run payroll · {short}
+                </button>
+              )}
+              {run?.status === 'CALCULATING' && (
+                <button className="btn rc-btn-ghost" disabled>
+                  <Icon name="hourglass" size={16} />
+                  Calculating…
+                </button>
+              )}
+              {run && ['CALCULATED', 'FAILED', 'CALCULATING'].includes(run.status) && (
+                <button className="btn rc-btn-ghost" onClick={() => setConfirm('void')}>
+                  <Icon name="xCircle" size={16} />
+                  Void run
+                </button>
+              )}
+              {run?.status === 'CALCULATED' && (
+                <button className="btn rc-btn-glow" onClick={() => setConfirm('finalize')}>
+                  <Icon name="send" size={16} />
+                  Finalize &amp; publish payslips
+                </button>
+              )}
+              {run?.status === 'FINALIZED' && (
+                <button className="btn rc-btn-glow" onClick={() => setConfirm('paid')}>
+                  <Icon name="checkCircle" size={16} />
+                  Mark as paid
+                </button>
+              )}
             </>
           ) : undefined
         }
+        aside={
+          tab === 'run' && v && k ? (
+            <div className="rc-figs hrl-kpis">
+              <Kpi icon="users" tone="blue" value={k.employees} label="Employees" sub={`${k.interns} ${k.interns === 1 ? 'intern' : 'interns'} on stipend`} />
+              <Kpi icon="calendarCheck" tone="teal" value={k.timesheetsApproved} label="Timesheets approved" sub={`${k.timesheetsPending} pending RM`} />
+              <Kpi icon="trendingUp" tone="green" value={formatINRCompact(k.grossPaise)} label="Gross" sub={delta} money />
+              <Kpi icon="wallet" tone="violet" value={formatINRCompact(k.netPaise)} label="Net pay" sub={`after ${formatINRCompact(k.deductionsPaise)} deductions`} money />
+              <Kpi icon="hourglass" tone="amber" value={formatINR(k.idleDeductionPaise)} label="Idle deductions" sub={`from ${k.idleEmployees} ${k.idleEmployees === 1 ? 'employee' : 'employees'}`} money />
+            </div>
+          ) : undefined
+        }
       />
-      <Tabs<Tab> tabs={[{ value: 'run', label: 'Run' }, { value: 'salaries', label: uk ? 'Pay & PAYE details' : 'Salary structures' }, ...(uk ? [{ value: 'uk' as Tab, label: 'UK rates' }] : [])]} value={tab} onChange={setTab} />
+      <div className="rc-toolbar">
+        <RcSeg<Tab>
+          label="Payroll sections"
+          options={[
+            { value: 'run', label: 'Run', icon: 'play' },
+            { value: 'salaries', label: uk ? 'Pay & PAYE details' : 'Salary structures', icon: 'layers' },
+            ...(uk ? [{ value: 'uk' as Tab, label: 'UK rates', icon: 'flag' as IconName }] : []),
+          ]}
+          value={tab}
+          onChange={setTab}
+        />
+      </div>
       {tab === 'uk' && uk ? (
         <UkRatesCard />
       ) : tab === 'salaries' ? (
@@ -80,63 +187,95 @@ function RunView({ v }: { v: PayrollPeriodView }) {
   const k = v.kpis;
   const run = v.run;
   const remind = useAction(() => lpApi.remindRms(v.period), { success: (r) => `Reminder sent to ${r.managers} ${r.managers === 1 ? 'manager' : 'managers'}` });
-  const delta = k.grossDeltaPct === null ? 'first run on record' : `${k.grossDeltaPct >= 0 ? '+' : ''}${k.grossDeltaPct}% vs ${k.prevPeriodLabel}`;
   const cols: Column<PayrollItemRow>[] = [
-    { key: 'e', header: 'Employee', render: (r) => <div><div>{r.name}</div><div className="faint" style={{ fontSize: 11.5 }}>{r.code}{r.department ? ` · ${r.department}` : ''}{r.payType === 'STIPEND' ? ' · stipend' : ''}</div></div> },
-    { key: 'p', header: 'Paid days', num: true, render: (r) => <span title={`${fmtDays(r.workingDays)} working days`}>{fmtDays(r.paidDays)}</span> },
-    { key: 'l', header: 'Leave', render: (r) => r.leave },
-    { key: 'i', header: 'Idle', render: (r) => <span title={r.idleRawMinutes !== r.idleMinutes ? `${fmtHm(r.idleRawMinutes)} idle before allowance` : undefined}>{fmtHm(r.idleRawMinutes)}</span> },
-    { key: 'g', header: 'Gross', num: true, render: (r) => formatINR(r.grossPaise) },
-    { key: 'd', header: 'Deductions', num: true, render: (r) => formatINR(r.deductionsPaise) },
-    { key: 'n', header: 'Net', num: true, render: (r) => formatINR(r.netPaise) },
-    { key: 's', header: 'Status', render: (r) => <Tag tone={ITEM_TONE[r.status] ?? 'neutral'} title={r.errors.join(' · ') || undefined}>{r.statusLabel}</Tag> },
-  ];
-  return (
-    <div className="stack" style={{ gap: 18 }}>
-      <Kpis
-        items={[
-          { label: 'Employees', value: k.employees, sub: `${k.interns} ${k.interns === 1 ? 'intern' : 'interns'} on stipend` },
-          { label: 'Timesheets approved', value: k.timesheetsApproved, sub: `${k.timesheetsPending} pending RM` },
-          { label: 'Gross', value: formatINRCompact(k.grossPaise), sub: delta },
-          { label: 'Idle deductions', value: formatINR(k.idleDeductionPaise), sub: `from ${k.idleEmployees} ${k.idleEmployees === 1 ? 'employee' : 'employees'}` },
-        ]}
-      />
-      <div className="lp-precheck">
-        {run ? (
-          <Tag tone={run.status === 'FAILED' ? 'danger' : run.status === 'CALCULATED' ? 'outline' : 'accent'}>{RUN_LABEL[run.status] ?? run.status}</Tag>
-        ) : (
-          <Tag tone="neutral">Preview · not run yet</Tag>
-        )}
-        {run && <span className="faint" style={{ fontSize: 12.5 }}>{run.runNo}{run.attendanceLockDate ? ` · attendance locked to ${run.attendanceLockDate}` : ''}{run.paymentDate ? ` · pay date ${run.paymentDate}` : ''}{run.finalizedAt ? ` · finalized by ${run.finalizedBy ?? 'HR'}` : ''}</span>}
-        {v.precheck.map((p) => (
-          <span key={p.key} className="row" style={{ gap: 4 }}>
-            <Tag tone={p.tone}>{p.text}</Tag>
-            {p.action === 'REMIND_RMS' && (!run || run.status === 'CALCULATED') && (
-              <button className="btn btn-ghost btn-sm" disabled={remind.isPending} onClick={() => remind.mutate(undefined)}>Remind RMs</button>
-            )}
+    {
+      key: 'e',
+      header: 'Employee',
+      render: (r) => (
+        <span className="em-person">
+          <RcAvatar name={r.name} size={34} />
+          <span className="em-person-text">
+            <b className="hrl-name">{r.name}</b>
+            <small>{r.code}{r.department ? ` · ${r.department}` : ''}{r.payType === 'STIPEND' ? ' · stipend' : ''}</small>
           </span>
-        ))}
+        </span>
+      ),
+    },
+    { key: 'p', header: 'Paid days', num: true, render: (r) => <span className="tnum hrl-days" title={`${fmtDays(r.workingDays)} working days`}>{fmtDays(r.paidDays)}<small>/{fmtDays(r.workingDays)}</small></span> },
+    { key: 'l', header: 'Leave', render: (r) => <span className="hrl-wrap">{r.leave}</span> },
+    { key: 'i', header: 'Idle', render: (r) => <span className="tnum" title={r.idleRawMinutes !== r.idleMinutes ? `${fmtHm(r.idleRawMinutes)} idle before allowance` : undefined}>{fmtHm(r.idleRawMinutes)}</span> },
+    { key: 'g', header: 'Gross', num: true, render: (r) => <span className="hrl-money">{formatINR(r.grossPaise)}</span> },
+    { key: 'd', header: 'Deductions', num: true, render: (r) => <span className={`hrl-money${r.deductionsPaise ? ' ded' : ''}`}>{formatINR(r.deductionsPaise)}</span> },
+    { key: 'n', header: 'Net', num: true, render: (r) => <span className="hrl-money net">{formatINR(r.netPaise)}</span> },
+    { key: 's', header: 'Status', render: (r) => <span className={`em-status ${itemPill(r.status)}`} title={r.errors.join(' · ') || undefined}><i aria-hidden="true" />{r.statusLabel}</span> },
+  ];
+  const runTone = !run ? 's-exited' : run.status === 'FAILED' ? 's-deleted' : run.status === 'CALCULATED' || run.status === 'CALCULATING' ? 's-notice' : run.status === 'CANCELLED' ? 's-exited' : 's-active';
+  return (
+    <div className="stack" style={{ gap: 16 }}>
+      <section className="hrl-run">
+        <div className="hrl-run-head">
+          <div className="hrl-run-id">
+            <span className={`em-status ${runTone}`}><i aria-hidden="true" />{run ? RUN_LABEL[run.status] ?? run.status : 'Preview · not run yet'}</span>
+            {run && <span className="em-code tnum">{run.runNo}</span>}
+            <b className="hrl-run-period">{v.periodLabel}</b>
+          </div>
+          <RunStepper status={run?.status} />
+        </div>
+        {run && (run.attendanceLockDate || run.paymentDate || run.finalizedAt) && (
+          <div className="hrl-run-meta">
+            {run.attendanceLockDate && <span><Icon name="lock" size={13} />Attendance locked to <b className="tnum">{run.attendanceLockDate}</b></span>}
+            {run.paymentDate && <span><Icon name="calendar" size={13} />Pay date <b className="tnum">{run.paymentDate}</b></span>}
+            {run.finalizedAt && <span><Icon name="checkCircle" size={13} />Finalized by <b>{run.finalizedBy ?? 'HR'}</b></span>}
+          </div>
+        )}
+        {v.precheck.length > 0 && (
+          <div className="hrl-run-checks">
+            {v.precheck.map((p) => (
+              <span key={p.key} className="hrl-check">
+                <span className={`em-status ${PRE_PILL[p.tone] ?? 's-other'}`}><i aria-hidden="true" />{p.text}</span>
+                {p.action === 'REMIND_RMS' && (!run || run.status === 'CALCULATED') && (
+                  <button className="hrl-act" disabled={remind.isPending} onClick={() => remind.mutate(undefined)}>
+                    <Icon name="bell" size={13} />
+                    Remind RMs
+                  </button>
+                )}
+              </span>
+            ))}
+          </div>
+        )}
+        {run?.lastError && (
+          <div className="hrl-note danger">
+            <Icon name="alert" size={16} />
+            <span>{run.lastError}</span>
+          </div>
+        )}
+      </section>
+      <div className="rc-table em-table hrl-table hrl-paytable">
+        <DataTable
+          columns={cols}
+          rows={v.items}
+          rowKey={(r) => r.id}
+          onRowClick={v.isPreview ? undefined : setOpen}
+          empty="No employees are due for payroll this month."
+          footer={
+            v.items.length ? (
+              <tr className="hrl-total">
+                <td colSpan={4}>Total ({k.employees - v.items.filter((i) => i.status === 'EXCLUDED').length} paid)</td>
+                <td className="num"><span className="hrl-money">{formatINR(k.grossPaise)}</span></td>
+                <td className="num"><span className="hrl-money">{formatINR(k.deductionsPaise)}</span></td>
+                <td className="num"><span className="hrl-money net">{formatINR(k.netPaise)}</span></td>
+                <td />
+              </tr>
+            ) : undefined
+          }
+        />
       </div>
-      {run?.lastError && <div className="note">{run.lastError}</div>}
-      <DataTable
-        columns={cols}
-        rows={v.items}
-        rowKey={(r) => r.id}
-        onRowClick={v.isPreview ? undefined : setOpen}
-        empty="No employees are due for payroll this month."
-        footer={
-          v.items.length ? (
-            <tr>
-              <td colSpan={4} className="faint">Total ({k.employees - v.items.filter((i) => i.status === 'EXCLUDED').length} paid)</td>
-              <td className="num">{formatINR(k.grossPaise)}</td>
-              <td className="num">{formatINR(k.deductionsPaise)}</td>
-              <td className="num">{formatINR(k.netPaise)}</td>
-              <td />
-            </tr>
-          ) : undefined
-        }
-      />
-      {v.isPreview && <div className="faint" style={{ fontSize: 12.5 }}>Preview from attendance, approved leave and idle so far; days after today are projected as present. Run payroll to lock attendance and calculate.</div>}
+      {v.isPreview && (
+        <div className="hrl-note">
+          <Icon name="eye" size={16} />
+          <span>Preview from attendance, approved leave and idle so far; days after today are projected as present. Run payroll to lock attendance and calculate.</span>
+        </div>
+      )}
       {open && run && <ItemModal runId={run.id} runStatus={run.status} itemId={open.id} onClose={() => setOpen(null)} />}
     </div>
   );
@@ -166,7 +305,8 @@ function RunForm({ v, onClose }: { v: PayrollPeriodView; onClose: () => void }) 
   };
   return (
     <FormModal
-      title={`Run payroll · ${longLabel(v.period)}`}
+      className={RC_DLG}
+      title={<RcDlgTitle icon="play" sub={run ? `Re-run ${run.runNo}` : 'Lock attendance and calculate'}>{`Run payroll · ${longLabel(v.period)}`}</RcDlgTitle>}
       fields={fields}
       initial={initial}
       submitLabel={run ? 'Re-run payroll' : 'Run payroll'}
@@ -187,7 +327,8 @@ function RunConfirm({ kind, v, onClose }: { kind: 'finalize' | 'paid' | 'void'; 
   if (kind === 'void')
     return (
       <Modal
-        title={`Void ${run.runNo}?`}
+        className={RC_DLG}
+        title={<RcDlgTitle icon="xCircle" sub={v.periodLabel}>{`Void ${run.runNo}?`}</RcDlgTitle>}
         onClose={onClose}
         actions={
           <>
@@ -231,7 +372,8 @@ function ItemModal({ runId, runStatus, itemId, onClose }: { runId: string; runSt
   const emp = d?.lines.filter((l) => l.kind === 'EMPLOYER') ?? [];
   return (
     <Modal
-      title={d ? `${d.name} · ${d.code}` : 'Payroll item'}
+      className={`${RC_DLG} hrl-item-dlg`}
+      title={<RcDlgTitle icon="receipt" sub={d ? [d.department, d.payType === 'STIPEND' ? 'Stipend' : 'Salary'].filter(Boolean).join(' · ') : undefined}>{d ? `${d.name} · ${d.code}` : 'Payroll item'}</RcDlgTitle>}
       onClose={onClose}
       wide
       actions={
@@ -248,32 +390,38 @@ function ItemModal({ runId, runStatus, itemId, onClose }: { runId: string; runSt
       {d && (
         <div className="stack" style={{ gap: 14 }}>
           <div className="row">
-            <Tag tone={ITEM_TONE[d.status] ?? 'neutral'}>{d.statusLabel}</Tag>
+            <span className={`em-status ${itemPill(d.status)}`}><i aria-hidden="true" />{d.statusLabel}</span>
             {d.holdReason && <span className="faint">{d.holdReason}</span>}
-            {d.errors.map((e) => <Tag key={e} tone="danger">{e}</Tag>)}
+            {d.errors.map((e) => <span key={e} className="em-status s-deleted"><i aria-hidden="true" />{e}</span>)}
           </div>
           <div className="lp-two">
-            <table className="lp-lines">
-              <tbody>
-                {earn.map((l) => (
-                  <tr key={l.code + l.label}><td>{l.label}</td><td className="num">{formatINR(l.amountPaise)}</td></tr>
-                ))}
-                <tr className="total"><td>Total earnings</td><td className="num">{formatINR(d.grossPaise)}</td></tr>
-              </tbody>
-            </table>
-            <table className="lp-lines">
-              <tbody>
-                {ded.map((l) => (
-                  <tr key={l.code + l.label}><td>{l.label}</td><td className="num">{formatINR(l.amountPaise)}</td></tr>
-                ))}
-                {!ded.length && <tr><td className="faint">No deductions</td><td className="num">{formatINR(0)}</td></tr>}
-                <tr className="total"><td>Total deductions</td><td className="num">{formatINR(d.deductionsPaise)}</td></tr>
-              </tbody>
-            </table>
+            <div className="hrl-lines earn">
+              <div className="hrl-lines-h"><Icon name="trendingUp" size={14} />Earnings</div>
+              <table className="lp-lines">
+                <tbody>
+                  {earn.map((l) => (
+                    <tr key={l.code + l.label}><td>{l.label}</td><td className="num">{formatINR(l.amountPaise)}</td></tr>
+                  ))}
+                  <tr className="total"><td>Total earnings</td><td className="num">{formatINR(d.grossPaise)}</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div className="hrl-lines ded">
+              <div className="hrl-lines-h"><Icon name="arrowDown" size={14} />Deductions</div>
+              <table className="lp-lines">
+                <tbody>
+                  {ded.map((l) => (
+                    <tr key={l.code + l.label}><td>{l.label}</td><td className="num">{formatINR(l.amountPaise)}</td></tr>
+                  ))}
+                  {!ded.length && <tr><td className="faint">No deductions</td><td className="num">{formatINR(0)}</td></tr>}
+                  <tr className="total"><td>Total deductions</td><td className="num">{formatINR(d.deductionsPaise)}</td></tr>
+                </tbody>
+              </table>
+            </div>
           </div>
-          <div className="row-between">
-            <strong style={{ fontFamily: 'var(--font-heading)', fontSize: 22 }}>Net {formatINR(d.netPaise)}</strong>
-            {emp.length > 0 && <span className="faint" style={{ fontSize: 12.5 }}>Employer: {emp.map((l) => `${l.label} ${formatINR(l.amountPaise)}`).join(' · ')}</span>}
+          <div className="hrl-netbar">
+            <strong className="tnum">Net {formatINR(d.netPaise)}</strong>
+            {emp.length > 0 && <span className="hrl-netbar-emp">Employer: {emp.map((l) => `${l.label} ${formatINR(l.amountPaise)}`).join(' · ')}</span>}
           </div>
           <div className="lp-kv">
             {d.inputs.map((i) => (
@@ -301,17 +449,38 @@ function SalariesTab() {
   const q = useQuery({ queryKey: lpKeys.salaries, queryFn: lpApi.salaries });
   const [open, setOpen] = useState<SalaryListRow | null>(null);
   const allCols: Column<SalaryListRow>[] = [
-    { key: 'e', header: 'Employee', render: (r) => <div><div>{r.name} {r.hold && <Tag tone="outline">On hold</Tag>}</div><div className="faint" style={{ fontSize: 11.5 }}>{r.code}{r.department ? ` · ${r.department}` : ''}</div></div> },
-    { key: 't', header: 'Pay type', render: (r) => (r.payType === 'STIPEND' ? 'Stipend' : 'Salary') },
-    { key: 'c', header: 'CTC / year', num: true, render: (r) => (r.ctcAnnualPaise ? formatINR(r.ctcAnnualPaise) : <Tag tone="danger">No structure</Tag>) },
-    { key: 'g', header: 'Gross / month', num: true, render: (r) => (r.grossMonthlyPaise ? formatINR(r.grossMonthlyPaise) : '—') },
-    { key: 'f', header: 'Effective from', render: (r) => r.effectiveFrom ?? '—' },
-    { key: 'r', header: 'Tax regime', render: (r) => (r.payType === 'STIPEND' ? '—' : r.taxRegime === 'OLD' ? 'Old' : 'New') },
+    {
+      key: 'e',
+      header: 'Employee',
+      render: (r) => (
+        <span className="em-person">
+          <RcAvatar name={r.name} size={34} />
+          <span className="em-person-text">
+            <b className="hrl-name">
+              {r.name} {r.hold && <span className="hrl-flag">On hold</span>}
+            </b>
+            <small>{r.code}</small>
+          </span>
+        </span>
+      ),
+    },
+    { key: 'dp', header: 'Department', render: (r) => (r.department ? <span className="em-dept" style={{ '--h': hueOf(r.department) } as CSSProperties}><i aria-hidden="true" />{r.department}</span> : <span className="faint">—</span>) },
+    { key: 't', header: 'Pay type', render: (r) => <span className={`hrl-chip${r.payType === 'STIPEND' ? ' violet' : ''}`}>{r.payType === 'STIPEND' ? 'Stipend' : 'Salary'}</span> },
+    { key: 'c', header: 'CTC / year', num: true, render: (r) => (r.ctcAnnualPaise ? <span className="hrl-money net">{formatINR(r.ctcAnnualPaise)}</span> : <span className="em-status s-deleted"><i aria-hidden="true" />No structure</span>) },
+    { key: 'g', header: 'Gross / month', num: true, render: (r) => (r.grossMonthlyPaise ? <span className="hrl-money">{formatINR(r.grossMonthlyPaise)}</span> : '—') },
+    { key: 'f', header: 'Effective from', render: (r) => <span className="tnum">{r.effectiveFrom ?? '—'}</span> },
+    { key: 'r', header: 'Tax regime', render: (r) => (r.payType === 'STIPEND' ? '—' : <span className="em-code">{r.taxRegime === 'OLD' ? 'Old' : 'New'}</span>) },
   ];
   const cols = allCols.filter((c) => !(uk && c.key === 'r'));
   return (
     <>
-      {q.error ? <ErrorBlock error={q.error} retry={() => q.refetch()} /> : <DataTable columns={cols} rows={q.data} loading={q.isLoading} rowKey={(r) => r.employeeId} onRowClick={setOpen} empty="No employees." />}
+      {q.error ? (
+        <ErrorBlock error={q.error} retry={() => q.refetch()} />
+      ) : (
+        <div className="rc-table em-table hrl-table">
+          <DataTable columns={cols} rows={q.data} loading={q.isLoading} rowKey={(r) => r.employeeId} onRowClick={setOpen} empty="No employees." mobileCards />
+        </div>
+      )}
       {open && <SalaryEditor employeeId={open.employeeId} onClose={() => setOpen(null)} />}
     </>
   );

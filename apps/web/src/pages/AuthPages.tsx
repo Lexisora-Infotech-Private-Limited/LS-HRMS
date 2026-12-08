@@ -1,23 +1,19 @@
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import type { LoginResponse } from '@lexisora/shared';
 import { post } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useToast } from '@/lib/toast';
-import { PageHeader } from '@/components/ui';
 import { PasswordInput } from '@/components/form';
+import { Icon } from '@/components/icons';
+import { RcEmpty, RcHero } from '@/modules/people/recruit-ui';
+import { AuthShell } from './AuthShell';
 
-function Centered({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: 24 }}>
-      <div className="stack" style={{ width: 'min(380px, 100%)', gap: 16 }}>
-        <div className="serif" style={{ fontSize: 22, fontWeight: 600 }}>Lexisora</div>
-        <h3 style={{ margin: 0 }}>{title}</h3>
-        {children}
-      </div>
-    </div>
-  );
-}
+const RECOVER_ASIDE = {
+  title: 'Locked out? Get back in within a minute.',
+  lede: 'We email a one-time reset link to your official address. It works once and expires in one hour, so your account stays safe.',
+  foot: 'Never share reset links. Lexisora staff will never ask for your password.',
+};
 
 export function ForgotPasswordPage() {
   const [sp] = useSearchParams();
@@ -26,9 +22,12 @@ export function ForgotPasswordPage() {
   const [sent, setSent] = useState(false);
   const [error, setError] = useState<string | null>(null);
   return (
-    <Centered title="Reset your password">
+    <AuthShell label="Forgot password" aside={RECOVER_ASIDE} title="Reset your password" sub={sent ? undefined : 'Enter your workspace and official email; we will send you a reset link.'}>
       {sent ? (
-        <div className="note">If an account exists for {email}, a reset link is on its way. It expires in one hour.</div>
+        <div className="lg-sent">
+          <span className="lg-sent-ic" aria-hidden="true"><Icon name="send" size={20} /></span>
+          <span>If an account exists for <b>{email}</b>, a reset link is on its way. It expires in one hour.</span>
+        </div>
       ) : (
         <form
           className="stack"
@@ -45,11 +44,13 @@ export function ForgotPasswordPage() {
           <div className="field"><label htmlFor="fp-ws">Workspace</label><input id="fp-ws" className="input" value={workspace} onChange={(e) => setWorkspace(e.target.value)} required /></div>
           <div className="field"><label htmlFor="fp-email">Official email</label><input id="fp-email" className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required /></div>
           {error && <div className="field-error">{error}</div>}
-          <button className="btn btn-primary btn-block">Send reset link</button>
+          <button className="btn btn-primary btn-block lg-submit">Send reset link</button>
         </form>
       )}
-      <Link to="/login" style={{ fontSize: 13 }}>← Back to sign in</Link>
-    </Centered>
+      <div className="lg-links" style={{ fontSize: 13 }}>
+        <Link to="/login">← Back to sign in</Link>
+      </div>
+    </AuthShell>
   );
 }
 
@@ -78,7 +79,7 @@ function SetPasswordForm({ submitLabel, onSubmit }: { submitLabel: string; onSub
       <div className="field"><label htmlFor="pw-new">New password</label><PasswordInput id="pw-new" value={pw} onChange={setPw} autoComplete="new-password" /></div>
       <div className="field"><label htmlFor="pw-confirm">Confirm password</label><PasswordInput id="pw-confirm" value={pw2} onChange={setPw2} autoComplete="new-password" /></div>
       {error && <div className="field-error">{error}</div>}
-      <button className="btn btn-primary btn-block" disabled={busy}>{submitLabel}</button>
+      <button className="btn btn-primary btn-block lg-submit" disabled={busy}>{busy ? 'Saving…' : submitLabel}</button>
     </form>
   );
 }
@@ -88,7 +89,7 @@ export function ResetPasswordPage() {
   const nav = useNavigate();
   const { toast } = useToast();
   return (
-    <Centered title="Choose a new password">
+    <AuthShell label="Reset password" aside={RECOVER_ASIDE} title="Choose a new password" sub="Use at least 8 characters. You will sign in with it from now on.">
       <SetPasswordForm
         submitLabel="Set password"
         onSubmit={async (password) => {
@@ -97,7 +98,10 @@ export function ResetPasswordPage() {
           nav('/login');
         }}
       />
-    </Centered>
+      <div className="lg-links" style={{ fontSize: 13 }}>
+        <Link to="/login">← Back to sign in</Link>
+      </div>
+    </AuthShell>
   );
 }
 
@@ -107,8 +111,16 @@ export function AcceptInvitePage() {
   const nav = useNavigate();
   const { acceptSession } = useAuth();
   return (
-    <Centered title="Welcome to Lexisora">
-      <p className="muted" style={{ margin: 0 }}>Set a password to start your paperless onboarding.</p>
+    <AuthShell
+      label="Accept invite"
+      aside={{
+        title: 'Welcome aboard. Your first day starts here.',
+        lede: 'Set your password, then finish paperless onboarding: personal details, documents and your welcome kit, all in one place.',
+        foot: 'Your documents are stored encrypted and visible only to you and HR.',
+      }}
+      title="Welcome to Lexisora"
+      sub="Set a password to start your paperless onboarding."
+    >
       <SetPasswordForm
         submitLabel="Set password & continue"
         onSubmit={async (password) => {
@@ -117,7 +129,7 @@ export function AcceptInvitePage() {
           nav('/onboarding');
         }}
       />
-    </Centered>
+    </AuthShell>
   );
 }
 
@@ -125,25 +137,39 @@ export function ChangePasswordPage() {
   const { toast } = useToast();
   const [current, setCurrent] = useState('');
   return (
-    <div className="stack" style={{ maxWidth: 420, gap: 16 }}>
-      <PageHeader title="Change password" />
-      <div className="field"><label htmlFor="pw-current">Current password</label><PasswordInput id="pw-current" value={current} onChange={setCurrent} autoComplete="current-password" /></div>
-      <SetPasswordForm
-        submitLabel="Update password"
-        onSubmit={async (newPassword) => {
-          await post('/auth/change-password', { currentPassword: current, newPassword });
-          toast('Password updated');
-        }}
-      />
+    <div data-screen-label="Change password" className="stack rc-page em-page" style={{ gap: 18 }}>
+      <RcHero icon="key" title="Change password" sub="Use at least 8 characters. Keep it to yourself; HR and Lexisora staff never ask for it." />
+      <section className="cp-card">
+        <div className="cp-card-head">
+          <span className="cp-card-ic" aria-hidden="true"><Icon name="lock" size={18} /></span>
+          <div>
+            <b>Your password</b>
+            <small>Enter the current one, then the new one twice.</small>
+          </div>
+        </div>
+        <div className="field"><label htmlFor="pw-current">Current password</label><PasswordInput id="pw-current" value={current} onChange={setCurrent} autoComplete="current-password" /></div>
+        <SetPasswordForm
+          submitLabel="Update password"
+          onSubmit={async (newPassword) => {
+            await post('/auth/change-password', { currentPassword: current, newPassword });
+            toast('Password updated');
+          }}
+        />
+      </section>
     </div>
   );
 }
 
 export function NotFoundPage() {
   return (
-    <div className="empty">
-      <div className="serif" style={{ fontSize: 24 }}>Page not found</div>
-      <Link to="/dashboard">Go to dashboard</Link>
+    <div data-screen-label="Not found" className="stack rc-page" style={{ gap: 14, paddingTop: 24, alignItems: 'center' }}>
+      <RcEmpty icon="globe" title="Page not found">
+        The link may be old, or this screen is not part of your role.
+      </RcEmpty>
+      <Link className="btn btn-primary" to="/dashboard">
+        <Icon name="arrowLeft" size={15} />
+        Go to dashboard
+      </Link>
     </div>
   );
 }

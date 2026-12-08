@@ -24,6 +24,7 @@ import { NotificationsService } from '../../core/notifications/notifications.ser
 import { StorageService } from '../../core/storage/storage.service';
 import { currentTenantId } from '../../core/context/request-context';
 import { TrackerContextService } from './tracker-context.service';
+import { TrackerAlertsService } from './tracker-alerts.service';
 import { TimePort } from './time-port';
 import {
   buildTimeline,
@@ -39,6 +40,7 @@ import {
   partitionByClientId,
   pickClaimReviewer,
   resolveSegmentKind,
+  untrackedSessionSeconds,
   validateSegments,
   weekStartOf,
 } from './tracker.rules';
@@ -75,6 +77,7 @@ export class IngestService {
     private readonly notifications: NotificationsService,
     private readonly storage: StorageService,
     private readonly time: TimePort,
+    private readonly alerts: TrackerAlertsService,
   ) {}
 
   // ── tasks ───────────────────────────────────────────────────────────────
@@ -150,10 +153,36 @@ export class IngestService {
       firstInAt: (day?.firstInAt ?? summary?.firstInAt)?.toISOString() ?? null,
       lastOutAt: open ? null : ((day?.lastOutAt ?? summary?.lastOutAt)?.toISOString() ?? null),
       punchSource: open?.source ?? null,
+      punchDeviceId: open?.deviceId ?? null,
       timeline: (summary?.timeline as TrackerToday['timeline']) ?? [],
       confirmedAt: summary?.confirmedAt?.toISOString() ?? null,
       weekSubmitted: await this.weekSubmitted(employeeId, dateKey),
+      untrackedSeconds: await this.untrackedSeconds(employeeId, date),
+      ...(dateKey === trackerWorkDate(new Date()) ? { clock: await this.time.clock(employeeId), punchOutBy: await this.time.workEndToday(employeeId) } : { clock: null }),
     };
+  }
+
+  /**
+   * Closed punched-in time today that no tracker recorded (see TrackerToday.untrackedSeconds).
+   * Desktop sessions are the tracker's own (their time comes from its segments, which may still be
+   * on the way right after a punch-out), so only web / mobile / biometric sessions are looked at.
+   */
+  private async untrackedSeconds(employeeId: string, date: Date): Promise<number> {
+    const sessions = await this.prisma.workSession
+      .findMany({
+        where: { employeeId, attendanceDate: date, endedAt: { not: null }, source: { not: 'DESKTOP' } },
+        select: { startedAt: true, endedAt: true, autoClosed: true, source: true },
+      })
+      .catch(() => []);
+    if (!sessions.length) return 0;
+    const from = new Date(Math.min(...sessions.map((s) => s.startedAt.getTime())));
+    const to = new Date(Math.max(...sessions.map((s) => s.endedAt!.getTime())));
+    const [segments, webBreaks] = await Promise.all([
+      this.prisma.activitySegment.findMany({ where: { employeeId, startAt: { lt: to }, endAt: { gt: from } }, select: { startAt: true, endAt: true } }),
+      // Breaks saved on the web (signed out while punched in): break, not worked time.
+      this.prisma.attendanceIdleSpan.findMany({ where: { employeeId, reason: 'BREAK', startedAt: { lt: to }, endedAt: { gt: from } }, select: { startedAt: true, endedAt: true } }).catch(() => []),
+    ]);
+    return untrackedSessionSeconds(sessions, [...segments, ...webBreaks.map((b) => ({ startAt: b.startedAt, endAt: b.endedAt }))]);
   }
 
   private async weekSubmitted(employeeId: string, dateKey: string) {
@@ -363,18 +392,13 @@ export class IngestService {
       const at = fix(e.at);
       if (e.type === 'APP_QUIT') {
         const open = await this.prisma.workSession.findFirst({ where: { employeeId, startedAt: { lte: at }, OR: [{ endedAt: null }, { endedAt: { gt: at } }] } });
-        if (open) {
-          await this.flag({
-            employeeId,
-            deviceId,
-            workDate: trackerWorkDate(at),
-            type: 'APP_QUIT_WHILE_PUNCHED_IN',
-            severity: 'INFO',
-            occurredAt: at,
-            details: { message: `Tracker closed while punched in at ${fmtHm(at)}` },
-            dedupeKey: `quit:${e.clientId}`,
-          });
-        }
+        // Flags it and tells the reporting manager / team lead (in-app).
+        if (open) await this.alerts.trackerClosed({ employeeId, deviceId, at, clientId: e.clientId }).catch((err) => this.log.warn(`quit alert: ${(err as Error).message}`));
+      } else if (e.type === 'BREAK_END' || e.type === 'BREAK_START') {
+        // Ended the break in the tracker: a sign-out break that was running ends there too.
+        if (e.type === 'BREAK_END') await this.time.endAwayBreak(employeeId, at);
+        // The web clock pauses / resumes with the tracker's break right away.
+        this.events.emit('tracker.breakChanged', { employeeId, type: e.type, at: at.toISOString() });
       } else if (e.type === 'CLOCK_CHANGE') {
         const drift = Number((e.payload as any)?.driftSec ?? 0);
         await this.flag({

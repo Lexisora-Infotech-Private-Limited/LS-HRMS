@@ -39,6 +39,7 @@ import {
   canTransition,
   dueDatesFor,
   escalationTargets,
+  requesterMayEscalate,
   evaluateSla,
   isOpenStatus,
   OPEN_STATES,
@@ -351,7 +352,7 @@ export class HelpdeskService {
         reopen: isRequester && canReopen(t.resolvedAt, now, t.status),
         cancel: isRequester && t.status === 'OPEN',
         close: (isRequester || work) && t.status === 'RESOLVED',
-        escalate: work && open && t.escalationLevel < 2,
+        escalate: (work && open && t.escalationLevel < 2) || requesterMayEscalate({ isRequester, open, slaState: sla.state, escalationLevel: t.escalationLevel, requesterEscalatedAt: t.requesterEscalatedAt }),
         csat: isRequester && (t.status === 'RESOLVED' || t.status === 'CLOSED') && t.csat === null,
       },
       assignees,
@@ -661,10 +662,23 @@ export class HelpdeskService {
   async escalate(id: string, note: string | null): Promise<TicketDetail> {
     const v = await this.viewer();
     const { t, cat, access } = await this.visible(id, v);
-    if (access !== 'full' || !this.canWork(t, v)) throw forbidden('Only the support desk can escalate tickets');
+    const agent = access === 'full' && this.canWork(t, v);
+    const isRequester = !!v.me && t.requesterEmployeeId === v.me;
+    if (!agent && !isRequester) throw forbidden('Only the support desk can escalate tickets');
     if (!isOpenStatus(t.status)) throw conflict('This ticket is not open', 'TICKET_NOT_OPEN');
     if (t.escalationLevel >= 2) throw conflict('This ticket is already at the highest escalation level', 'TICKET_ESCALATED');
-    const updated = await this.applyEscalation(t, cat, t.escalationLevel + 1, note ? `Escalated manually: ${note}` : 'Escalated manually');
+    if (!agent) {
+      // Requester: once, and only while the SLA is at risk or breached.
+      if (t.requesterEscalatedAt) throw conflict('You have already escalated this ticket', 'TICKET_ESCALATED');
+      const [pol, cal] = await Promise.all([this.slaPolicies(), this.calendar()]);
+      const sla = slaLabel(t, pol.get(t.priority)!, new Date(), cal);
+      if (!requesterMayEscalate({ isRequester, open: true, slaState: sla.state, escalationLevel: t.escalationLevel, requesterEscalatedAt: t.requesterEscalatedAt }))
+        throw forbidden('You can escalate your ticket once its resolution time is at risk or overdue');
+      const claimed = await this.prisma.helpdeskTicket.updateMany({ where: { id: t.id, requesterEscalatedAt: null }, data: { requesterEscalatedAt: new Date() } });
+      if (!claimed.count) throw conflict('You have already escalated this ticket', 'TICKET_ESCALATED');
+    }
+    const reason = agent ? 'Escalated manually' : 'Escalated by the requester';
+    const updated = await this.applyEscalation(t, cat, t.escalationLevel + 1, note ? `${reason}: ${note}` : reason);
     return this.toDetail(updated, cat, access, v);
   }
 

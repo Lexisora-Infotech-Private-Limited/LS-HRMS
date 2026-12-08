@@ -58,6 +58,39 @@ export class CrossReader {
     return (await this.daySummaries([employeeId], date, date))[0] ?? null;
   }
 
+  /**
+   * Start of a break running now on the desktop tracker since `notBefore` (the open punch-in), across
+   * calendar days (a night shift's break after midnight), or null.
+   */
+  async breakRunningSince(employeeId: string, notBefore: Date): Promise<Date | null> {
+    const last = await this.safe<{ type: string; at: Date } | null>(
+      'trackerEvent',
+      (m) =>
+        m.findFirst({
+          where: { employeeId, at: { gte: notBefore }, type: { in: ['BREAK_START', 'BREAK_END', 'PUNCH_IN', 'PUNCH_OUT'] } },
+          orderBy: { at: 'desc' },
+          select: { type: true, at: true },
+        }),
+      null,
+    );
+    return last?.type === 'BREAK_START' ? last.at : null;
+  }
+
+  /** Start of a break running now on the desktop tracker (its last break/punch event is a BREAK_START), or null. */
+  async breakSince(employeeId: string, date: string, notBefore: Date): Promise<Date | null> {
+    const last = await this.safe<{ type: string; at: Date } | null>(
+      'trackerEvent',
+      (m) =>
+        m.findFirst({
+          where: { employeeId, workDate: dateOf(date), type: { in: ['BREAK_START', 'BREAK_END', 'PUNCH_IN', 'PUNCH_OUT'] } },
+          orderBy: { at: 'desc' },
+          select: { type: true, at: true },
+        }),
+      null,
+    );
+    return last?.type === 'BREAK_START' && last.at >= notBefore ? last.at : null;
+  }
+
   idleClaims(employeeId: string, from: string, to: string): Promise<IdleClaimRow[]> {
     return this.safe('idleClaim', (m) => m.findMany({ where: { employeeId, workDate: { gte: dateOf(from), lte: dateOf(to) } }, orderBy: { startAt: 'asc' } }), []);
   }

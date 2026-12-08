@@ -1,22 +1,69 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { FIN_GST_STATES, finDeriveSupplyType, finEstimateInputGst, finMonthLabel, finSplitInputGst, formatDate, formatDayMonth, formatINR, formatINRKpi, type BillExtraction, type FinVendorRow, type PurchaseCategoryRow, type PurchaseRow, currencySymbol, isValidUkVatNumber, normalizeUkVatNumber, formatUkVatNumber, ukEstimateInputVat, UK_VAT_BOX_LABELS, type UkVatBoxes } from '@lexisora/shared';
 import { useMe } from '@/lib/auth';
-import { ErrorBlock, Kpis, Loading, Modal, PageHeader, Tabs, Tag } from '@/components/ui';
+import { ErrorBlock, Loading, Modal } from '@/components/ui';
+import { Icon, type IconName } from '@/components/icons';
+import { hueOf } from '@/components/premium';
 import { DataTable, Pager, type Column } from '@/components/table';
 import { FileDrop, FormModal, type FieldDef } from '@/components/form';
 import { fileUrl, uploadFile } from '@/lib/api';
 import { useAction } from '@/lib/query';
 import { useToast } from '@/lib/toast';
+import { RC_DLG, RcDlgTitle, RcEmpty, RcHero, RcSeg } from '@/modules/people/recruit-ui';
 import { FIN_ALL, finApi, finKeys, monthKeyNow, paiseToRupeesText, rupeesToPaise, todayKey } from '../api';
-import { Badge, DocFrame, errorText, Field, fieldErrors, inr2, MonthSelect, ReasonDialog, Section, useFallbackMonth, useParamState, useReportEmpty } from '../components';
+import { Badge, DocFrame, errorText, Field, fieldErrors, inr2, MonthSelect, ReasonDialog, useFallbackMonth, useParamState, useReportEmpty } from '../components';
 import '../finance.css';
+import '../purchases-premium.css';
 
 type Tab = 'purchases' | 'gstr3b' | 'vendors';
 const PAGE_SIZE = 25;
 const GSTIN_RE = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 const stateOf = (gstin: string | null | undefined) => (gstin && /^\d{2}/.test(gstin) ? gstin.slice(0, 2) : null);
+const TAB_ICON: Record<Tab, IconName> = { purchases: 'cart', gstr3b: 'receipt', vendors: 'building' };
+const DLG = `${RC_DLG} fp-dlg`;
+
+/** Vendor / category name with a coloured initial tile (hue fixed per name). */
+function NameTile({ name, sub, strike }: { name: string; sub?: ReactNode; strike?: boolean }) {
+  return (
+    <span className="fp-who">
+      <span className="fp-who-ic" style={{ '--h': hueOf(name) } as CSSProperties} aria-hidden="true">{name.trim().charAt(0).toUpperCase() || '?'}</span>
+      <span className="fp-who-text">
+        <b className={strike ? 'fin-strike' : undefined}>{name}</b>
+        {sub && <small>{sub}</small>}
+      </span>
+    </span>
+  );
+}
+/** Category as a soft colour chip. */
+const CatChip = ({ name }: { name: string }) => <span className="fp-cat" style={{ '--h': hueOf(name) } as CSSProperties}><i aria-hidden="true" />{name}</span>;
+/** Light KPI tile used inside tabs (GSTR-3B / VAT return). */
+function StatCard({ icon, label, value, sub, tone }: { icon: IconName; label: ReactNode; value: ReactNode; sub?: ReactNode; tone: 'blue' | 'green' | 'amber' | 'red' | 'violet' }) {
+  return (
+    <div className={`fp-stat k-${tone}`}>
+      <span className="fp-stat-ic" aria-hidden="true"><Icon name={icon} size={17} /></span>
+      <span className="fp-stat-l">{label}</span>
+      <span className="fp-stat-v tnum">{value}</span>
+      {sub && <span className="fp-stat-s">{sub}</span>}
+    </div>
+  );
+}
+/** Card with an icon header, used for masters and return notes. */
+function Panel({ icon, title, count, actions, children }: { icon: IconName; title: ReactNode; count?: number; actions?: ReactNode; children: ReactNode }) {
+  return (
+    <section className="fp-panel">
+      <header className="fp-panel-head">
+        <span className="fp-panel-ic" aria-hidden="true"><Icon name={icon} size={17} /></span>
+        <h3>{title}</h3>
+        {count != null && <span className="fp-panel-n tnum">{count}</span>}
+        <span className="spacer" />
+        {actions}
+      </header>
+      {children}
+    </section>
+  );
+}
 
 /** Purchases & input GST (GEN.purchases): KPIs, bills, GSTR-3B summary and vendor / category masters. */
 export default function PurchasesPage() {
@@ -24,23 +71,63 @@ export default function PurchasesPage() {
   const [tab, setTab] = useState<Tab>('purchases');
   const [openId, setOpenId] = useParamState('open');
   const [record, setRecord] = useState(false);
+  // Month filter of the purchases list; the hero KPIs follow it ("All months" shows the current month).
+  const [month, setMonth, reportEmpty] = useFallbackMonth();
+  const kpiMonth = month || monthKeyNow();
+  const kpis = useQuery({ queryKey: finKeys.purchaseKpis(kpiMonth), queryFn: () => finApi.purchaseKpis(kpiMonth) });
+  const k = kpis.data;
+  useReportEmpty(reportEmpty, k ? k.bills === 0 : undefined);
+  const short = finMonthLabel(kpiMonth).slice(0, 3);
+  const tabs: { value: Tab; label: string }[] = [
+    { value: 'purchases', label: 'Purchases' },
+    { value: 'gstr3b', label: gb ? 'VAT return' : 'GSTR-3B summary' },
+    { value: 'vendors', label: gb ? 'Suppliers & categories' : 'Vendors & categories' },
+  ];
   return (
-    <div data-screen-label={gb ? 'Purchases & input VAT' : 'Purchases & input GST'} className="stack" style={{ gap: 18 }}>
-      <PageHeader
+    <div data-screen-label={gb ? 'Purchases & input VAT' : 'Purchases & input GST'} className="stack rc-page em-page hrf-page fp-page" style={{ gap: 18 }}>
+      <RcHero
+        icon="cart"
         title={gb ? 'Purchases & input VAT' : 'Purchases & input GST'}
         sub={gb ? 'Company purchases with input VAT captured automatically from uploaded invoices.' : 'Company purchases with Input GST captured automatically from uploaded invoices.'}
-        actions={<button className="btn btn-primary" onClick={() => setRecord(true)}>Record purchase</button>}
+        actions={
+          <>
+            <button className="btn rc-btn-ghost" onClick={() => setTab('vendors')}><Icon name="building" size={16} />{gb ? 'Suppliers' : 'Vendors'}</button>
+            <button className="btn rc-btn-ghost" onClick={() => setTab('gstr3b')}><Icon name="receipt" size={16} />{gb ? 'VAT return' : 'GSTR-3B'}</button>
+            <button className="btn rc-btn-glow" onClick={() => setRecord(true)}><Icon name="upload" size={16} />Record purchase</button>
+          </>
+        }
+        aside={
+          <div className="hrf-kpi-wrap">
+            <div className="hrf-kpi-bar">
+              <span className="fp-period"><Icon name="calendar" size={13} />{finMonthLabel(kpiMonth)}{!month && ' · current month'}</span>
+            </div>
+            <div className="hrf-kpis">
+              <div className="hrf-kpi t-out">
+                <span className="hrf-kpi-ic" aria-hidden="true"><Icon name="cart" size={15} /></span>
+                <span className="hrf-kpi-l">Purchases ({short})</span>
+                <span className="hrf-kpi-v tnum">{k ? formatINRKpi(k.purchasesPaise) : '—'}</span>
+                <span className="hrf-kpi-s">{k ? `${k.bills} ${k.bills === 1 ? 'bill' : 'bills'}` : ' '}</span>
+              </div>
+              <div className="hrf-kpi t-in">
+                <span className="hrf-kpi-ic" aria-hidden="true"><Icon name="checkCircle" size={15} /></span>
+                <span className="hrf-kpi-l">{gb ? 'Input VAT reclaimable' : 'Input GST claimable'}</span>
+                <span className="hrf-kpi-v tnum">{k ? formatINRKpi(k.itcClaimablePaise) : '—'}</span>
+                <span className="hrf-kpi-s">{gb ? 'box 4 of the VAT return' : 'for GSTR-3B'}</span>
+              </div>
+              <div className="hrf-kpi t-bal">
+                <span className="hrf-kpi-ic" aria-hidden="true"><Icon name="receipt" size={15} /></span>
+                <span className="hrf-kpi-l">Average bill</span>
+                <span className="hrf-kpi-v tnum">{k ? (k.bills ? formatINRKpi(Math.round(k.purchasesPaise / k.bills)) : '—') : '—'}</span>
+                <span className="hrf-kpi-s">{k ? k.monthLabel : ' '}</span>
+              </div>
+            </div>
+          </div>
+        }
       />
-      <Tabs<Tab>
-        tabs={[
-          { value: 'purchases', label: 'Purchases' },
-          { value: 'gstr3b', label: gb ? 'VAT return' : 'GSTR-3B summary' },
-          { value: 'vendors', label: gb ? 'Suppliers & categories' : 'Vendors & categories' },
-        ]}
-        value={tab}
-        onChange={setTab}
-      />
-      {tab === 'purchases' && <PurchasesTab onOpen={setOpenId} />}
+      <div className="hrf-tabs">
+        <RcSeg<Tab> label="Purchases views" value={tab} onChange={setTab} options={tabs.map((t) => ({ ...t, icon: TAB_ICON[t.value] }))} />
+      </div>
+      {tab === 'purchases' && <PurchasesTab month={month} setMonth={setMonth} onOpen={setOpenId} onRecord={() => setRecord(true)} />}
       {tab === 'gstr3b' && (gb ? <VatReturnTab /> : <Gstr3bTab />)}
       {tab === 'vendors' && <MastersTab />}
       {record && <RecordPurchaseForm onClose={() => setRecord(false)} onSaved={(id) => setOpenId(id)} />}
@@ -51,17 +138,14 @@ export default function PurchasesPage() {
 
 // ── Purchases list ───────────────────────────────────────────────────────────
 
-function PurchasesTab({ onOpen }: { onOpen: (id: string) => void }) {
+function PurchasesTab({ month, setMonth, onOpen, onRecord }: { month: string; setMonth: (m: string) => void; onOpen: (id: string) => void; onRecord: () => void }) {
   const gb = useMe().region === 'GB';
-  const [month, setMonth, reportEmpty] = useFallbackMonth();
   const [categoryId, setCategoryId] = useState('');
   const [vendorId, setVendorId] = useState('');
   const [itc, setItc] = useState<'all' | 'eligible' | 'ineligible'>('all');
   const [q, setQ] = useState('');
   const [page, setPage] = useState(1);
   const [preview, setPreview] = useState<PurchaseRow | null>(null);
-  const kpiMonth = month || monthKeyNow();
-  const kpis = useQuery({ queryKey: finKeys.purchaseKpis(kpiMonth), queryFn: () => finApi.purchaseKpis(kpiMonth) });
   const opts = useQuery({ queryKey: finKeys.purchaseOptions, queryFn: finApi.purchaseOptions });
   const query = { month: month || undefined, categoryId: categoryId || undefined, vendorId: vendorId || undefined, itc, q: q.trim() || undefined, page, pageSize: PAGE_SIZE };
   const list = useQuery({ queryKey: finKeys.purchases(query), queryFn: () => finApi.purchases(query), placeholderData: keepPreviousData });
@@ -69,33 +153,42 @@ function PurchasesTab({ onOpen }: { onOpen: (id: string) => void }) {
     fn(v);
     setPage(1);
   };
-  const k = kpis.data;
-  useReportEmpty(reportEmpty, k ? k.bills === 0 : undefined);
-  const short = finMonthLabel(kpiMonth).slice(0, 3);
+  const filtered = !!(month || categoryId || vendorId || itc !== 'all' || q.trim());
 
   const columns: Column<PurchaseRow>[] = [
-    { key: 'date', header: 'Date', render: (r) => formatDayMonth(r.billDate) },
-    { key: 'vendor', header: 'Vendor', render: (r) => <span className={r.status === 'CANCELLED' ? 'fin-strike' : undefined}>{r.vendorName}</span> },
-    { key: 'no', header: 'Invoice no.', render: (r) => r.vendorInvoiceNo },
-    { key: 'cat', header: 'Category', render: (r) => r.category },
-    { key: 'amount', header: 'Amount', num: true, render: (r) => formatINR(r.amountPaise) },
+    { key: 'date', header: 'Date', width: '84px', render: (r) => <span className="hrf-date">{formatDayMonth(r.billDate)}</span> },
+    { key: 'vendor', header: gb ? 'Supplier' : 'Vendor', render: (r) => <NameTile name={r.vendorName} strike={r.status === 'CANCELLED'} sub={<CatChip name={r.category} />} /> },
+    { key: 'no', header: 'Invoice no.', render: (r) => <span className={`em-code${r.status === 'CANCELLED' ? ' fin-strike' : ''}`}>{r.vendorInvoiceNo}</span> },
+    { key: 'amount', header: 'Amount', num: true, render: (r) => <span className="hrf-money fp-amt">{formatINR(r.amountPaise)}</span> },
     {
       key: 'gst',
       header: gb ? 'Input VAT' : 'Input GST',
       num: true,
       render: (r) => gb ? (
-        <span>
-          {formatINR(r.inputGstPaise)}
+        <span className="fp-tax">
+          <span className="hrf-money">{formatINR(r.inputGstPaise)}</span>
           {r.gstSource === 'ESTIMATED' && <Badge title="Estimated as amount × rate / (100% + rate) — no VAT amount was found on the bill">est.</Badge>}
-          {!r.itcEligible && <Badge low title="VAT not reclaimable (business entertainment, zero-rated, or no supplier VAT number)">not reclaimable</Badge>}
         </span>
       ) : (
-        <span title={r.igstPaise ? `IGST ${inr2(r.igstPaise)}` : `CGST ${inr2(r.cgstPaise)} + SGST ${inr2(r.sgstPaise)}`}>
-          {formatINR(r.inputGstPaise)}
+        <span className="fp-tax" title={r.igstPaise ? `IGST ${inr2(r.igstPaise)}` : `CGST ${inr2(r.cgstPaise)} + SGST ${inr2(r.sgstPaise)}`}>
+          <span className="hrf-money">{formatINR(r.inputGstPaise)}</span>
           {r.gstSource === 'ESTIMATED' && <Badge title="Estimated as amount × 18/118 — no GST amount was found on the bill">est.</Badge>}
-          {!r.itcEligible && <Badge low title="Input tax credit is not claimable (blocked category or no vendor GSTIN)">no ITC</Badge>}
         </span>
       ),
+    },
+    {
+      key: 'itc',
+      header: gb ? 'Reclaim' : 'ITC',
+      render: (r) =>
+        r.status === 'CANCELLED' ? (
+          <span className="em-status s-exited"><i aria-hidden="true" />Cancelled</span>
+        ) : r.itcEligible ? (
+          <span className="em-status s-active"><i aria-hidden="true" />{gb ? 'Reclaimable' : 'Claimable'}</span>
+        ) : gb ? (
+          <span className="em-status s-deleted" title="VAT not reclaimable (business entertainment, zero-rated, or no supplier VAT number)"><i aria-hidden="true" />Not reclaimable</span>
+        ) : (
+          <span className="em-status s-deleted" title="Input tax credit is not claimable (blocked category or no vendor GSTIN)"><i aria-hidden="true" />No ITC</span>
+        ),
     },
     {
       key: 'bill',
@@ -103,24 +196,25 @@ function PurchasesTab({ onOpen }: { onOpen: (id: string) => void }) {
       render: (r) =>
         r.billFileId ? (
           <button
-            className="tag tag-neutral"
-            style={{ cursor: 'pointer', font: 'inherit', fontSize: 11 }}
+            className="fp-pdf"
+            title="Preview the bill"
             onClick={(e) => {
               e.stopPropagation();
               setPreview(r);
             }}
           >
+            <Icon name="fileText" size={13} />
             PDF
           </button>
         ) : (
-          '—'
+          <span className="fin-muted">—</span>
         ),
     },
   ];
 
   return (
     <>
-      <div className="fin-toolbar">
+      <div className="fin-toolbar hrf-toolbar">
         <MonthSelect value={month} onChange={reset(setMonth)} allowAll label="Month" />
         <select className="input" aria-label="Category" value={categoryId} onChange={(e) => reset(setCategoryId)(e.target.value)}>
           <option value="">All categories</option>
@@ -140,23 +234,25 @@ function PurchasesTab({ onOpen }: { onOpen: (id: string) => void }) {
           <option value="ineligible">{gb ? 'VAT not reclaimable' : 'ITC not claimable'}</option>
         </select>
         <input className="input grow" aria-label="Search purchases" placeholder="Search vendor or invoice no." value={q} onChange={(e) => reset(setQ)(e.target.value)} />
+        {list.data && <span className="rc-count"><b className="tnum">{list.data.total}</b> {list.data.total === 1 ? 'bill' : 'bills'}</span>}
       </div>
-      {k && (
-        <Kpis
-          items={[
-            { label: `Purchases (${short})`, value: formatINRKpi(k.purchasesPaise), sub: `${k.bills} ${k.bills === 1 ? 'bill' : 'bills'}` },
-            gb ? { label: 'Input VAT reclaimable', value: formatINRKpi(k.itcClaimablePaise), sub: 'box 4 of the VAT return' } : { label: 'Input GST claimable', value: formatINRKpi(k.itcClaimablePaise), sub: 'for GSTR-3B' },
-          ]}
-        />
-      )}
       {list.error ? (
         <ErrorBlock error={list.error} retry={() => void list.refetch()} />
+      ) : list.data && list.data.items.length === 0 ? (
+        <RcEmpty icon="cart" title={filtered ? 'No purchases match these filters' : 'No purchases yet'}>
+          <span className="fp-empty-body">
+            Record a purchase by uploading the bill — {gb ? 'supplier, amount and VAT' : 'vendor, amount and GST'} are read from it.
+            <button className="btn btn-primary btn-sm" onClick={onRecord}><Icon name="upload" size={14} />Record purchase</button>
+          </span>
+        </RcEmpty>
       ) : (
-        <DataTable columns={columns} rows={list.data?.items} rowKey={(r) => r.id} onRowClick={(r) => onOpen(r.id)} loading={list.isLoading} empty="No purchases match these filters. Record a purchase by uploading the bill." />
+        <div className={`rc-table em-table hrf-table fp-table${list.isFetching && !list.isLoading ? ' busy' : ''}`}>
+          <DataTable columns={columns} rows={list.data?.items} rowKey={(r) => r.id} onRowClick={(r) => onOpen(r.id)} loading={list.isLoading} mobileCards empty="No purchases match these filters. Record a purchase by uploading the bill." />
+        </div>
       )}
       {list.data && <Pager page={page} pageSize={PAGE_SIZE} total={list.data.total} onPage={setPage} />}
       {preview && (
-        <Modal wide title={`${preview.vendorName} · ${preview.vendorInvoiceNo}`} onClose={() => setPreview(null)} actions={<button className="btn btn-secondary" onClick={() => setPreview(null)}>Close</button>}>
+        <Modal wide className={DLG} title={<RcDlgTitle icon="fileText" sub={`${preview.category} · ${formatDate(preview.billDate)}`}>{`${preview.vendorName} · ${preview.vendorInvoiceNo}`}</RcDlgTitle>} onClose={() => setPreview(null)} actions={<button className="btn btn-secondary" onClick={() => setPreview(null)}>Close</button>}>
           <DocFrame src={fileUrl(preview.billFileId) ?? ''} title="Bill" />
         </Modal>
       )}
@@ -175,22 +271,36 @@ function PurchaseDetailModal({ id, onClose }: { id: string; onClose: () => void 
   const cancel = useAction((reason: string) => finApi.cancelPurchase(id, reason), { success: 'Purchase cancelled · voucher reversed', invalidate: FIN_ALL });
   return (
     <>
-      <Modal wide title={p ? `${p.vendorName} · ${p.vendorInvoiceNo}` : 'Purchase'} onClose={onClose} actions={<button className="btn btn-secondary" onClick={onClose}>Close</button>}>
+      <Modal wide className={`${DLG} hrf-dlg`} title={<RcDlgTitle icon="receipt" sub={p ? `${p.category} · ${formatDate(p.billDate)}` : undefined}>{p ? `${p.vendorName} · ${p.vendorInvoiceNo}` : 'Purchase'}</RcDlgTitle>} onClose={onClose} actions={<button className="btn btn-secondary" onClick={onClose}>Close</button>}>
         {!p ? (
           q.error ? <ErrorBlock error={q.error} retry={() => void q.refetch()} /> : <Loading />
         ) : (
           <div className="fin-split" data-screen-label="Purchase detail">
-            <div>{p.billFileId ? <DocFrame src={fileUrl(p.billFileId) ?? ''} title="Bill" /> : <div className="placeholder-media">No bill attached</div>}</div>
+            <div className="fp-doc">{p.billFileId ? <DocFrame src={fileUrl(p.billFileId) ?? ''} title="Bill" /> : <div className="fp-nodoc"><Icon name="fileText" size={26} />No bill attached</div>}</div>
             <div className="stack" style={{ gap: 14 }}>
-              <div className="row">
-                <Tag tone={p.status === 'CANCELLED' ? 'neutral' : 'accent'}>{p.status === 'CANCELLED' ? 'Cancelled' : 'Recorded'}</Tag>
+              <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                <span className={`em-status ${p.status === 'CANCELLED' ? 's-exited' : 's-active'}`}><i aria-hidden="true" />{p.status === 'CANCELLED' ? 'Cancelled' : 'Recorded'}</span>
                 {gb ? (
-                  <Tag tone={p.itcEligible ? 'outline' : 'danger'}>{p.itcEligible ? 'VAT reclaimable' : 'VAT not reclaimable'}</Tag>
+                  <span className={`em-status ${p.itcEligible ? 's-other' : 's-deleted'}`}><i aria-hidden="true" />{p.itcEligible ? 'VAT reclaimable' : 'VAT not reclaimable'}</span>
                 ) : (
-                  <Tag tone={p.itcEligible ? 'outline' : 'danger'}>{p.itcEligible ? `ITC in GSTR-3B ${finMonthLabel(p.itcPeriod)}` : 'ITC not claimable'}</Tag>
+                  <span className={`em-status ${p.itcEligible ? 's-other' : 's-deleted'}`}><i aria-hidden="true" />{p.itcEligible ? `ITC in GSTR-3B ${finMonthLabel(p.itcPeriod)}` : 'ITC not claimable'}</span>
                 )}
               </div>
-              <div className="fin-kv">
+              <div className="fp-sum">
+                <div className="fp-sum-cell">
+                  <small>{gb ? 'Amount (incl. VAT)' : 'Amount (incl. GST)'}</small>
+                  <b className="tnum">{inr2(p.amountPaise)}</b>
+                </div>
+                <div className="fp-sum-cell">
+                  <small>{gb ? 'Net amount' : 'Taxable value'}</small>
+                  <b className="tnum">{inr2(p.taxablePaise)}</b>
+                </div>
+                <div className="fp-sum-cell hi">
+                  <small>{gb ? 'Input VAT' : 'Input GST'}</small>
+                  <b className="tnum">{inr2(p.inputGstPaise)}</b>
+                </div>
+              </div>
+              <div className="fin-kv hrf-kv">
                 <span>Vendor</span>
                 <span>
                   {p.vendorName}
@@ -215,13 +325,10 @@ function PurchaseDetailModal({ id, onClose }: { id: string; onClose: () => void 
                 {p.voucherNumber && (
                   <>
                     <span>Ledger</span>
-                    <span>
-                      <button className="fin-link" onClick={() => navigate(`/ledger?voucher=${p.voucherId}`)}>{p.voucherNumber}</button>
+                    <span className="fp-links">
+                      <button className="fp-linkbtn" onClick={() => navigate(`/ledger?voucher=${p.voucherId}`)}><Icon name="book" size={13} />{p.voucherNumber}<Icon name="arrowRight" size={12} /></button>
                       {p.filingDocumentId && (
-                        <>
-                          {' · '}
-                          <button className="fin-link" onClick={() => navigate(`/filing?q=${encodeURIComponent(p.vendorInvoiceNo)}`)}>Filing cabinet</button>
-                        </>
+                        <button className="fp-linkbtn" onClick={() => navigate(`/filing?q=${encodeURIComponent(p.vendorInvoiceNo)}`)}><Icon name="archive" size={13} />Filing cabinet<Icon name="arrowRight" size={12} /></button>
                       )}
                     </span>
                   </>
@@ -235,7 +342,7 @@ function PurchaseDetailModal({ id, onClose }: { id: string; onClose: () => void 
               </div>
               {p.status !== 'CANCELLED' && (
                 <div className="fin-actions">
-                  <button className="btn btn-ghost btn-sm" onClick={() => setCancelling(true)}>Cancel purchase</button>
+                  <button className="btn btn-ghost btn-sm hrf-danger" onClick={() => setCancelling(true)}><Icon name="xCircle" size={14} />Cancel purchase</button>
                 </div>
               )}
             </div>
@@ -244,7 +351,7 @@ function PurchaseDetailModal({ id, onClose }: { id: string; onClose: () => void 
       </Modal>
       {p && cancelling && (
         <ReasonDialog
-          title={`Cancel ${p.vendorName} ${p.vendorInvoiceNo}?`}
+          title={<RcDlgTitle icon="xCircle" sub="The voucher is reversed — this cannot be undone">{`Cancel ${p.vendorName} ${p.vendorInvoiceNo}?`}</RcDlgTitle>}
           body={gb ? 'The purchase voucher is reversed in the ledger and the input VAT drops out of the VAT return.' : 'The purchase voucher is reversed in the ledger and the input GST drops out of GSTR-3B.'}
           confirmLabel="Cancel purchase"
           danger
@@ -395,12 +502,13 @@ function RecordPurchaseForm({ onClose, onSaved }: { onClose: () => void; onSaved
   return (
     <Modal
       wide
-      title="Record purchase"
+      className={`${DLG} fp-record`}
+      title={<RcDlgTitle icon="upload" sub={`Upload the bill — vendor, invoice no., amount and ${tax} are read from it`}>Record purchase</RcDlgTitle>}
       onClose={onClose}
       actions={
         <>
           <button className="btn btn-secondary" onClick={onClose}>Cancel</button>
-          <button className="btn btn-primary" disabled={busy || reading || !o} onClick={() => void submit()}>{busy ? 'Saving…' : 'Save'}</button>
+          <button className="btn btn-primary" disabled={busy || reading || !o} onClick={() => void submit()}>{busy ? 'Saving…' : <><Icon name="check" size={15} />Save purchase</>}</button>
         </>
       }
     >
@@ -417,7 +525,20 @@ function RecordPurchaseForm({ onClose, onSaved }: { onClose: () => void; onSaved
           <Field span2 label="Bill" error={errors.billFileId} hint={reading ? 'Reading the bill…' : ex ? (ex.textFound ? `Read from the bill · ${Math.round(ex.confidence * 100)}% of fields found` : gb ? 'No text layer found (scanned bill) — VAT is estimated from the category rate' : 'No text layer found (scanned bill) — GST is estimated as amount × 18/118') : `Upload the PDF first — vendor, invoice no., amount and ${tax} are read from it`}>
             <FileDrop file={file} onFile={(f) => void onFile(f)} accept="application/pdf,image/png,image/jpeg,image/webp" label="Drop the bill (PDF or photo) or browse" />
           </Field>
-          {ex?.duplicateOf && <div className="fin-warn span-2">Possible duplicate: {ex.vendorName} bill {ex.duplicateOf.vendorInvoiceNo} is already recorded this financial year.</div>}
+          {(reading || ex) && (
+            <div className={`fp-scan span-2${reading ? ' busy' : ex && ex.textFound ? (lowConfidence ? ' warn' : ' ok') : ' est'}`} role="status">
+              <span className="fp-scan-ic" aria-hidden="true"><Icon name={reading ? 'refresh' : ex && ex.textFound ? (lowConfidence ? 'alert' : 'sparkle') : 'hourglass'} size={16} /></span>
+              <span>
+                {reading
+                  ? 'Reading the bill…'
+                  : ex && ex.textFound
+                    ? `Read from the bill · ${Math.round(ex.confidence * 100)}% of fields found${lowConfidence ? ' — check the highlighted values' : ''}`
+                    : `No text layer found (scanned bill) — ${tax} is estimated`}
+              </span>
+              {!reading && ex?.textFound && <span className="fp-scan-bar" aria-hidden="true"><i style={{ width: `${Math.round(ex.confidence * 100)}%` }} /></span>}
+            </div>
+          )}
+          {ex?.duplicateOf && <div className="fin-warn span-2"><Icon name="alert" size={15} />Possible duplicate:{ex.vendorName} bill {ex.duplicateOf.vendorInvoiceNo} is already recorded this financial year.</div>}
           <Field label="Vendor" htmlFor="pur-vendor" error={errors.vendorName} badge={fromBadge('vendor')} low={low('vendor')}>
             <input id="pur-vendor" className="input" list="pur-vendors" value={vendorName} onChange={(e) => setVendorName(e.target.value)} placeholder="Pick or type a new vendor" />
             <datalist id="pur-vendors">
@@ -440,7 +561,7 @@ function RecordPurchaseForm({ onClose, onSaved }: { onClose: () => void; onSaved
             low={low('gst')}
             hint={
               gstSource !== 'ESTIMATED' ? (
-                <button type="button" className="fin-link" onClick={() => setGstSource('ESTIMATED')}>Use estimate ({formatINR(estimated, { decimals: true })})</button>
+                <button type="button" className="fin-link fp-mini-link" onClick={() => setGstSource('ESTIMATED')}><Icon name="rotate" size={12} />Use estimate ({formatINR(estimated, { decimals: true })})</button>
               ) : (
                 `${(cat?.defaultGstRateBp ?? (gb ? 2000 : 1800)) / 100}% ${tax} included in the amount`
               )
@@ -484,7 +605,8 @@ function RecordPurchaseForm({ onClose, onSaved }: { onClose: () => void; onSaved
             </select>
           </Field>
           {gb ? (
-            <div className="fin-preview span-2">
+            <div className="fin-preview fp-preview span-2">
+              <span className="fp-preview-h"><Icon name="layers" size={14} />VAT breakdown</span>
               <span>Net amount</span>
               <span>{inr2(Math.max(0, (amountPaise || 0) - (gstPaise || 0)))}</span>
               <span>VAT</span>
@@ -493,7 +615,8 @@ function RecordPurchaseForm({ onClose, onSaved }: { onClose: () => void; onSaved
               <span>{itcOk && gstPaise > 0 ? 'Reclaimable on the VAT return (box 4)' : !cat?.itcEligibleDefault ? 'Not reclaimable for this category (e.g. business entertainment)' : gstPaise > 0 ? 'Not reclaimable without the supplier VAT number' : 'No VAT on this bill'}</span>
             </div>
           ) : (
-          <div className="fin-preview span-2">
+          <div className="fin-preview fp-preview span-2">
+            <span className="fp-preview-h"><Icon name="layers" size={14} />GST breakdown · {supply === 'INTRA' ? 'intra-state' : 'inter-state'}</span>
             <span>Taxable value</span>
             <span>{inr2(Math.max(0, (amountPaise || 0) - (gstPaise || 0)))}</span>
             {supply === 'INTRA' ? (
@@ -515,7 +638,7 @@ function RecordPurchaseForm({ onClose, onSaved }: { onClose: () => void; onSaved
             <input id="pur-notes" className="input" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Optional — shown as the voucher narration" />
           </Field>
           {lowConfidence && (
-            <div className="span-2">
+            <div className="span-2 fp-confirm">
               <label className="radio">
                 <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
                 <span className="dot" style={{ borderRadius: 3 }} />
@@ -544,24 +667,22 @@ function Gstr3bTab() {
   const r = (p: number) => inr2(p);
   return (
     <div className="stack" style={{ gap: 14 }} data-screen-label="GSTR-3B summary">
-      <div className="fin-toolbar">
+      <div className="fin-toolbar hrf-toolbar">
         <MonthSelect value={month} onChange={setMonth} label="Return period" />
         <span className="spacer" />
-        <button className="btn btn-secondary" onClick={() => csv.mutate(undefined)}>Download CSV</button>
-        <button className="btn btn-primary" disabled={file.isPending} onClick={() => file.mutate(undefined)}>{file.isPending ? 'Saving…' : 'Save to Filing cabinet'}</button>
+        <button className="btn btn-secondary fp-tbtn" onClick={() => csv.mutate(undefined)}><Icon name="download" size={15} />Download CSV</button>
+        <button className="btn btn-primary fp-tbtn" disabled={file.isPending} onClick={() => file.mutate(undefined)}><Icon name="archive" size={15} />{file.isPending ? 'Saving…' : 'Save to Filing cabinet'}</button>
       </div>
       {!s ? (
         q.error ? <ErrorBlock error={q.error} retry={() => void q.refetch()} /> : <Loading />
       ) : (
         <>
-          <Kpis
-            items={[
-              { label: 'Output tax', value: formatINRKpi(s.outward.igstPaise + s.outward.cgstPaise + s.outward.sgstPaise), sub: `${s.outward.invoices} invoices${s.outward.creditNotes ? ` · ${s.outward.creditNotes} credit notes` : ''}` },
-              { label: 'Input tax credit', value: formatINRKpi(s.itc.totalPaise), sub: `${s.itc.bills} bills` },
-              { label: 'Net GST payable', value: formatINRKpi(s.payable.totalPaise), sub: `in cash · ${s.monthLabel}` },
-            ]}
-          />
-          <div style={{ overflowX: 'auto' }}>
+          <div className="fp-stats">
+            <StatCard tone="blue" icon="trendingUp" label="Output tax" value={formatINRKpi(s.outward.igstPaise + s.outward.cgstPaise + s.outward.sgstPaise)} sub={`${s.outward.invoices} invoices${s.outward.creditNotes ? ` · ${s.outward.creditNotes} credit notes` : ''}`} />
+            <StatCard tone="green" icon="checkCircle" label="Input tax credit" value={formatINRKpi(s.itc.totalPaise)} sub={`${s.itc.bills} bills`} />
+            <StatCard tone={s.payable.totalPaise > 0 ? 'amber' : 'green'} icon="wallet" label="Net GST payable" value={formatINRKpi(s.payable.totalPaise)} sub={`in cash · ${s.monthLabel}`} />
+          </div>
+          <div className="rc-table em-table hrf-table fp-return">
             <table className="table">
               <thead>
                 <tr>
@@ -575,61 +696,63 @@ function Gstr3bTab() {
               </thead>
               <tbody>
                 <tr>
-                  <td>3.1(a)</td>
-                  <td>Outward taxable supplies</td>
-                  <td className="num">{r(s.outward.taxablePaise)}</td>
-                  <td className="num">{r(s.outward.igstPaise)}</td>
-                  <td className="num">{r(s.outward.cgstPaise)}</td>
-                  <td className="num">{r(s.outward.sgstPaise)}</td>
+                  <td><span className="em-code">3.1(a)</span></td>
+                  <td className="fp-desc">Outward taxable supplies</td>
+                  <td className="num hrf-money">{r(s.outward.taxablePaise)}</td>
+                  <td className="num hrf-money">{r(s.outward.igstPaise)}</td>
+                  <td className="num hrf-money">{r(s.outward.cgstPaise)}</td>
+                  <td className="num hrf-money">{r(s.outward.sgstPaise)}</td>
                 </tr>
                 <tr>
-                  <td>4(A)(5)</td>
-                  <td>All other ITC</td>
-                  <td className="num">—</td>
-                  <td className="num">{r(s.itc.igstPaise)}</td>
-                  <td className="num">{r(s.itc.cgstPaise)}</td>
-                  <td className="num">{r(s.itc.sgstPaise)}</td>
+                  <td><span className="em-code">4(A)(5)</span></td>
+                  <td className="fp-desc">All other ITC</td>
+                  <td className="num fin-muted">—</td>
+                  <td className="num hrf-money hrf-cr">{r(s.itc.igstPaise)}</td>
+                  <td className="num hrf-money hrf-cr">{r(s.itc.cgstPaise)}</td>
+                  <td className="num hrf-money hrf-cr">{r(s.itc.sgstPaise)}</td>
                 </tr>
                 <tr className="fin-dim">
-                  <td>4(D)(2)</td>
-                  <td>Ineligible ITC — Sec 17(5) (not claimed)</td>
+                  <td><span className="em-code">4(D)(2)</span></td>
+                  <td className="fp-desc">Ineligible ITC — Sec 17(5) (not claimed)</td>
                   <td className="num">—</td>
-                  <td className="num" colSpan={3}>{r(s.ineligibleItcPaise)}</td>
+                  <td className="num hrf-money" colSpan={3}>{r(s.ineligibleItcPaise)}</td>
                 </tr>
-                <tr>
+                <tr className="hrf-total">
                   <td>6.1</td>
-                  <td><strong>Net tax payable in cash</strong></td>
+                  <td>Net tax payable in cash</td>
                   <td className="num">—</td>
-                  <td className="num"><strong>{r(s.payable.igstPaise)}</strong></td>
-                  <td className="num"><strong>{r(s.payable.cgstPaise)}</strong></td>
-                  <td className="num"><strong>{r(s.payable.sgstPaise)}</strong></td>
+                  <td className="num">{r(s.payable.igstPaise)}</td>
+                  <td className="num">{r(s.payable.cgstPaise)}</td>
+                  <td className="num">{r(s.payable.sgstPaise)}</td>
                 </tr>
                 <tr className="fin-dim">
-                  <td>—</td>
-                  <td>ITC carried forward</td>
+                  <td><span className="em-code">—</span></td>
+                  <td className="fp-desc">ITC carried forward</td>
                   <td className="num">—</td>
-                  <td className="num">{r(s.carryForward.igstPaise)}</td>
-                  <td className="num">{r(s.carryForward.cgstPaise)}</td>
-                  <td className="num">{r(s.carryForward.sgstPaise)}</td>
+                  <td className="num hrf-money">{r(s.carryForward.igstPaise)}</td>
+                  <td className="num hrf-money">{r(s.carryForward.cgstPaise)}</td>
+                  <td className="num hrf-money">{r(s.carryForward.sgstPaise)}</td>
                 </tr>
               </tbody>
             </table>
           </div>
-          <Section title="ITC utilisation">
+          <Panel icon="gitBranch" title="ITC utilisation" count={s.utilisation.length}>
             {s.utilisation.length ? (
-              <div className="fin-timeline">
+              <div className="fp-flow">
                 {s.utilisation.map((u, i) => (
-                  <div key={i}>
-                    <span>{u.from} credit → {u.to}</span>
-                    {inr2(u.amountPaise)}
+                  <div key={i} className="fp-flow-row">
+                    <span className="fp-tax-chip">{u.from}</span>
+                    <span className="fp-flow-arrow" aria-hidden="true"><Icon name="arrowRight" size={14} /></span>
+                    <span className="fp-tax-chip to">{u.to}</span>
+                    <span className="fp-flow-amt hrf-money">{inr2(u.amountPaise)}</span>
                   </div>
                 ))}
               </div>
             ) : (
-              <div className="fin-muted fin-small">No credit used this period.</div>
+              <div className="fp-none">No credit used this period.</div>
             )}
-            <div className="fin-muted fin-small">Order: IGST credit → IGST, CGST, SGST; CGST credit → CGST, IGST; SGST credit → SGST, IGST. CGST and SGST credits never cross.</div>
-          </Section>
+            <div className="rc-note fp-note"><Icon name="listChecks" size={15} />Order: IGST credit → IGST, CGST, SGST; CGST credit → CGST, IGST; SGST credit → SGST, IGST. CGST and SGST credits never cross.</div>
+          </Panel>
         </>
       )}
     </div>
@@ -657,28 +780,26 @@ function VatReturnTab() {
   const wholeBoxes = new Set(['box6', 'box7', 'box8', 'box9']);
   return (
     <div className="stack" style={{ gap: 14 }} data-screen-label="VAT return">
-      <div className="fin-toolbar">
+      <div className="fin-toolbar hrf-toolbar">
         <select className="input" aria-label="VAT quarter" value={current} onChange={(e) => setPeriod(e.target.value)} style={{ width: 'auto' }}>
           {options.map((m) => (
             <option key={m} value={m}>Quarter ending {finMonthLabel(m)}</option>
           ))}
         </select>
         <span className="spacer" />
-        <button className="btn btn-secondary" disabled={!current} onClick={() => csv.mutate(undefined)}>Download CSV</button>
-        <button className="btn btn-primary" disabled={file.isPending || !current} onClick={() => file.mutate(undefined)}>{file.isPending ? 'Saving…' : 'Save to Filing cabinet'}</button>
+        <button className="btn btn-secondary fp-tbtn" disabled={!current} onClick={() => csv.mutate(undefined)}><Icon name="download" size={15} />Download CSV</button>
+        <button className="btn btn-primary fp-tbtn" disabled={file.isPending || !current} onClick={() => file.mutate(undefined)}><Icon name="archive" size={15} />{file.isPending ? 'Saving…' : 'Save to Filing cabinet'}</button>
       </div>
       {!s ? (
         q.error ? <ErrorBlock error={q.error} retry={() => void q.refetch()} /> : <Loading />
       ) : (
         <>
-          <Kpis
-            items={[
-              { label: 'VAT on sales (box 1)', value: formatINRKpi(s.boxes.box1), sub: `${s.invoices} invoices${s.creditNotes ? ` · ${s.creditNotes} credit notes` : ''}` },
-              { label: 'VAT reclaimed (box 4)', value: formatINRKpi(s.boxes.box4), sub: `${s.bills} bills` },
-              { label: s.netPence >= 0 ? 'Net VAT to pay (box 5)' : 'VAT repayment due (box 5)', value: formatINRKpi(s.boxes.box5), sub: `${s.periodLabel} · due ${formatDate(s.dueDate)}` },
-            ]}
-          />
-          <div style={{ overflowX: 'auto' }}>
+          <div className="fp-stats">
+            <StatCard tone="blue" icon="trendingUp" label="VAT on sales (box 1)" value={formatINRKpi(s.boxes.box1)} sub={`${s.invoices} invoices${s.creditNotes ? ` · ${s.creditNotes} credit notes` : ''}`} />
+            <StatCard tone="green" icon="checkCircle" label="VAT reclaimed (box 4)" value={formatINRKpi(s.boxes.box4)} sub={`${s.bills} bills`} />
+            <StatCard tone={s.netPence >= 0 ? 'amber' : 'violet'} icon="wallet" label={s.netPence >= 0 ? 'Net VAT to pay (box 5)' : 'VAT repayment due (box 5)'} value={formatINRKpi(s.boxes.box5)} sub={`${s.periodLabel} · due ${formatDate(s.dueDate)}`} />
+          </div>
+          <div className="rc-table em-table hrf-table fp-return">
             <table className="table">
               <thead>
                 <tr>
@@ -689,17 +810,17 @@ function VatReturnTab() {
               </thead>
               <tbody>
                 {(Object.keys(UK_VAT_BOX_LABELS) as (keyof UkVatBoxes)[]).map((k) => (
-                  <tr key={k} className={['box2', 'box8', 'box9'].includes(k) ? 'fin-dim' : undefined}>
-                    <td>{k.slice(3)}</td>
-                    <td>{k === 'box5' ? <strong>{UK_VAT_BOX_LABELS[k]}</strong> : UK_VAT_BOX_LABELS[k]}</td>
-                    <td className="num">{wholeBoxes.has(k) ? formatINR(s.boxes[k]) : inr2(s.boxes[k])}</td>
+                  <tr key={k} className={k === 'box5' ? 'hrf-total' : ['box2', 'box8', 'box9'].includes(k) ? 'fin-dim' : undefined}>
+                    <td>{k === 'box5' ? k.slice(3) : <span className="fp-box tnum">{k.slice(3)}</span>}</td>
+                    <td className="fp-desc">{UK_VAT_BOX_LABELS[k]}</td>
+                    <td className="num hrf-money">{wholeBoxes.has(k) ? formatINR(s.boxes[k]) : inr2(s.boxes[k])}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-          {s.nonReclaimablePence > 0 && <div className="fin-muted fin-small">VAT not reclaimed (business entertainment or no supplier VAT number): {inr2(s.nonReclaimablePence)}</div>}
-          <div className="fin-muted fin-small">Boxes 6–9 are whole pounds. Boxes 2, 8 and 9 apply only to Northern Ireland goods movements with the EU. Submit the return through Making Tax Digital compatible software.</div>
+          {s.nonReclaimablePence > 0 && <div className="rc-note fp-note warn"><Icon name="alert" size={15} />VAT not reclaimed (business entertainment or no supplier VAT number): <b className="tnum">{inr2(s.nonReclaimablePence)}</b></div>}
+          <div className="rc-note fp-note"><Icon name="listChecks" size={15} />Boxes 6–9 are whole pounds. Boxes 2, 8 and 9 apply only to Northern Ireland goods movements with the EU. Submit the return through Making Tax Digital compatible software.</div>
         </>
       )}
     </div>
@@ -747,39 +868,54 @@ function MastersTab() {
   ];
   const vCols: Column<FinVendorRow>[] = gb
     ? [
-        { key: 'name', header: 'Supplier', render: (v) => v.name },
-        { key: 'gstin', header: 'VAT number', render: (v) => (v.gstin ? formatUkVatNumber(v.gstin) : <span className="fin-muted">Not VAT registered</span>) },
-        { key: 'email', header: 'Email', render: (v) => v.email ?? '—' },
-        { key: 'bills', header: 'Bills', num: true, render: (v) => v.bills },
-        { key: 'spend', header: 'Spend', num: true, render: (v) => formatINR(v.spendPaise) },
+        { key: 'name', header: 'Supplier', render: (v) => <NameTile name={v.name} sub={v.email ?? undefined} /> },
+        { key: 'gstin', header: 'VAT number', render: (v) => (v.gstin ? <span className="em-code">{formatUkVatNumber(v.gstin)}</span> : <span className="em-status s-exited"><i aria-hidden="true" />Not VAT registered</span>) },
+        { key: 'email', header: 'Email', render: (v) => (v.email ? <span className="fp-mail">{v.email}</span> : <span className="fin-muted">—</span>) },
+        { key: 'bills', header: 'Bills', num: true, render: (v) => <span className="fp-count tnum">{v.bills}</span> },
+        { key: 'spend', header: 'Spend', num: true, render: (v) => <span className="hrf-money fp-amt">{formatINR(v.spendPaise)}</span> },
       ]
     : [
-    { key: 'name', header: 'Vendor', render: (v) => v.name },
-    { key: 'gstin', header: 'GSTIN', render: (v) => v.gstin ?? <span className="fin-muted">Unregistered</span> },
-    { key: 'state', header: 'State', render: (v) => (v.stateCode ? FIN_GST_STATES[v.stateCode] ?? v.stateCode : '—') },
-    { key: 'email', header: 'Email', render: (v) => v.email ?? '—' },
-    { key: 'bills', header: 'Bills', num: true, render: (v) => v.bills },
-    { key: 'spend', header: 'Spend', num: true, render: (v) => formatINR(v.spendPaise) },
+    { key: 'name', header: 'Vendor', render: (v) => <NameTile name={v.name} sub={v.pan ? `PAN ${v.pan}` : undefined} /> },
+    { key: 'gstin', header: 'GSTIN', render: (v) => (v.gstin ? <span className="em-code">{v.gstin}</span> : <span className="em-status s-exited"><i aria-hidden="true" />Unregistered</span>) },
+    { key: 'state', header: 'State', render: (v) => (v.stateCode ? <span className="fp-state"><Icon name="mapPin" size={13} />{FIN_GST_STATES[v.stateCode] ?? v.stateCode}</span> : <span className="fin-muted">—</span>) },
+    { key: 'email', header: 'Email', render: (v) => (v.email ? <span className="fp-mail">{v.email}</span> : <span className="fin-muted">—</span>) },
+    { key: 'bills', header: 'Bills', num: true, render: (v) => <span className="fp-count tnum">{v.bills}</span> },
+    { key: 'spend', header: 'Spend', num: true, render: (v) => <span className="hrf-money fp-amt">{formatINR(v.spendPaise)}</span> },
   ];
   const cCols: Column<PurchaseCategoryRow>[] = [
-    { key: 'name', header: 'Category', render: (c) => <span className={c.isActive ? undefined : 'fin-strike'}>{c.name}</span> },
-    { key: 'ledger', header: 'Ledger', render: (c) => c.accountName },
-    { key: 'rate', header: gb ? 'VAT' : 'GST', num: true, render: (c) => `${c.defaultGstRateBp / 100}%` },
-    { key: 'itc', header: gb ? 'Reclaim' : 'ITC', render: (c) => (c.itcEligibleDefault ? <Tag tone="outline">{gb ? 'Reclaimable' : 'Eligible'}</Tag> : <Tag tone="danger">{gb ? 'Not reclaimable' : 'Blocked'}</Tag>) },
-    { key: 'asset', header: 'Asset', render: (c) => (c.createsAsset ? 'Yes' : '—') },
-    { key: 'bills', header: 'Bills', num: true, render: (c) => c.bills },
+    { key: 'name', header: 'Category', render: (c) => <span className={`fp-catname${c.isActive ? '' : ' off'}`}><CatChip name={c.name} />{!c.isActive && <span className="em-status s-exited"><i aria-hidden="true" />Inactive</span>}</span> },
+    { key: 'ledger', header: 'Ledger', render: (c) => <span className="hrf-acct">{c.accountName}</span> },
+    { key: 'rate', header: gb ? 'VAT' : 'GST', num: true, render: (c) => <span className="fp-rate tnum">{c.defaultGstRateBp / 100}%</span> },
+    { key: 'itc', header: gb ? 'Reclaim' : 'ITC', render: (c) => (c.itcEligibleDefault ? <span className="em-status s-active"><i aria-hidden="true" />{gb ? 'Reclaimable' : 'Eligible'}</span> : <span className="em-status s-deleted"><i aria-hidden="true" />{gb ? 'Not reclaimable' : 'Blocked'}</span>) },
+    { key: 'asset', header: 'Asset', render: (c) => (c.createsAsset ? <span className="em-status s-intern"><i aria-hidden="true" />Creates asset</span> : <span className="fin-muted">—</span>) },
+    { key: 'bills', header: 'Bills', num: true, render: (c) => <span className="fp-count tnum">{c.bills}</span> },
   ];
   return (
-    <div className="stack" style={{ gap: 22 }}>
-      <Section title={gb ? 'Suppliers' : 'Vendors'} actions={<button className="btn btn-secondary btn-sm" onClick={() => setVendor('new')}>{gb ? 'Add supplier' : 'Add vendor'}</button>}>
-        {vendors.error ? <ErrorBlock error={vendors.error} /> : <DataTable columns={vCols} rows={vendors.data} rowKey={(v) => v.id} onRowClick={setVendor} loading={vendors.isLoading} empty="No vendors yet — they are added when you record a purchase." />}
-      </Section>
-      <Section title="Purchase categories" actions={<button className="btn btn-secondary btn-sm" onClick={() => setCategory('new')}>Add category</button>}>
-        {categories.error ? <ErrorBlock error={categories.error} /> : <DataTable columns={cCols} rows={categories.data} rowKey={(c) => c.id} onRowClick={setCategory} loading={categories.isLoading} />}
-      </Section>
+    <div className="stack" style={{ gap: 18 }}>
+      <Panel icon="building" title={gb ? 'Suppliers' : 'Vendors'} count={vendors.data?.length} actions={<button className="btn btn-primary btn-sm fp-tbtn" onClick={() => setVendor('new')}><Icon name="plus" size={14} />{gb ? 'Add supplier' : 'Add vendor'}</button>}>
+        {vendors.error ? (
+          <ErrorBlock error={vendors.error} />
+        ) : vendors.data && vendors.data.length === 0 ? (
+          <RcEmpty icon="building" title={gb ? 'No suppliers yet' : 'No vendors yet'}>They are added when you record a purchase.</RcEmpty>
+        ) : (
+          <div className="rc-table em-table hrf-table fp-table">
+            <DataTable columns={vCols} rows={vendors.data} rowKey={(v) => v.id} onRowClick={setVendor} loading={vendors.isLoading} mobileCards empty="No vendors yet — they are added when you record a purchase." />
+          </div>
+        )}
+      </Panel>
+      <Panel icon="tag" title="Purchase categories" count={categories.data?.length} actions={<button className="btn btn-primary btn-sm fp-tbtn" onClick={() => setCategory('new')}><Icon name="plus" size={14} />Add category</button>}>
+        {categories.error ? (
+          <ErrorBlock error={categories.error} />
+        ) : (
+          <div className="rc-table em-table hrf-table fp-table">
+            <DataTable columns={cCols} rows={categories.data} rowKey={(c) => c.id} onRowClick={setCategory} loading={categories.isLoading} mobileCards />
+          </div>
+        )}
+      </Panel>
       {vendor && (
         <FormModal
-          title={vendor === 'new' ? 'Add vendor' : `Edit ${vendor.name}`}
+          className={DLG}
+          title={<RcDlgTitle icon="building" sub={gb ? 'VAT number is needed to reclaim input VAT' : 'GSTIN is needed to claim input tax credit'}>{vendor === 'new' ? 'Add vendor' : `Edit ${vendor.name}`}</RcDlgTitle>}
           fields={vendorFields}
           submitLabel="Save"
           initial={vendor === 'new' ? {} : { name: vendor.name, gstin: vendor.gstin ?? '', pan: vendor.pan ?? '', stateCode: vendor.stateCode ?? '', email: vendor.email ?? '' }}
@@ -797,7 +933,8 @@ function MastersTab() {
       )}
       {category && (
         <FormModal
-          title={category === 'new' ? 'Add purchase category' : `Edit ${category.name}`}
+          className={DLG}
+          title={<RcDlgTitle icon="tag" sub="Expense ledger, default tax rate and credit rules for bills in this category">{category === 'new' ? 'Add purchase category' : `Edit ${category.name}`}</RcDlgTitle>}
           fields={categoryFields}
           submitLabel="Save"
           initial={

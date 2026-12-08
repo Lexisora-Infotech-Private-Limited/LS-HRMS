@@ -3,7 +3,10 @@ import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import type { ReviewItem } from '@lexisora/shared';
-import { ErrorBlock, Loading, PageHeader, Pills, Seg, Tag, toneFor } from '@/components/ui';
+import { ErrorBlock, Loading, Tag, toneFor } from '@/components/ui';
+import { Icon, type IconName } from '@/components/icons';
+import { HealthPill, Person, SectionHead, type Health } from '@/components/premium';
+import { RcFigure, RcHero, RcSeg, type RcTone } from '@/modules/people/recruit-ui';
 import { Pager } from '@/components/table';
 import { fileUrl, post } from '@/lib/api';
 import { useCan } from '@/lib/auth';
@@ -42,57 +45,107 @@ export default function ApprovalsPage() {
   }, [data, level]);
 
   const corrections = data?.counts.corrections ?? regs.data?.length ?? 0;
-  const tabs = [
-    ...(canTs && data?.canL1 !== false ? [{ value: '1' as Level, label: `Level 1 · Project Lead · ${data?.counts.l1 ?? 0}` }] : []),
-    ...(canTs && data?.canL2 !== false ? [{ value: '2' as Level, label: `Level 2 · Reporting Manager · ${data?.counts.l2 ?? 0}` }] : []),
-    ...(canCorr ? [{ value: 'c' as Level, label: `Attendance corrections · ${corrections}` }] : []),
+  const tabs: { value: Level; label: string; icon: IconName; tone: RcTone; count: number }[] = [
+    ...(canTs && data?.canL1 !== false ? [{ value: '1' as Level, label: 'Level 1 · Project Lead', icon: 'folder' as IconName, tone: 'blue' as RcTone, count: data?.counts.l1 ?? 0 }] : []),
+    ...(canTs && data?.canL2 !== false ? [{ value: '2' as Level, label: 'Level 2 · Reporting Manager', icon: 'users' as IconName, tone: 'violet' as RcTone, count: data?.counts.l2 ?? 0 }] : []),
+    ...(canCorr ? [{ value: 'c' as Level, label: 'Attendance corrections', icon: 'calendarCheck' as IconName, tone: 'green' as RcTone, count: corrections }] : []),
   ];
+  const items = data?.items ?? [];
+  const flagged = items.reduce((s, r) => s + r.flags, 0);
 
   return (
-    <div data-screen-label="Timesheet approvals" className="stack" style={{ gap: 18 }}>
-      <PageHeader title="Timesheet approvals" sub="Level 1: Project Lead reviews task hours and screenshots. Level 2: Reporting Manager signs off before payroll." />
-      <div className="row-between" style={{ flexWrap: 'wrap', gap: 10 }}>
-        {tabs.length > 1 ? <Seg options={tabs} value={level} onChange={setLevel} /> : <span />}
-        {level !== 'c' && (
-          <Pills
-            options={[
-              { value: 'PENDING', label: 'Waiting' },
-              { value: 'APPROVED', label: 'Approved' },
-              { value: 'RETURNED', label: 'Sent back' },
-              { value: 'ALL', label: 'All' },
-            ]}
+    <div data-screen-label="Timesheet approvals" className="stack ta-page rc-page em-page hr-page" style={{ gap: 18 }}>
+      <RcHero
+        icon="checkCircle"
+        title="Timesheet approvals"
+        sub="Level 1: Project Lead reviews task hours and screenshots. Level 2: Reporting Manager signs off before payroll."
+        aside={
+          tabs.length > 0 && (
+            <div className="rc-figs" aria-label="Approval level">
+              {tabs.map((t) => (
+                <RcFigure key={t.value} value={t.count} label={t.label} icon={t.icon} tone={t.tone} on={level === t.value} onClick={() => setLevel(t.value)} />
+              ))}
+              {canTs && data && <RcFigure value={flagged} label="Items to review" icon="alert" tone="amber" />}
+            </div>
+          )
+        }
+      />
+      {level !== 'c' && (
+        <div className="rc-toolbar">
+          <RcSeg<Status>
+            label="Status"
+            options={STATUS_OPTS}
             value={status}
             onChange={(v) => { setStatus(v); setSel(null); }}
           />
-        )}
-      </div>
+          <span className="rc-count"><b className="tnum">{items.length}</b> {items.length === 1 ? 'timesheet' : 'timesheets'}</span>
+        </div>
+      )}
       {level === 'c' ? (
         <CorrectionsPanel />
       ) : (
-        <div className="time-appr">
-          <div className="stack" style={{ gap: 0 }}>
+        <div className="time-appr ta-split">
+          <div className="pcard ta-list">
+            <SectionHead icon="listChecks" title={level === '1' ? 'Project Lead queue' : 'Reporting Manager queue'} count={items.length} />
             {q.isLoading && <Loading />}
             {q.isError && <ErrorBlock error={q.error} retry={() => void q.refetch()} />}
-            {data?.items.map((r) => (
-              <button key={r.stepId} className={`time-appr-row${sel === r.stepId ? ' sel' : ''}`} onClick={() => setSel(r.stepId)}>
-                <span className="nm">{r.name}</span>
-                <Tag tone={toneFor(r.statusLabel)}>{r.statusLabel}</Tag>
-                <span style={{ fontSize: 12.5, color: 'var(--color-neutral-700)' }}>
-                  {r.week} · {r.hours} worked{r.pendingMinutes ? ` + ${hmm(r.pendingMinutes)} to review` : ''} · {r.idle} idle{r.projectName && level === '1' ? ` · ${r.projectName}` : ''}
-                </span>
-                <span style={{ fontSize: 12, color: 'var(--color-neutral-600)' }}>
-                  {r.shots} shots{r.flags ? ` · ${r.flags} to review` : ''}
-                </span>
-              </button>
-            ))}
-            {data && data.items.length === 0 && <div style={{ padding: '24px 10px', fontSize: 14, color: 'var(--color-neutral-600)' }}>Nothing waiting at this level.</div>}
+            <div className="ta-rows">
+              {items.map((r) => (
+                <button key={r.stepId} className={`ta-row${sel === r.stepId ? ' sel' : ''}`} onClick={() => setSel(r.stepId)}>
+                  <span className="ta-row-top">
+                    <Person name={r.name} sub={<span className="ta-week"><Icon name="calendar" size={12} />{r.week}</span>} size={38} />
+                    <HealthPill kind={healthOf(r.stepStatus)}>{r.statusLabel}</HealthPill>
+                  </span>
+                  <span className="ta-metrics">
+                    <span className="ta-m"><Icon name="clock" size={13} /><b className="tnum">{r.hours}</b> worked</span>
+                    <span className="ta-m"><Icon name="hourglass" size={13} /><b className="tnum">{r.idle}</b> idle</span>
+                    <span className="ta-m"><Icon name="monitor" size={13} /><b className="tnum">{r.shots}</b> shots</span>
+                    {r.projectName && level === '1' && <span className="ta-m"><Icon name="folder" size={13} />{r.projectName}</span>}
+                  </span>
+                  {(r.flags > 0 || r.pendingMinutes > 0) && (
+                    <span className="ta-flags">
+                      <Icon name="alert" size={13} />
+                      {r.flags > 0 && `${r.flags} to review`}
+                      {r.flags > 0 && r.pendingMinutes > 0 && ' · '}
+                      {r.pendingMinutes > 0 && `+${hmm(r.pendingMinutes)} waiting`}
+                    </span>
+                  )}
+                  <span className="ta-go" aria-hidden="true"><Icon name="chevronRight" size={16} /></span>
+                </button>
+              ))}
+            </div>
+            {data && items.length === 0 && (
+              <div className="ta-empty">
+                <span className="ta-empty-ic" aria-hidden="true"><Icon name="checkCircle" size={26} /></span>
+                <b>All clear</b>
+                <span>Nothing waiting at this level.</span>
+              </div>
+            )}
           </div>
-          {sel && <Detail key={sel} stepId={sel} onDone={() => setSel(null)} />}
+          {sel ? (
+            <Detail key={sel} stepId={sel} onDone={() => setSel(null)} />
+          ) : (
+            <div className="pcard ta-pick">
+              <span className="ta-pick-art" aria-hidden="true">
+                <Icon name="clock" size={30} />
+              </span>
+              <b>Pick a timesheet to review</b>
+              <span>Hours by task, screenshots, idle claims and the approve or send-back actions open here.</span>
+            </div>
+          )}
         </div>
       )}
     </div>
   );
 }
+
+const STATUS_OPTS: { value: Status; label: string; icon: IconName }[] = [
+  { value: 'PENDING', label: 'Waiting', icon: 'hourglass' },
+  { value: 'APPROVED', label: 'Approved', icon: 'checkCircle' },
+  { value: 'RETURNED', label: 'Sent back', icon: 'reply' },
+  { value: 'ALL', label: 'All', icon: 'layers' },
+];
+const healthOf = (s: string): Health => (s === 'APPROVED' ? 'good' : s === 'RETURNED' || s === 'REJECTED' ? 'bad' : s === 'PENDING' ? 'warn' : 'idle');
 
 function Detail({ stepId, onDone }: { stepId: string; onDone: () => void }) {
   const [page, setPage] = useState(1);
@@ -117,12 +170,14 @@ function Detail({ stepId, onDone }: { stepId: string; onDone: () => void }) {
     onSuccess: onDone,
   });
 
-  if (q.isLoading && !q.data) return <div className="card"><Loading /></div>;
-  if (q.isError || !q.data) return <div className="card"><ErrorBlock error={q.error} retry={() => void q.refetch()} /></div>;
+  if (q.isLoading && !q.data) return <div className="pcard"><Loading /></div>;
+  if (q.isError || !q.data) return <div className="pcard"><ErrorBlock error={q.error} retry={() => void q.refetch()} /></div>;
   const d = q.data;
   const t = d.timesheet;
   const pending = d.items.filter((i) => i.status === 'PENDING');
   const offDayWork = t.days.map((day, i) => ({ day, minutes: (t.dayTotals[i] ?? 0) + (t.pendingRow[i] ?? 0) })).filter((x) => (x.day.holiday || x.day.weeklyOff) && x.minutes > 0);
+  // Time logged on a day attendance shows as absent with no punches (or on full-day leave).
+  const mismatchDays = t.days.map((day, i) => ({ day, minutes: (t.dayTotals[i] ?? 0) + (t.pendingRow[i] ?? 0) })).filter((x) => x.day.mismatch);
 
   function doReturn() {
     if (comment.trim().length < 5) return setErr('Add a comment for the employee (at least 5 characters)');
@@ -131,17 +186,29 @@ function Detail({ stepId, onDone }: { stepId: string; onDone: () => void }) {
   }
 
   return (
-    <div className="card" style={{ gap: 14 }}>
-      <div className="row-between" style={{ flexWrap: 'wrap', gap: 10, alignItems: 'flex-start' }}>
-        <div>
-          <div className="card-kicker">{t.shortLabel}{d.step.projectName ? ` · ${d.step.projectName}` : ''}</div>
-          <div className="card-title" style={{ fontSize: 22 }}>{t.employee.name}</div>
-          <div className="card-meta">Level {d.step.level} · {d.step.approverName ?? '—'} · {t.statusLabel}</div>
-        </div>
+    <div className="pcard ta-detail" style={{ gap: 14 }}>
+      <div className="ta-detail-head">
+        <Person
+          name={t.employee.name}
+          size={48}
+          sub={
+            <>
+              {t.shortLabel}{d.step.projectName ? ` · ${d.step.projectName}` : ''}
+              <br />
+              Level {d.step.level} · {d.step.approverName ?? '—'} · {t.statusLabel}
+            </>
+          }
+        />
         {d.canAct && (
           <div className="row" style={{ alignItems: 'flex-start' }}>
-            <button className="btn btn-secondary" onClick={doReturn} disabled={sendBack.isPending || approve.isPending}>Send back</button>
-            <button className="btn btn-primary" onClick={() => approve.mutate(undefined)} disabled={approve.isPending || sendBack.isPending}>Approve</button>
+            <button className="btn btn-secondary" onClick={doReturn} disabled={sendBack.isPending || approve.isPending}>
+              <Icon name="reply" size={15} />
+              Send back
+            </button>
+            <button className="btn btn-primary" onClick={() => approve.mutate(undefined)} disabled={approve.isPending || sendBack.isPending}>
+              <Icon name="check" size={15} />
+              Approve
+            </button>
           </div>
         )}
       </div>
@@ -151,10 +218,22 @@ function Detail({ stepId, onDone }: { stepId: string; onDone: () => void }) {
           Worked on {offDayWork.map((x) => `${x.day.holiday ?? 'weekly off'} (${x.day.dow} ${x.day.label}) ${hmm(x.minutes)}`).join(', ')}. Final approval credits comp-off for these days automatically — a full or half day depending on the hours.
         </div>
       )}
-      <div className="time-kpi3">
-        <div><div className="n">{d.kpis.worked}</div>Worked{t.totals.pending > 0 ? ` · +${hmm(t.totals.pending)} to review` : ''}</div>
-        <div><div className="n">{d.kpis.idle}</div>Auto-idle</div>
-        <div><div className="n">{d.kpis.shots}</div>Screenshots</div>
+      {mismatchDays.length > 0 && (
+        <div className="note" role="alert">
+          <div className="row" style={{ gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
+            {mismatchDays.map((x) => (
+              <Tag key={x.day.date} tone="danger" title={`Attendance: ${x.day.leave && x.day.leave.fraction >= 1 ? x.day.leave.label : 'absent, no punches'} · worked ${hmm(x.day.attendanceWorkedMinutes)}`}>
+                <Icon name="alert" size={12} /> {x.day.dow} {x.day.label} · {x.day.leave && x.day.leave.fraction >= 1 ? 'on leave' : 'absent'} · {hmm(x.minutes)} logged
+              </Tag>
+            ))}
+          </div>
+          Hours are logged on {mismatchDays.length === 1 ? 'a day' : 'days'} attendance has no punches for. Check with {t.employee.name} before approving — you can still approve or send the week back.
+        </div>
+      )}
+      <div className="time-kpi3 ta-kpis">
+        <div className="k-blue"><span className="ta-kpi-ic" aria-hidden="true"><Icon name="clock" size={16} /></span><div className="n">{d.kpis.worked}</div>Worked{t.totals.pending > 0 ? ` · +${hmm(t.totals.pending)} to review` : ''}</div>
+        <div className="k-amber"><span className="ta-kpi-ic" aria-hidden="true"><Icon name="hourglass" size={16} /></span><div className="n">{d.kpis.idle}</div>Auto-idle</div>
+        <div className="k-violet"><span className="ta-kpi-ic" aria-hidden="true"><Icon name="monitor" size={16} /></span><div className="n">{d.kpis.shots}</div>Screenshots</div>
       </div>
       {t.totals.pending > 0 && (
         <div className="field-hint">Worked shows tracked and already-accepted time. The {hmm(t.totals.pending)} below waits for your decision and is added when you accept it.</div>

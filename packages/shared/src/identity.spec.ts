@@ -1,5 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { aadhaarError, formatAadhaarInput, formatPanInput, isValidAadhaar, isValidPan, panError, verhoeffDigit } from './identity';
+import { aadhaarError, formatAadhaarInput, formatPanInput, isValidAadhaar, isValidPan, maskAadhaar, maskBankAccount, maskPan, panError, verhoeffDigit } from './identity';
+
+describe('masking', () => {
+  it('shows only the last 4 characters', () => {
+    expect(maskPan('ABCPK4821K')).toBe('••••••821K');
+    expect(maskPan('821k')).toBe('••••••821K');
+    expect(maskAadhaar('2345 6789 4821')).toBe('•••• •••• 4821');
+    expect(maskAadhaar('4821')).toBe('•••• •••• 4821');
+    expect(maskBankAccount('50100234567890')).toBe('••••••7890');
+  });
+  it('is null when nothing is on file', () => {
+    expect(maskPan(null)).toBeNull();
+    expect(maskAadhaar('')).toBeNull();
+    expect(maskBankAccount(undefined)).toBeNull();
+  });
+});
 
 const validAadhaar = (base11: string) => base11 + verhoeffDigit(base11);
 

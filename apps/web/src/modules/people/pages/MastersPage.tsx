@@ -6,15 +6,18 @@ import { useAction } from '@/lib/query';
 import { FormModal, type FieldDef } from '@/components/form';
 import { opts, useLookups } from '@/components/lookups';
 import { DataTable, type Column } from '@/components/table';
-import { ConfirmDialog, ErrorBlock, PageHeader, Tabs } from '@/components/ui';
+import { ConfirmDialog, ErrorBlock } from '@/components/ui';
+import { Icon, type IconName } from '@/components/icons';
 import { peopleApi, peopleKeys, type MasterKind } from '../api';
+import { RcEmpty, RcFigure, RcHero, RcSeg, type RcTone } from '../recruit-ui';
 import '../people.css';
 
-const LABEL: Record<MasterKind, { one: string; many: string }> = {
-  departments: { one: 'department', many: 'Departments' },
-  designations: { one: 'designation', many: 'Designations' },
-  branches: { one: 'branch', many: 'Branches' },
+const LABEL: Record<MasterKind, { one: string; many: string; icon: IconName; tone: RcTone }> = {
+  departments: { one: 'department', many: 'Departments', icon: 'layers', tone: 'blue' },
+  designations: { one: 'designation', many: 'Designations', icon: 'briefcase', tone: 'violet' },
+  branches: { one: 'branch', many: 'Branches', icon: 'mapPin', tone: 'teal' },
 };
+const KINDS = Object.keys(LABEL) as MasterKind[];
 
 /** Masters (audit G8): departments, designations and branches used across the app. */
 export default function MastersPage() {
@@ -33,7 +36,16 @@ export default function MastersPage() {
 
   const rows = q.data?.[kind];
   const columns: Column<PeopleMasterRow>[] = [
-    { key: 'n', header: 'Name', render: (r) => r.name },
+    {
+      key: 'n',
+      header: 'Name',
+      render: (r) => (
+        <span className="em-person">
+          <span className={`hra-master-ic t-${LABEL[kind].tone}`} aria-hidden="true"><Icon name={LABEL[kind].icon} size={17} /></span>
+          <span className="em-person-text"><b>{r.name}</b>{kind === 'departments' && r.code && <small>{r.code}</small>}</span>
+        </span>
+      ),
+    },
     ...(kind === 'departments'
       ? [
           { key: 'c', header: 'Code', render: (r: PeopleMasterRow) => r.code ?? '—' },
@@ -47,8 +59,8 @@ export default function MastersPage() {
       header: '',
       render: (r) => (
         <span className="row" style={{ gap: 6, justifyContent: 'flex-end' }}>
-          <button className="btn btn-ghost btn-sm" onClick={() => setEditing(r)}>Edit</button>
-          <button className="btn btn-ghost btn-sm" disabled={r.employees > 0} title={r.employees > 0 ? 'Move its employees first' : undefined} onClick={() => setRemoving(r)}>Delete</button>
+          <button className="btn btn-ghost btn-sm" onClick={() => setEditing(r)}><Icon name="pen" size={14} />Edit</button>
+          <button className="btn btn-ghost btn-sm" disabled={r.employees > 0} title={r.employees > 0 ? 'Move its employees first' : undefined} onClick={() => setRemoving(r)}><Icon name="trash" size={14} />Delete</button>
         </span>
       ),
     },
@@ -69,19 +81,37 @@ export default function MastersPage() {
           ];
 
   return (
-    <div data-screen-label="Masters" className="stack" style={{ gap: 18 }}>
-      <button className="btn btn-ghost" style={{ alignSelf: 'flex-start' }} onClick={() => nav('/employees')}>← Employees</button>
-      <PageHeader
+    <div data-screen-label="Masters" className="stack rc-page em-page" style={{ gap: 18 }}>
+      <RcHero
+        icon="building"
         title="Masters"
         sub="Departments, designations and branches used in employee records, jobs, rosters and reports."
-        actions={<button className="btn btn-primary" onClick={() => setEditing('new')}>Add {LABEL[kind].one}</button>}
+        actions={
+          <>
+            <button className="btn rc-btn-ghost" onClick={() => nav('/employees')}><Icon name="arrowLeft" size={16} />Employees</button>
+            <button className="btn rc-btn-glow" onClick={() => setEditing('new')}><Icon name="plus" size={16} />Add {LABEL[kind].one}</button>
+          </>
+        }
+        aside={
+          <div className="rc-figs">
+            {KINDS.map((k) => (
+              <RcFigure key={k} value={q.data ? q.data[k].length : '—'} label={LABEL[k].many} icon={LABEL[k].icon} tone={LABEL[k].tone} on={kind === k} onClick={() => setKind(k)} />
+            ))}
+          </div>
+        }
       />
-      <Tabs<MasterKind>
-        value={kind}
-        onChange={setKind}
-        tabs={(Object.keys(LABEL) as MasterKind[]).map((k) => ({ value: k, label: `${LABEL[k].many}${q.data ? ` · ${q.data[k].length}` : ''}` }))}
-      />
-      {q.error ? <ErrorBlock error={q.error} retry={() => void q.refetch()} /> : <DataTable columns={columns} rows={rows} loading={q.isLoading} rowKey={(r) => r.id} empty={`No ${LABEL[kind].many.toLowerCase()} yet.`} />}
+      <div className="rc-toolbar">
+        <RcSeg<MasterKind> label="Master type" value={kind} onChange={setKind} options={KINDS.map((k) => ({ value: k, label: LABEL[k].many, icon: LABEL[k].icon, count: q.data?.[k].length }))} />
+      </div>
+      {q.error ? (
+        <ErrorBlock error={q.error} retry={() => void q.refetch()} />
+      ) : !q.isLoading && rows && rows.length === 0 ? (
+        <RcEmpty icon={LABEL[kind].icon} title={`No ${LABEL[kind].many.toLowerCase()} yet.`}>Add one to use it in employee records and jobs.</RcEmpty>
+      ) : (
+        <div className="rc-table em-table">
+          <DataTable columns={columns} rows={rows} loading={q.isLoading} rowKey={(r) => r.id} mobileCards empty={`No ${LABEL[kind].many.toLowerCase()} yet.`} />
+        </div>
+      )}
       {editing && (
         <FormModal
           key={kind + (editing === 'new' ? 'new' : editing.id)}

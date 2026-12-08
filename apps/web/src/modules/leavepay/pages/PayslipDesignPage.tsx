@@ -83,9 +83,12 @@ import '@fontsource/dancing-script/400.css';
 import '@fontsource/dancing-script/700.css';
 import { useAction } from '@/lib/query';
 import { FormModal, type FieldDef } from '@/components/form';
-import { ConfirmDialog, ErrorBlock, Loading, PageHeader } from '@/components/ui';
+import { ConfirmDialog, ErrorBlock, Loading } from '@/components/ui';
+import { Icon, type IconName } from '@/components/icons';
+import { RC_DLG, RcDlgTitle, RcFigure, RcHero, RcSeg } from '@/modules/people/recruit-ui';
 import { lpApi, lpKeys } from '../api';
 import '../leavepay.css';
+import '../hr-finance.css';
 
 type Row = { label: string; value: string };
 type Focus = { el: HTMLInputElement | HTMLTextAreaElement; set: (v: string) => void } | null;
@@ -800,6 +803,16 @@ function withDesignDefaults(v: PayslipTemplatesView): PayslipTemplatesView {
   return { ...v, templates: v.templates.map((t) => ({ ...t, design: payslipCanvasSchema.safeParse(t.design).data ?? t.design })) };
 }
 
+/** Panel heading in the controls column: icon tile and caption. */
+function PanelHead({ icon, children }: { icon: IconName; children: ReactNode }) {
+  return (
+    <div className="hrf-panel-head">
+      <span className="hrf-panel-ic" aria-hidden="true"><Icon name={icon} size={14} /></span>
+      <span>{children}</span>
+    </div>
+  );
+}
+
 export default function PayslipDesignPage() {
   const q = useQuery({ queryKey: lpKeys.payslipTemplate, queryFn: lpApi.payslipTemplates, select: withDesignDefaults });
   // Several saved templates: `tplId` is the one open in the editor (null = the default), `loadedId` the one whose design is on the page.
@@ -961,38 +974,52 @@ export default function PayslipDesignPage() {
   const selected = design.elements.find((e) => e.id === sel) ?? null;
   const selIndex = selected ? design.elements.findIndex((e) => e.id === selected.id) : -1;
 
+  const assignedCount = q.data!.structures.filter((st) => st.templateId).length;
   return (
-    <div data-screen-label="Payslip design" className="stack" style={{ gap: 18 }}>
-      <PageHeader
+    <div data-screen-label="Payslip design" className="stack rc-page em-page hrf-page hrf-pd" style={{ gap: 18 }}>
+      <RcHero
+        icon="palette"
         title="Payslip design"
         sub="Keep several payslip templates, design each on the page, and choose which salary structure uses which."
         actions={
           <>
-            <button className="btn btn-secondary" disabled={undoCount === 0} onClick={undo}>Undo</button>
-            <button className="btn btn-secondary" onClick={() => setConfirmPreset('CLASSIC')}>Reset to default</button>
-            <button className="btn btn-primary" disabled={!dirty || !valid || save.isPending} onClick={() => save.mutate(undefined)}>{save.isPending ? 'Saving…' : 'Save template'}</button>
+            <button className="btn rc-btn-ghost" disabled={undoCount === 0} onClick={undo}><Icon name="rotate" size={16} />Undo</button>
+            <button className="btn rc-btn-ghost" onClick={() => setConfirmPreset('CLASSIC')}><Icon name="refresh" size={16} />Reset to default</button>
+            <button className="btn rc-btn-glow" disabled={!dirty || !valid || save.isPending} onClick={() => save.mutate(undefined)}><Icon name="check" size={16} />{save.isPending ? 'Saving…' : 'Save template'}</button>
           </>
         }
+        aside={
+          <div className="rc-figs">
+            <RcFigure value={q.data!.templates.length} label="Templates" icon="layers" tone="blue" />
+            <RcFigure value={assignedCount} label="Structures linked" icon="link" tone="violet" />
+            <RcFigure value={design.elements.length} label="Items on page" icon="grid" tone="teal" />
+            <RcFigure value={<span className="hrf-fig-text">{dirty ? 'Unsaved' : 'Saved'}</span>} label={current?.name ?? 'Template'} icon={dirty ? 'alert' : 'checkCircle'} tone={dirty ? 'amber' : 'green'} />
+          </div>
+        }
       />
-      <div className="note" style={{ fontSize: 13 }}>
-        A saved design applies to payslips generated from the <b>next payroll run</b>; payslips already issued stay as they were. Names and amounts shown on the page are a sample. Only the earnings and deductions rows, and any employee value you insert, are filled in from payroll for each person.
-        {dirty && <b> · Unsaved changes</b>}
+      <div className={`hrf-note${dirty ? ' warn' : ''}`}>
+        <Icon name={dirty ? 'alert' : 'receipt'} size={16} />
+        <span>
+          A saved design applies to payslips generated from the <b>next payroll run</b>; payslips already issued stay as they were. Names and amounts shown on the page are a sample. Only the earnings and deductions rows, and any employee value you insert, are filled in from payroll for each person.
+          {dirty && <b className="hrf-dirty"> · Unsaved changes</b>}
+        </span>
       </div>
 
       <div className="pd-layout">
-        <div className="stack pd-controls" style={{ gap: 20 }}>
-          <section className="stack" style={{ gap: 8 }}>
-            <div className="kicker">Templates</div>
+        <div className="stack pd-controls hrf-pd-controls" style={{ gap: 14 }}>
+          <section className="stack hrf-panel" style={{ gap: 8 }}>
+            <PanelHead icon="layers">Templates</PanelHead>
             {q.data!.templates.map((t) => {
               const users = q.data!.structures.filter((st) => st.templateId === t.id).map((st) => st.name);
               return (
-                <button key={t.id} type="button" className={`btn btn-sm ${t.id === current?.id ? 'btn-primary' : 'btn-secondary'}`} style={{ justifyContent: 'space-between', height: 'auto', padding: '6px 10px', textAlign: 'left' }} onClick={() => pickTemplate(t.id)}>
-                  <span>{t.name}</span>
-                  <span style={{ fontSize: 11, opacity: 0.85 }}>{t.isDefault ? 'Default' : users.length ? `${users.length} structure${users.length === 1 ? '' : 's'}` : ''}</span>
+                <button key={t.id} type="button" className={`hrf-tpl${t.id === current?.id ? ' on' : ''}`} aria-pressed={t.id === current?.id} onClick={() => pickTemplate(t.id)}>
+                  <span className="hrf-tpl-ic" aria-hidden="true"><Icon name="receipt" size={15} /></span>
+                  <span className="hrf-tpl-name">{t.name}</span>
+                  <span className={`hrf-tpl-meta${t.isDefault ? ' def' : ''}`}>{t.isDefault ? 'Default' : users.length ? `${users.length} structure${users.length === 1 ? '' : 's'}` : ''}</span>
                 </button>
               );
             })}
-            <button type="button" className="btn btn-ghost btn-sm" style={{ alignSelf: 'flex-start' }} onClick={() => setCreating(true)}>+ New template</button>
+            <button type="button" className="hrf-tpl-new" onClick={() => setCreating(true)}><Icon name="plus" size={14} />New template</button>
             <Field label="Template name">
               <input className="input" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} aria-label="Template name" />
             </Field>
@@ -1000,7 +1027,7 @@ export default function PayslipDesignPage() {
               {current && !current.isDefault && <button className="btn btn-secondary btn-sm" disabled={makeDefault.isPending || dirty} title={dirty ? 'Save your changes first' : undefined} onClick={() => makeDefault.mutate(undefined)}>Set as default</button>}
               {current && <button className="btn btn-ghost btn-sm" disabled={current.isDefault} title={current.isDefault ? 'The default template can’t be deleted. Make another template the default first.' : undefined} onClick={() => setDeleting(true)}>Delete</button>}
             </div>
-            <div className="faint" style={{ fontSize: 12 }}>
+            <div className="faint hrf-hint">
               {current?.isDefault ? 'The default is used for every salary structure that has no layout of its own, so it can’t be deleted: make another template the default first. ' : ''}
               {(() => {
                 const users = q.data!.structures.filter((st) => st.templateId === current?.id).map((st) => st.name);
@@ -1010,18 +1037,18 @@ export default function PayslipDesignPage() {
             </div>
           </section>
 
-          <section className="stack" style={{ gap: 8 }}>
-            <div className="kicker">Add to the page</div>
-            <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-              {ELEMENT_TYPES.map((t) => <button key={t} className="btn btn-secondary btn-sm" onClick={() => add(t)}>+ {ADD_LABELS[t]}</button>)}
+          <section className="stack hrf-panel" style={{ gap: 8 }}>
+            <PanelHead icon="plus">Add to the page</PanelHead>
+            <div className="hrf-adds">
+              {ELEMENT_TYPES.map((t) => <button key={t} className="hrf-add" onClick={() => add(t)}>+ {ADD_LABELS[t]}</button>)}
             </div>
-            <div className="faint" style={{ fontSize: 12 }}>Drag an item on the page to move it, and drag its corner square to resize it. Double-click text to type on it. Arrow keys nudge (Shift = 10), Delete removes, Ctrl+D duplicates.</div>
+            <div className="faint hrf-hint">Drag an item on the page to move it, and drag its corner square to resize it. Double-click text to type on it. Arrow keys nudge (Shift = 10), Delete removes, Ctrl+D duplicates.</div>
           </section>
 
-          <section className="stack" style={{ gap: 8 }}>
-            <div className="kicker">Selected: {selected ? PAYSLIP_ELEMENT_LABELS[selected.type] : 'nothing'}</div>
+          <section className="stack hrf-panel" style={{ gap: 8 }}>
+            <PanelHead icon="pen">Selected: {selected ? PAYSLIP_ELEMENT_LABELS[selected.type] : 'nothing'}</PanelHead>
             {selected ? (
-              <div style={{ border: '1px solid var(--color-accent)', borderRadius: 6, padding: 12 }}>
+              <div className="hrf-props">
                 <Properties e={selected} set={(p) => patchTyped(selected.id, p)} focus={focus} components={q.data!.components} />
                 <div className="row" style={{ gap: 6, marginTop: 12, flexWrap: 'wrap' }}>
                   <button className="btn btn-ghost btn-sm" disabled={selIndex === design.elements.length - 1} onClick={() => reorder(selected.id, 'top')}>Bring to front</button>
@@ -1031,12 +1058,12 @@ export default function PayslipDesignPage() {
                 </div>
               </div>
             ) : (
-              <div className="faint" style={{ fontSize: 13, padding: 12, border: '1px dashed var(--color-divider)', borderRadius: 6 }}>Click an item on the page, or in the list below, to change its text, font, colour, size and position.</div>
+              <div className="faint hrf-dashed">Click an item on the page, or in the list below, to change its text, font, colour, size and position.</div>
             )}
           </section>
 
-          <section className="stack" style={{ gap: 8 }}>
-            <div className="kicker">Font for everything</div>
+          <section className="stack hrf-panel" style={{ gap: 8 }}>
+            <PanelHead icon="fileText">Font for everything</PanelHead>
             <select
               className="input"
               aria-label="Font for everything"
@@ -1050,11 +1077,11 @@ export default function PayslipDesignPage() {
               <option value="">{usedFonts.size > 1 ? 'Mixed fonts · pick one for the whole template…' : 'Use one font on this whole template…'}</option>
               {PAYSLIP_FONTS.map((f) => <option key={f} value={f}>{PAYSLIP_FONT_LABELS[f]}</option>)}
             </select>
-            <div className="faint" style={{ fontSize: 12 }}>Changes the font of every text, details row, table row and table heading. Sizes, bold, italic and colours stay as they are. You can Undo.</div>
+            <div className="faint hrf-hint">Changes the font of every text, details row, table row and table heading. Sizes, bold, italic and colours stay as they are. You can Undo.</div>
           </section>
 
-          <section className="stack" style={{ gap: 8 }}>
-            <div className="kicker">Logo and colour</div>
+          <section className="stack hrf-panel" style={{ gap: 8 }}>
+            <PanelHead icon="palette">Logo and colour</PanelHead>
             <div className="field">
               <label htmlFor="pd-logo">Logo</label>
               <select id="pd-logo" className="input" value={design.logoMode} onChange={(e) => setDesign((d) => ({ ...d!, logoMode: e.target.value as PayslipCanvas['logoMode'] }))}>
@@ -1071,13 +1098,13 @@ export default function PayslipDesignPage() {
               </div>
             )}
             {logoError && <div className="field-error">{logoError}</div>}
-            <div className="faint" style={{ fontSize: 12 }}>The logo appears where you place a Logo item on the page.</div>
+            <div className="faint hrf-hint">The logo appears where you place a Logo item on the page.</div>
           </section>
 
-          <section className="stack" style={{ gap: 6 }}>
-            <div className="kicker">On the page, back to front</div>
+          <section className="stack hrf-panel" style={{ gap: 6 }}>
+            <PanelHead icon="listChecks">On the page, back to front</PanelHead>
             {design.elements.map((e, i) => (
-              <div key={e.id} className="row" style={{ gap: 6, alignItems: 'center', border: `1px solid ${sel === e.id ? 'var(--color-accent)' : 'var(--color-divider)'}`, borderRadius: 6, padding: '2px 6px' }}>
+              <div key={e.id} className={`row hrf-layer${sel === e.id ? ' on' : ''}`}>
                 <button type="button" className="btn btn-ghost btn-sm" style={{ flex: 1, justifyContent: 'flex-start', textAlign: 'left', height: 'auto', padding: '4px 6px' }} onClick={() => setSel(e.id)}>
                   <span style={{ fontWeight: 600 }}>{PAYSLIP_ELEMENT_LABELS[e.type].split(' /')[0]}</span>
                   <span className="faint" style={{ marginLeft: 8, fontSize: 12 }}>{summary(e)}</span>
@@ -1087,17 +1114,19 @@ export default function PayslipDesignPage() {
                 <button type="button" className="btn btn-ghost btn-sm" aria-label="Delete item" onClick={() => remove(e.id)}>✕</button>
               </div>
             ))}
-            {design.elements.length === 0 && <div className="faint" style={{ fontSize: 13 }}>The page is empty. Use “Add to the page” above.</div>}
+            {design.elements.length === 0 && <div className="faint hrf-dashed">The page is empty. Use “Add to the page” above.</div>}
           </section>
 
           {problems.map((p) => <div key={p} className="field-error">{p}</div>)}
         </div>
 
-        <div className="stack pd-page-col" style={{ gap: 8 }}>
-          <div className="row" style={{ gap: 8, alignItems: 'center' }}>
-            <div className="kicker" style={{ flex: 1 }}>{tab === 'design' ? 'Page (A4) · sample data' : 'PDF check · how the real payslip will print'}</div>
-            <button className={`btn btn-sm ${tab === 'design' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setTab('design')}>Design</button>
-            <button className={`btn btn-sm ${tab === 'pdf' ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setTab('pdf')}>PDF check</button>
+        <div className="stack pd-page-col hrf-pd-col" style={{ gap: 10 }}>
+          <div className="hrf-pd-bar">
+            <div className="hrf-pd-cap">
+              <Icon name={tab === 'design' ? 'grid' : 'fileText'} size={15} />
+              {tab === 'design' ? 'Page (A4) · sample data' : 'PDF check · how the real payslip will print'}
+            </div>
+            <RcSeg<'design' | 'pdf'> label="Payslip view" value={tab} onChange={setTab} options={[{ value: 'design', label: 'Design', icon: 'pen' }, { value: 'pdf', label: 'PDF check', icon: 'eye' }]} />
           </div>
           {tab === 'design' ? (
             <div className="pd-stage">
@@ -1121,7 +1150,7 @@ export default function PayslipDesignPage() {
           ) : url && previewable ? (
             <iframe title="Payslip PDF check" src={`${url}#toolbar=0&navpanes=0&view=FitH`} style={{ width: '100%', height: 'min(86vh, 900px)', border: '1px solid var(--color-divider)', borderRadius: 6, background: '#fff' }} />
           ) : (
-            <div className="faint" style={{ fontSize: 13, padding: 24, border: '1px dashed var(--color-divider)', borderRadius: 6 }}>{problems.length ? 'Fix the issues on the left to see the PDF.' : 'Preparing the PDF…'}</div>
+            <div className="faint hrf-dashed" style={{ padding: 24 }}>{problems.length ? 'Fix the issues on the left to see the PDF.' : 'Preparing the PDF…'}</div>
           )}
           {tab === 'pdf' && preview.error && <div className="field-error">The PDF could not be generated: {(preview.error as Error).message}</div>}
         </div>
@@ -1164,7 +1193,8 @@ export default function PayslipDesignPage() {
       )}
       {creating && (
         <FormModal
-          title="New payslip template"
+          title={<RcDlgTitle icon="receipt" sub="Copy this template or start from a ready-made layout.">New payslip template</RcDlgTitle>}
+          className={RC_DLG}
           fields={[
             { name: 'name', label: 'Template name', type: 'text', span: 2, required: true, placeholder: 'Interns payslip' },
             { name: 'start', label: 'Start from', type: 'select', span: 2, required: true, options: [{ value: 'copy', label: `Copy of ${current?.name ?? 'this template'}` }, ...PAYSLIP_CANVAS_PRESETS.map((l) => ({ value: l, label: PAYSLIP_CANVAS_PRESET_LABELS[l] }))] },

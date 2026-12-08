@@ -3,7 +3,7 @@
  * the sandwich rule; balance split into paid/LOP; joining pro-ration and accrual schedules;
  * year-end carry forward. Covered by leave-calc.spec.ts.
  */
-import { addDays, eachDay, type DateKey } from '../common/dates';
+import { addDays, eachDay, MONTHS_SHORT, monthBounds, yearOf, type DateKey } from '../common/dates';
 
 export type DayKind = 'WORKING' | 'WEEKLY_OFF' | 'HOLIDAY';
 export type Session = 'FULL' | 'FIRST_HALF' | 'SECOND_HALF';
@@ -345,6 +345,93 @@ export function planAutoCompOff(grants: { id: string; status: string; units: num
   if (live.status === 'EXPIRED') return { action: 'SKIP', reason: 'expired' };
   if (live.units >= units) return { action: 'SKIP', reason: 'already credited' };
   return { action: 'TOP_UP', grantId: live.id, delta: round2(units - live.units) };
+}
+
+// ── Credit-rule periods (a leave cycle is the calendar year) ──────────────
+
+/** Period key → the year it belongs to, its first month, a label and its first/last day. */
+export function periodInfo(freq: string, periodKey: string) {
+  const year = Number(periodKey.slice(0, 4));
+  if (freq === 'YEARLY') return { year, month: 1, label: String(year), start: `${year}-01-01`, end: `${year}-12-31` };
+  const month = Number(periodKey.slice(5, 7));
+  const b = monthBounds(periodKey.slice(0, 7));
+  return { year, month, label: `${MONTHS_SHORT[month - 1]} ${year}`, start: b.start, end: freq === 'QUARTERLY' ? monthBounds(`${year}-${String(Math.min(12, month + 2)).padStart(2, '0')}`).end : b.end };
+}
+
+export function currentPeriodKey(freq: string, today: DateKey): string {
+  if (freq === 'YEARLY') return today.slice(0, 4);
+  if (freq === 'QUARTERLY') {
+    const m = Number(today.slice(5, 7));
+    const q = Math.floor((m - 1) / 3) * 3 + 1;
+    return `${today.slice(0, 4)}-${String(q).padStart(2, '0')}`;
+  }
+  return today.slice(0, 7);
+}
+
+/** Days a rule credits an employee for a period (pure). */
+export function creditDaysFor(rule: { frequency: string; daysPerPeriod: number; prorateOnJoin: boolean }, periodKey: string, joinDate: DateKey | null): number {
+  const { year, month } = periodInfo(rule.frequency, periodKey);
+  if (rule.frequency === 'YEARLY') return rule.prorateOnJoin ? prorateYearly(rule.daysPerPeriod, joinDate, year) : joinDate && yearOf(joinDate) > year ? 0 : rule.daysPerPeriod;
+  const months = monthlyCreditMonths(rule.prorateOnJoin ? joinDate : joinDate && yearOf(joinDate) === year ? `${year}-${joinDate.slice(5, 7)}-01` : joinDate, year);
+  if (rule.frequency === 'MONTHLY') return months.includes(month) ? rule.daysPerPeriod : 0;
+  // QUARTERLY: credited if any month of the quarter is a credit month.
+  return [month, month + 1, month + 2].some((m) => months.includes(m)) ? rule.daysPerPeriod : 0;
+}
+
+/** Frequencies a credit rule can be scheduled with (ON_APPROVAL / NONE never run on a schedule). */
+export const SCHEDULED_FREQUENCIES = ['YEARLY', 'MONTHLY', 'QUARTERLY'] as const;
+
+/**
+ * Every period key of a leave cycle (calendar `year`) for a rule frequency, oldest first, limited to
+ * the rule's effective range (a period counts when it overlaps [effectiveFrom, effectiveTo]).
+ */
+export function cyclePeriodKeys(freq: string, year: number, effective: { from?: DateKey | null; to?: DateKey | null } = {}): string[] {
+  if (!(SCHEDULED_FREQUENCIES as readonly string[]).includes(freq)) return [];
+  const keys = freq === 'YEARLY' ? [String(year)] : Array.from({ length: freq === 'QUARTERLY' ? 4 : 12 }, (_, i) => `${year}-${String(i * (freq === 'QUARTERLY' ? 3 : 1) + 1).padStart(2, '0')}`);
+  return keys.filter((k) => {
+    const p = periodInfo(freq, k);
+    return (!effective.from || p.end >= effective.from) && (!effective.to || p.start <= effective.to);
+  });
+}
+
+/**
+ * Catch-up: the periods of the current cycle that are due by `today` (up to and including the current
+ * one). The scheduler credits each of these that has no completed batch yet, so a missed 1st (server
+ * down, failed run) is made good later instead of never.
+ */
+export function catchUpPeriodKeys(freq: string, today: DateKey, effective: { from?: DateKey | null; to?: DateKey | null } = {}): string[] {
+  const cur = currentPeriodKey(freq, today);
+  return cyclePeriodKeys(freq, yearOf(today), effective).filter((k) => k <= cur);
+}
+
+/**
+ * Accrual still to come in the cycle after the current period ("N more accruing by Dec"): the credit
+ * periods after `today`'s that this employee gets. 0 in the last period of the year (December).
+ */
+export function remainingAccrual(rule: { frequency: string; daysPerPeriod: number; prorateOnJoin: boolean }, today: DateKey, joinDate: DateKey | null): number {
+  if (rule.frequency !== 'MONTHLY' && rule.frequency !== 'QUARTERLY') return 0;
+  const cur = currentPeriodKey(rule.frequency, today);
+  return round2(cyclePeriodKeys(rule.frequency, yearOf(today)).filter((k) => k > cur).reduce((s, k) => s + creditDaysFor(rule, k, joinDate), 0));
+}
+
+/**
+ * What can be booked in the next leave cycle before it opens (e.g. January leave applied in
+ * December). The next year's ledger has no credits and no carry forward yet, so its own balance
+ * alone says 0. Available = that ledger balance (it already holds any pending / approved bookings
+ * in that year) + the rule credits of the next cycle not posted yet (`unpostedCredits`, due by the
+ * leave dates) + the carry forward the year-end will bring from this year's closing balance
+ * (`closing` = this year's available after this request), unless the year-end already ran.
+ */
+export function nextCycleAvailable(p: { ledgerAvailable: number; unpostedCredits: number; yearEndDone: boolean; closing: number; carryForwardMax: number | null }): number {
+  const carry = p.yearEndDone ? 0 : yearEndSplit(p.closing, p.carryForwardMax).carry;
+  return round2(p.ledgerAvailable + p.unpostedCredits + carry);
+}
+
+/** Split a request's per-day units by leave year (the cycle each day is charged to), oldest first. */
+export function unitsByYear(days: { date: DateKey; units: number }[]): [number, number][] {
+  const m = new Map<number, number>();
+  for (const d of days) if (d.units > 0) m.set(yearOf(d.date), round2((m.get(yearOf(d.date)) ?? 0) + d.units));
+  return [...m].sort(([a], [b]) => a - b);
 }
 
 export function round2(x: number): number {

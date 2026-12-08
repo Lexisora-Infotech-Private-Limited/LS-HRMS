@@ -35,6 +35,29 @@ const noOverlap = (segs: readonly Segment[]) => {
   for (let i = 1; i < s.length; i++) expect(s[i].startedAt).toBeGreaterThanOrEqual(s[i - 1].endedAt);
 };
 
+describe('attaching to a session opened on the web', () => {
+  it('counts from the web punch-in (since), not from the attach click', () => {
+    const e = make();
+    const out = e.punchIn(ist('17:10'), 'INT-1', { attached: true, since: ist('17:03') });
+    expect(out.events).toEqual([]); // attach sends no punch: the server session already exists
+    run(e, ist('17:10'), ist('17:20'));
+    expect(mins(e.totals(ist('17:20')).workedSec)).toBe(17);
+    expect(e.firstInAt).toBe(ist('17:03'));
+  });
+
+  it('ignores since for a normal punch-in, a future time, or another day', () => {
+    const own = make();
+    own.punchIn(ist('17:10'), 'INT-1', { since: ist('17:03') });
+    expect(own.openSegment!.startedAt).toBe(ist('17:10'));
+    const future = make();
+    future.punchIn(ist('17:10'), 'INT-1', { attached: true, since: ist('17:30') });
+    expect(future.openSegment!.startedAt).toBe(ist('17:10'));
+    const yesterday = make();
+    yesterday.punchIn(ist('17:10'), 'INT-1', { attached: true, since: ist('17:10') - 86_400_000 });
+    expect(yesterday.openSegment!.startedAt).toBe(ist('17:10'));
+  });
+});
+
 describe('TrackerEngine — punch, task switching, breaks (spec T3 acceptance #1)', () => {
   it('produces the per-task, break and worked totals and keeps span = worked + break + idle', () => {
     const e = make();

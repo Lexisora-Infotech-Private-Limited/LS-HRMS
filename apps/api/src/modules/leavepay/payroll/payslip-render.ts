@@ -249,7 +249,7 @@ export function samplePayslip(company: PayslipDetail['company'], period: string)
     netPaise,
     grossPaise: totalEarningsPaise,
     status: 'PUBLISHED',
-    employee: { name: 'Sample Employee', code: 'EMP-0001', designation: 'Software Engineer', department: 'Engineering', joiningDate: '2024-04-01', panMasked: 'AB••••34F', uan: '100123456789', bankMasked: 'XXXX XXXX 4321', ifsc: 'HDFC0001234' },
+    employee: { name: 'Sample Employee', code: 'EMP-0001', designation: 'Software Engineer', department: 'Engineering', joiningDate: '2024-04-01', panMasked: '••••••234F', uan: '100123456789', bankMasked: '••••••4321', ifsc: 'HDFC0001234' },
     company,
     payDate: `${period}-28`,
     taxRegime: 'NEW',

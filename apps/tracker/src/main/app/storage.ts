@@ -72,6 +72,13 @@ export type CacheDoc = {
   sessionStartedAt: number | null;
   /** IST date whose "Add to weekly timesheet" still has to reach the server. */
   pendingConfirm: string | null;
+  /** The running break was started because the user signed out of the web portal (ends when they're back). */
+  awayBreak?: boolean;
+  /**
+   * Sign-out while punched in stopped tracking here but couldn't finish (entries not synced yet):
+   * the retry still tells the server "on break until back".
+   */
+  signOutBreak?: boolean;
 };
 
 export const emptyCache = (): CacheDoc => ({

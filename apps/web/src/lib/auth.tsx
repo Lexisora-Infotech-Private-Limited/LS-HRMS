@@ -42,6 +42,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(r.user);
     applyBranding(r.user.branding);
     connectSocket(r.accessToken);
+    // Signed in again: a break started by signing out while punched in ends now (no-op otherwise).
+    if (r.user.employeeId && r.user.permissions?.includes('attendance.self')) void post('/attendance/me/break', { action: 'END' }).catch(() => undefined);
   }, []);
 
   useEffect(() => {

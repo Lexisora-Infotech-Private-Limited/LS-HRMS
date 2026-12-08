@@ -27,11 +27,14 @@ import { hasPerm } from '../../../core/auth/decorators';
 import { currentTenantId, requireContext, type RequestContext } from '../../../core/context/request-context';
 import { AppError, badRequest, conflict, forbidden, notFound } from '../../../core/http/errors';
 import { AudienceService, type Brief } from '../common/audience';
+import { SpineReader } from '../common/spine';
 import { addDaysKey, dateOnly, dayMonth, hhmm, istInstant, keyOf, longDate, todayKey } from '../common/dates';
 import { messengerFromEnv, type PassDelivery } from './adapters/messenger';
 import {
   bookingIcs,
   bookingProblem,
+  closedDayProblem,
+  DEFAULT_WEEKLY_OFF,
   bookingTone,
   findConflict,
   hostOverlapProblem,
@@ -71,7 +74,23 @@ export class FacilityService {
     private readonly realtime: RealtimeGateway,
     private readonly seq: SequenceService,
     private readonly audience: AudienceService,
+    private readonly spine: SpineReader,
   ) {}
+
+  /**
+   * Working-day check (read-only from the time module): the default shift's weekly offs (Mon–Sat
+   * when none is set up) and company-wide mandatory holidays. Location-specific holidays are not
+   * applied, as rooms are tied to branches rather than work locations.
+   */
+  private async closedProblem(date: string): Promise<string | null> {
+    const [shifts, holidays] = await Promise.all([
+      this.spine.rawFindMany<{ weeklyOffDays: number[] }>('shift', { where: { isDefault: true, archivedAt: null }, select: { weeklyOffDays: true }, take: 1 }),
+      this.spine.rawFindMany<{ name: string; type: string; locationIds: string[] }>('holiday', { where: { date: dateOnly(date) }, select: { name: true, type: true, locationIds: true } }),
+    ]);
+    const off = shifts[0]?.weeklyOffDays ?? DEFAULT_WEEKLY_OFF;
+    const holiday = holidays.find((h) => h.type === 'MANDATORY' && !(h.locationIds ?? []).length);
+    return closedDayProblem(date, off, holiday?.name ?? null);
+  }
 
   private me(): { ctx: RequestContext; employeeId: string } {
     const ctx = requireContext();
@@ -164,7 +183,7 @@ export class FacilityService {
     const { employeeId } = this.me();
     const room = await this.prisma.room.findFirst({ where: { id: q.roomId, active: true } });
     if (!room) return { ok: false, message: 'Pick a room' };
-    const problem = bookingProblem(q, room);
+    const problem = bookingProblem(q, room) ?? (await this.closedProblem(q.date));
     if (problem) return { ok: false, message: problem };
     const startAt = istInstant(q.date, q.from);
     const endAt = istInstant(q.date, q.to);
@@ -309,7 +328,7 @@ export class FacilityService {
     const { ctx, employeeId } = this.me();
     const room = await this.prisma.room.findFirst({ where: { id: dto.roomId, active: true } });
     if (!room) throw notFound('Room');
-    const problem = bookingProblem(dto, room);
+    const problem = bookingProblem(dto, room) ?? (await this.closedProblem(dto.date));
     if (problem) throw badRequest(problem, 'BOOKING_INVALID');
     const startAt = istInstant(dto.date, dto.from);
     const endAt = istInstant(dto.date, dto.to);
@@ -341,7 +360,7 @@ export class FacilityService {
     if (!b) throw notFound('Booking');
     if (b.hostEmployeeId !== employeeId) throw forbidden('Only the host can change the time');
     if (b.status !== 'BOOKED') throw conflict('This booking is no longer active', 'BOOKING_CLOSED');
-    const problem = bookingProblem(dto, b.room);
+    const problem = bookingProblem(dto, b.room) ?? (await this.closedProblem(dto.date));
     if (problem) throw badRequest(problem, 'BOOKING_INVALID');
     const startAt = istInstant(dto.date, dto.from);
     const endAt = istInstant(dto.date, dto.to);

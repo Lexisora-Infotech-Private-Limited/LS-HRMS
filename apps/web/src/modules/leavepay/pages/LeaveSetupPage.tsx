@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type CSSProperties, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   EMPLOYMENT_TYPE_LABEL,
@@ -21,13 +21,50 @@ import { useAction } from '@/lib/query';
 import { FormModal, type FieldDef } from '@/components/form';
 import { useLookups, opts } from '@/components/lookups';
 import { DataTable, Pager, type Column } from '@/components/table';
-import { ConfirmDialog, ErrorBlock, PageHeader, Seg, Tabs, Tag } from '@/components/ui';
+import { ConfirmDialog, ErrorBlock, Loading } from '@/components/ui';
+import { Icon, type IconName } from '@/components/icons';
+import { SearchBox, hueOf } from '@/components/premium';
+import { RC_DLG, RcAvatar, RcDlgTitle, RcEmpty, RcFigure, RcHero, RcSeg } from '@/modules/people/recruit-ui';
 import { dur } from '@/modules/time/api';
 import { HOLIDAY_CALENDARS, HOLIDAY_DEPENDENTS, LEAVE_ALL, currentPeriod, fmtDays, lpApi, lpKeys, useCompOffRules, type HolidayCalendar } from '../api';
 import { LeaveDocument, RejectModal } from '../components';
 import '../leavepay.css';
+import '../hr-leavepay.css';
 
 type Tab = 'types' | 'basic' | 'manual' | 'requests' | 'holidays';
+const TAB_ICONS: Record<Tab, IconName> = { types: 'layers', basic: 'history', manual: 'gift', requests: 'listChecks', holidays: 'sun' };
+
+/* ── Small presentational helpers (Leave setup look, hr-leavepay.css) ── */
+
+/** Coloured leave-type code badge (EL, CL, SL…), hue fixed per code. */
+function CodeBadge({ code, size = 'md' }: { code: string; size?: 'md' | 'sm' }) {
+  return (
+    <span className={`hrl-code${size === 'sm' ? ' sm' : ''}`} style={{ '--h': hueOf(code || '?') } as CSSProperties}>
+      {code || '—'}
+    </span>
+  );
+}
+
+function YesNo({ yes, children }: { yes: boolean; children?: ReactNode }) {
+  return (
+    <span className={`hrl-yn ${yes ? 'yes' : 'no'}`}>
+      <Icon name={yes ? 'check' : 'x'} size={12} />
+      {children ?? (yes ? 'Yes' : 'No')}
+    </span>
+  );
+}
+
+function ActBtn({ icon, label, onClick, danger, disabled, primary }: { icon: IconName; label: string; onClick: () => void; danger?: boolean; disabled?: boolean; primary?: boolean }) {
+  return (
+    <button type="button" className={`hrl-act${danger ? ' danger' : ''}${primary ? ' primary' : ''}`} disabled={disabled} onClick={onClick}>
+      <Icon name={icon} size={13} />
+      {label}
+    </button>
+  );
+}
+
+/** Leave request status → shared directory pill colour. */
+const reqKind = (s: LeaveRequestRow['status']) => (s === 'APPROVED' ? 'active' : LEAVE_STATUS_TONE[s] === 'outline' ? 'notice' : s === 'REJECTED' ? 'deleted' : 'exited');
 
 export default function LeaveSetupPage() {
   const can = useCan();
@@ -38,36 +75,52 @@ export default function LeaveSetupPage() {
   const uk = isUk(useMe().region);
   if (!leaveAdmin) {
     return (
-      <div data-screen-label="Holidays" className="stack" style={{ gap: 18 }}>
-        <PageHeader title="Holidays" sub="The company holiday calendar used by attendance, timesheets, leave and payroll." />
+      <div data-screen-label="Holidays" className="stack rc-page em-page hrl-page" style={{ gap: 18 }}>
+        <RcHero icon="sun" title="Holidays" sub="The company holiday calendar used by attendance, timesheets, leave and payroll." />
         <HolidaysTab />
       </div>
     );
   }
   return (
-    <div data-screen-label="Leave setup" className="stack" style={{ gap: 18 }}>
-      <PageHeader
+    <div data-screen-label="Leave setup" className="stack rc-page em-page hrl-page" style={{ gap: 18 }}>
+      <RcHero
+        icon="calendarCheck"
         title={regionText('Leave setup')}
         sub={uk ? 'Holiday and absence types, annual leave credits, manual credits and bank holidays.' : 'Leave types, annual credit rules, manual credits and holidays.'}
         actions={
           <>
-            {uk && <button className="btn btn-secondary" onClick={() => setForm('ukPack')}>Add UK holiday & absence pack</button>}
-            <button className="btn btn-secondary" onClick={() => setForm('type')}>Add leave type</button>
-            <button className="btn btn-primary" onClick={() => setForm('credit')}>Credit leave</button>
+            {uk && (
+              <button className="btn rc-btn-ghost" onClick={() => setForm('ukPack')}>
+                <Icon name="flag" size={16} />
+                Add UK holiday & absence pack
+              </button>
+            )}
+            <button className="btn rc-btn-ghost" onClick={() => setForm('type')}>
+              <Icon name="plus" size={16} />
+              Add leave type
+            </button>
+            <button className="btn rc-btn-glow" onClick={() => setForm('credit')}>
+              <Icon name="gift" size={16} />
+              Credit leave
+            </button>
           </>
         }
+        aside={<TypeFigures />}
       />
-      <Tabs<Tab>
-        tabs={[
-          { value: 'types', label: 'Leave types' },
-          { value: 'basic', label: 'Basic credit' },
-          { value: 'manual', label: 'Manual credit' },
-          { value: 'requests', label: 'Requests' },
-          { value: 'holidays', label: 'Holidays' },
-        ]}
-        value={tab}
-        onChange={setTab}
-      />
+      <div className="rc-toolbar">
+        <RcSeg<Tab>
+          label="Leave setup sections"
+          options={[
+            { value: 'types', label: 'Leave types', icon: TAB_ICONS.types },
+            { value: 'basic', label: 'Basic credit', icon: TAB_ICONS.basic },
+            { value: 'manual', label: 'Manual credit', icon: TAB_ICONS.manual },
+            { value: 'requests', label: 'Requests', icon: TAB_ICONS.requests },
+            { value: 'holidays', label: 'Holidays', icon: TAB_ICONS.holidays },
+          ]}
+          value={tab}
+          onChange={setTab}
+        />
+      </div>
       {tab === 'types' && uk && <UkAnnualLeaveWarning />}
       {tab === 'types' && <TypesTab onEdit={(t) => setForm(t)} />}
       {tab === 'basic' && <BasicTab />}
@@ -81,6 +134,21 @@ export default function LeaveSetupPage() {
   );
 }
 
+/** Hero figures: a quick read of the leave type catalogue (same query as the Leave types tab). */
+function TypeFigures() {
+  const q = useQuery({ queryKey: lpKeys.types, queryFn: lpApi.types });
+  const rows = q.data;
+  const n = (f: (t: LeaveTypeRow) => boolean) => (rows ? rows.filter(f).length : '—');
+  return (
+    <div className="rc-figs">
+      <RcFigure value={rows ? rows.length : '—'} label="Leave types" icon="layers" tone="blue" />
+      <RcFigure value={n((t) => t.active)} label="Active" icon="checkCircle" tone="green" />
+      <RcFigure value={n((t) => t.isPaid)} label="Paid" icon="wallet" tone="teal" />
+      <RcFigure value={n((t) => t.encashable)} label="Encashable" icon="creditCard" tone="violet" />
+    </div>
+  );
+}
+
 function TypesTab({ onEdit }: { onEdit: (t: LeaveTypeRow) => void }) {
   const q = useQuery({ queryKey: lpKeys.types, queryFn: lpApi.types });
   const [removing, setRemoving] = useState<LeaveTypeRow | null>(null);
@@ -88,20 +156,70 @@ function TypesTab({ onEdit }: { onEdit: (t: LeaveTypeRow) => void }) {
   const remove = useAction((t: LeaveTypeRow) => lpApi.deleteType(t.id), { success: 'Leave type deleted', invalidate: [LEAVE_ALL, ['lookups']], onSuccess: () => setRemoving(null) });
   const uk = isUk(useMe().region);
   const cols: Column<LeaveTypeRow>[] = [
-    { key: 'n', header: 'Leave type', render: (t) => <div><div>{t.name} {!t.active && <Tag>Inactive</Tag>} {t.hidden && <Tag>HR only</Tag>}</div><div className="faint" style={{ fontSize: 11.5 }}>{t.code}{t.isPaid ? '' : ' · unpaid'}{t.allowHalfDay ? ' · half day' : ''}{t.sandwichWeeklyOffs ? ' · sandwich' : ''}{t.minNoticeDays ? ` · ${t.minNoticeDays}d notice` : ''}{uk && t.maxConsecutiveDays ? ` · max ${fmtDays(t.maxConsecutiveDays)} days` : ''}</div></div> },
+    {
+      key: 'n',
+      header: 'Leave type',
+      render: (t) => (
+        <span className={`hrl-type${t.active ? '' : ' off'}`}>
+          <CodeBadge code={t.code} />
+          <span className="hrl-type-text">
+            <b>
+              {t.name}
+              {!t.active && <span className="hrl-flag">Inactive</span>}
+              {t.hidden && <span className="hrl-flag hr">HR only</span>}
+            </b>
+            <small>
+              {t.code}
+              {t.isPaid ? '' : ' · unpaid'}
+              {t.allowHalfDay ? ' · half day' : ''}
+              {t.sandwichWeeklyOffs ? ' · sandwich' : ''}
+              {t.minNoticeDays ? ` · ${t.minNoticeDays}d notice` : ''}
+              {uk && t.maxConsecutiveDays ? ` · max ${fmtDays(t.maxConsecutiveDays)} days` : ''}
+            </small>
+          </span>
+        </span>
+      ),
+    },
     // UK unpaid absence types (sickness, maternity…) have no quota: their days are unpaid and never blocked.
-    { key: 'q', header: 'Annual quota', render: (t) => (uk && !t.isPaid && t.accrualFrequency === 'NONE' && !t.annualQuota ? 'No limit' : t.quotaLabel) },
-    { key: 'c', header: 'Carry forward', render: (t) => t.carryForwardLabel },
-    { key: 'e', header: 'Encashable', render: (t) => (t.encashable ? 'Yes' : 'No') },
-    { key: 'a', header: 'Applies to', render: (t) => t.appliesToLabel },
+    {
+      key: 'q',
+      header: 'Annual quota',
+      render: (t) => {
+        const label = uk && !t.isPaid && t.accrualFrequency === 'NONE' && !t.annualQuota ? 'No limit' : t.quotaLabel;
+        return /^\d+(\.\d+)?$/.test(label) ? (
+          <span className="hrl-quota">
+            <b className="tnum">{label}</b>
+            <small>days</small>
+          </span>
+        ) : (
+          <span className="hrl-quota txt">{label}</span>
+        );
+      },
+    },
+    { key: 'c', header: 'Carry forward', render: (t) => (t.carryForwardLabel && t.carryForwardLabel !== 'No' ? <YesNo yes>{t.carryForwardLabel}</YesNo> : <YesNo yes={false} />) },
+    { key: 'e', header: 'Encashable', render: (t) => <YesNo yes={t.encashable} /> },
+    {
+      key: 'a',
+      header: 'Applies to',
+      render: (t) =>
+        t.appliesTo?.length ? (
+          <span className="hrl-chips" title={t.appliesToLabel}>
+            {t.appliesTo.map((a) => (
+              <span key={a} className="hrl-chip">{EMPLOYMENT_TYPE_LABEL[a] ?? a}</span>
+            ))}
+          </span>
+        ) : (
+          <span className="hrl-chip">{t.appliesToLabel}</span>
+        ),
+    },
     {
       key: 'x',
       header: '',
       render: (t) => (
-        <div className="row" style={{ justifyContent: 'flex-end', flexWrap: 'nowrap' }} onClick={(e) => e.stopPropagation()}>
-          <button className="btn btn-ghost btn-sm" onClick={() => onEdit(t)}>Edit</button>
-          <button className="btn btn-ghost btn-sm" onClick={() => toggle.mutate(t)}>{t.active ? 'Deactivate' : 'Activate'}</button>
-          {!t.hasLedger && <button className="btn btn-ghost btn-sm" onClick={() => setRemoving(t)}>Delete</button>}
+        <div className="hrl-acts" onClick={(e) => e.stopPropagation()}>
+          <ActBtn icon="pen" label="Edit" onClick={() => onEdit(t)} />
+          <ActBtn icon="power" label={t.active ? 'Deactivate' : 'Activate'} onClick={() => toggle.mutate(t)} />
+          {!t.hasLedger && <ActBtn icon="trash" label="Delete" danger onClick={() => setRemoving(t)} />}
         </div>
       ),
     },
@@ -109,7 +227,9 @@ function TypesTab({ onEdit }: { onEdit: (t: LeaveTypeRow) => void }) {
   if (q.error) return <ErrorBlock error={q.error} retry={() => q.refetch()} />;
   return (
     <>
-      <DataTable columns={cols} rows={q.data} loading={q.isLoading} rowKey={(t) => t.id} onRowClick={onEdit} empty="No leave types yet — add one." />
+      <div className="rc-table em-table hrl-table">
+        <DataTable columns={cols} rows={q.data} loading={q.isLoading} rowKey={(t) => t.id} onRowClick={onEdit} empty="No leave types yet — add one." mobileCards />
+      </div>
       {removing && <ConfirmDialog title={`Delete ${removing.name}?`} body="It has no balances or requests yet, so it can be removed completely." confirmLabel="Delete" danger busy={remove.isPending} onConfirm={() => remove.mutate(removing)} onClose={() => setRemoving(null)} />}
     </>
   );
@@ -121,8 +241,11 @@ function UkAnnualLeaveWarning() {
   const q = useQuery({ queryKey: lpKeys.ukCheck(year), queryFn: () => lpApi.ukAnnualLeaveCheck(year), retry: false });
   if (!q.data || q.data.ok || !q.data.message) return null;
   return (
-    <div className="note" role="alert" style={{ borderColor: 'var(--color-danger)', color: 'var(--color-danger)' }}>
-      <strong>5.6-week rule ({year}):</strong> {q.data.message}
+    <div className="hrl-note danger" role="alert">
+      <Icon name="alert" size={16} />
+      <span>
+        <strong>5.6-week rule ({year}):</strong> {q.data.message}
+      </span>
     </div>
   );
 }
@@ -138,7 +261,8 @@ function UkPackForm({ onClose }: { onClose: () => void }) {
   ];
   return (
     <FormModal
-      title="Add UK holiday & absence pack"
+      className={RC_DLG}
+      title={<RcDlgTitle icon="flag" sub="Annual leave and statutory absence types">Add UK holiday & absence pack</RcDlgTitle>}
       intro={
         <div className="stack" style={{ gap: 6 }}>
           <div>Adds annual leave (AL) and the UK absence types: sickness, maternity, paternity, shared parental, adoption, neonatal care, parental bereavement, carer&apos;s leave, unpaid parental leave, time off for dependants, jury service and time off in lieu.</div>
@@ -199,7 +323,18 @@ function TypeForm({ row, onClose }: { row: LeaveTypeRow | null; onClose: () => v
   const initial = row
     ? { name: row.name, annualQuota: row.annualQuota, carryForward: row.carryForwardLabel, code: row.code, accrualFrequency: row.accrualFrequency, appliesTo: row.appliesTo, minNoticeDays: row.minNoticeDays, maxConsecutiveDays: row.maxConsecutiveDays ?? '', expiryDays: row.expiryDays ?? '', encashable: row.encashable, isPaid: row.isPaid, allowHalfDay: row.allowHalfDay, sandwichWeeklyOffs: row.sandwichWeeklyOffs, sandwichHolidays: row.sandwichHolidays }
     : { accrualFrequency: 'YEARLY', appliesTo: ['FULL_TIME'], isPaid: true, allowHalfDay: true, carryForward: 'No' };
-  return <FormModal title={row ? `Edit ${row.name}` : 'Add leave type'} fields={fields} initial={initial} submitLabel="Save" onSubmit={(v) => save.mutateAsync(v)} onClose={onClose} wide />;
+  return (
+    <FormModal
+      className={RC_DLG}
+      title={<RcDlgTitle icon={row ? 'pen' : 'layers'} sub={row ? `Code ${row.code}` : 'Quota, credit cycle and rules'}>{row ? `Edit ${row.name}` : 'Add leave type'}</RcDlgTitle>}
+      fields={fields}
+      initial={initial}
+      submitLabel="Save"
+      onSubmit={(v) => save.mutateAsync(v)}
+      onClose={onClose}
+      wide
+    />
+  );
 }
 
 function CreditForm({ onClose }: { onClose: () => void }) {
@@ -216,7 +351,7 @@ function CreditForm({ onClose }: { onClose: () => void }) {
     { name: 'note', label: 'Note', type: 'area', required: true, placeholder: 'Why this credit is given (visible in the employee ledger)' },
   ];
   if (look.isLoading) return null;
-  return <FormModal title="Credit leave" fields={fields} submitLabel="Credit" onSubmit={(v) => save.mutateAsync(v as any)} onClose={onClose} />;
+  return <FormModal className={RC_DLG} title={<RcDlgTitle icon="gift" sub="Add or deduct days in the employee ledger">Credit leave</RcDlgTitle>} fields={fields} submitLabel="Credit" onSubmit={(v) => save.mutateAsync(v as any)} onClose={onClose} />;
 }
 
 function BasicTab() {
@@ -224,33 +359,80 @@ function BasicTab() {
   const batches = useQuery({ queryKey: lpKeys.batches, queryFn: lpApi.batches });
   const run = useAction((r: CreditRuleRow) => lpApi.runRule(r.id), { success: (x: any) => (x?.employees !== undefined ? `Credited ${fmtDays(x.totalDays ?? 0)} days to ${x.employees} employees` : 'Credit run completed'), invalidate: [LEAVE_ALL] });
   const cols: Column<CreditRuleRow>[] = [
-    { key: 't', header: 'Leave type', render: (r) => r.leaveType },
-    { key: 'a', header: 'Applies to', render: (r) => r.appliesTo },
-    { key: 'f', header: 'Frequency', render: (r) => r.frequencyLabel },
-    { key: 'd', header: 'Days / period', num: true, render: (r) => fmtDays(r.daysPerPeriod) },
-    { key: 'l', header: 'Last run', render: (r) => (r.lastRun ? <span>{r.lastRun} {r.lastRunStatus && <Tag tone={r.lastRunStatus === 'COMPLETED' ? 'accent' : 'danger'}>{r.lastRunStatus === 'COMPLETED' ? 'Done' : 'Failed'}</Tag>}</span> : <span className="faint">Never</span>) },
-    { key: 'n', header: 'Next due', render: (r) => r.nextRun },
-    { key: 'x', header: '', render: (r) => <button className="btn btn-secondary btn-sm" disabled={!r.active || run.isPending} onClick={() => run.mutate(r)}>Run {r.nextPeriodKey}</button> },
+    { key: 't', header: 'Leave type', render: (r) => <span className="em-dept" style={{ '--h': hueOf(r.leaveType) } as CSSProperties}><i aria-hidden="true" />{r.leaveType}</span> },
+    { key: 'a', header: 'Applies to', render: (r) => <span className="hrl-chip">{r.appliesTo}</span> },
+    { key: 'f', header: 'Frequency', render: (r) => <span className="hrl-freq"><Icon name="refresh" size={12} />{r.frequencyLabel}</span> },
+    { key: 'd', header: 'Days / period', num: true, render: (r) => <span className="hrl-quota sm"><b className="tnum">{fmtDays(r.daysPerPeriod)}</b></span> },
+    {
+      key: 'l',
+      header: 'Last run',
+      render: (r) =>
+        r.lastRun ? (
+          <span className="hrl-last">
+            <span className="tnum">{r.lastRun}</span>
+            {r.lastRunStatus && (
+              <span className={`em-status ${r.lastRunStatus === 'COMPLETED' ? 's-active' : 's-deleted'}`}><i aria-hidden="true" />{r.lastRunStatus === 'COMPLETED' ? 'Done' : 'Failed'}</span>
+            )}
+          </span>
+        ) : (
+          <span className="faint">Never</span>
+        ),
+    },
+    { key: 'n', header: 'Next due', render: (r) => <span className="tnum hrl-due">{r.nextRun}</span> },
+    {
+      key: 'x',
+      header: '',
+      render: (r) => (
+        <div className="hrl-acts">
+          <ActBtn icon="play" label={`Run ${r.nextPeriodKey}`} primary disabled={!r.active || run.isPending} onClick={() => run.mutate(r)} />
+        </div>
+      ),
+    },
   ];
   return (
     <div className="stack" style={{ gap: 16 }}>
-      <div className="note">Credits run automatically on the credit day (Earned leave 1.5 days on the 1st of every month; Casual and Sick leave once a year on 1 Jan, pro-rated for joiners). Running a period twice never double-credits.</div>
-      {rules.error ? <ErrorBlock error={rules.error} /> : <DataTable columns={cols} rows={rules.data} loading={rules.isLoading} rowKey={(r) => r.id} empty="No credit rules." />}
-      <h4 style={{ margin: 0 }}>Credit runs</h4>
-      <DataTable
-        columns={[
-          { key: 'd', header: 'Started', render: (b) => new Date(b.startedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) },
-          { key: 't', header: 'Run', render: (b) => `${b.leaveType ?? '—'} · ${b.periodKey}` },
-          { key: 'k', header: 'Type', render: (b) => b.type.replace(/_/g, ' ').toLowerCase() },
-          { key: 'e', header: 'Employees', num: true, render: (b) => b.employeeCount },
-          { key: 's', header: 'Days', num: true, render: (b) => fmtDays(b.totalDays) },
-          { key: 'st', header: 'Status', render: (b) => <Tag tone={b.status === 'COMPLETED' ? 'accent' : b.status === 'FAILED' ? 'danger' : 'outline'}>{b.status === 'COMPLETED' ? 'Completed' : b.status === 'FAILED' ? 'Failed' : 'Running'}</Tag> },
-        ]}
-        rows={batches.data}
-        loading={batches.isLoading}
-        rowKey={(b) => b.id}
-        empty="No credit runs yet."
-      />
+      <div className="hrl-note">
+        <Icon name="sparkle" size={16} />
+        <span>Credits run automatically on the credit day (Earned leave 1.5 days on the 1st of every month; Casual and Sick leave once a year on 1 Jan, pro-rated for joiners). Running a period twice never double-credits.</span>
+      </div>
+      {rules.error ? (
+        <ErrorBlock error={rules.error} />
+      ) : (
+        <div className="rc-table em-table hrl-table">
+          <DataTable columns={cols} rows={rules.data} loading={rules.isLoading} rowKey={(r) => r.id} empty="No credit rules." mobileCards />
+        </div>
+      )}
+      <h4 className="hrl-sec">
+        <span className="hrl-sec-ic" aria-hidden="true"><Icon name="history" size={15} /></span>
+        Credit runs
+        {batches.data && <span className="hrl-sec-n tnum">{batches.data.length}</span>}
+      </h4>
+      <div className="rc-table em-table hrl-table">
+        <DataTable
+          columns={[
+            { key: 'd', header: 'Started', render: (b) => <span className="tnum">{new Date(b.startedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</span> },
+            { key: 't', header: 'Run', render: (b) => <span><b>{b.leaveType ?? '—'}</b> <span className="em-code tnum">{b.periodKey}</span></span> },
+            { key: 'k', header: 'Type', render: (b) => <span className="hrl-chip">{b.type.replace(/_/g, ' ').toLowerCase()}</span> },
+            { key: 'e', header: 'Employees', num: true, render: (b) => <span className="tnum">{b.employeeCount}</span> },
+            { key: 's', header: 'Days', num: true, render: (b) => <b className="tnum">{fmtDays(b.totalDays)}</b> },
+            {
+              key: 'st',
+              header: 'Status',
+              render: (b) => (
+                <span className={`em-status ${b.status === 'COMPLETED' ? 's-active' : b.status === 'FAILED' ? 's-deleted' : 's-other'}`}>
+                  <i aria-hidden="true" />
+                  {b.status === 'COMPLETED' ? 'Completed' : b.status === 'FAILED' ? 'Failed' : 'Running'}
+                </span>
+              ),
+            },
+          ]}
+          rows={batches.data}
+          loading={batches.isLoading}
+          rowKey={(b) => b.id}
+          empty="No credit runs yet."
+          mobileCards
+        />
+      </div>
     </div>
   );
 }
@@ -258,15 +440,31 @@ function BasicTab() {
 function ManualTab() {
   const q = useQuery({ queryKey: lpKeys.credits, queryFn: lpApi.credits });
   const cols: Column<ManualCreditRow>[] = [
-    { key: 'd', header: 'Date', render: (r) => r.date },
-    { key: 'e', header: 'Employee', render: (r) => <div><div>{r.employeeName}</div><div className="faint" style={{ fontSize: 11.5 }}>{r.employeeCode}</div></div> },
-    { key: 't', header: 'Leave type', render: (r) => r.leaveType },
-    { key: 'n', header: 'Days', num: true, render: (r) => (r.days > 0 ? `+${fmtDays(r.days)}` : fmtDays(r.days)) },
-    { key: 'x', header: 'Note', render: (r) => r.note ?? '—' },
+    {
+      key: 'e',
+      header: 'Employee',
+      render: (r) => (
+        <span className="em-person">
+          <RcAvatar name={r.employeeName} size={34} />
+          <span className="em-person-text">
+            <b className="hrl-name">{r.employeeName}</b>
+            <small>{r.employeeCode}</small>
+          </span>
+        </span>
+      ),
+    },
+    { key: 'd', header: 'Date', render: (r) => <span className="tnum">{r.date}</span> },
+    { key: 't', header: 'Leave type', render: (r) => <span className="em-dept" style={{ '--h': hueOf(r.leaveType) } as CSSProperties}><i aria-hidden="true" />{r.leaveType}</span> },
+    { key: 'n', header: 'Days', num: true, render: (r) => <span className={`hrl-delta tnum ${r.days > 0 ? 'up' : 'down'}`}>{r.days > 0 ? `+${fmtDays(r.days)}` : fmtDays(r.days)}</span> },
+    { key: 'x', header: 'Note', render: (r) => <span className="hrl-wrap">{r.note ?? '—'}</span> },
     { key: 'b', header: 'By', render: (r) => r.creditedBy ?? '—' },
   ];
   if (q.error) return <ErrorBlock error={q.error} retry={() => q.refetch()} />;
-  return <DataTable columns={cols} rows={q.data} loading={q.isLoading} rowKey={(r) => r.id} empty="No manual credits yet. Use “Credit leave” to add days." />;
+  return (
+    <div className="rc-table em-table hrl-table">
+      <DataTable columns={cols} rows={q.data} loading={q.isLoading} rowKey={(r) => r.id} empty="No manual credits yet. Use “Credit leave” to add days." mobileCards />
+    </div>
+  );
 }
 
 const REQ_TABS = ['ALL', 'PENDING', 'APPROVED', 'REJECTED', 'CANCELLED'] as const;
@@ -286,47 +484,79 @@ function RequestsTab() {
   const [rejecting, setRejecting] = useState<LeaveRequestRow | null>(null);
   const c = list.data?.counts ?? {};
   const cols: Column<LeaveRequestRow>[] = [
-    { key: 'e', header: 'Employee', render: (r) => <div><div>{r.employeeName}</div><div className="faint" style={{ fontSize: 11.5 }}>{r.employeeCode}{r.department ? ` · ${r.department}` : ''}</div></div> },
-    { key: 't', header: 'Type', render: (r) => <span>{r.typeName}{r.hasAttachment && <> <LeaveDocument row={r} /></>}</span> },
-    { key: 'd', header: 'Dates', render: (r) => r.dates },
-    { key: 'n', header: 'Days', num: true, render: (r) => fmtDays(r.days) },
-    { key: 'r', header: 'Reason', render: (r) => r.reason ?? '—' },
+    {
+      key: 'e',
+      header: 'Employee',
+      render: (r) => (
+        <span className="em-person">
+          <RcAvatar name={r.employeeName} size={34} />
+          <span className="em-person-text">
+            <b className="hrl-name">{r.employeeName}</b>
+            <small>{r.employeeCode}{r.department ? ` · ${r.department}` : ''}</small>
+          </span>
+        </span>
+      ),
+    },
+    {
+      key: 't',
+      header: 'Type',
+      render: (r) => (
+        <span className="hrl-reqtype">
+          <span className="em-dept" style={{ '--h': hueOf(r.typeName) } as CSSProperties}><i aria-hidden="true" />{r.typeName}</span>
+          {r.hasAttachment && <LeaveDocument row={r} />}
+        </span>
+      ),
+    },
+    { key: 'd', header: 'Dates', render: (r) => <span className="tnum hrl-dates">{r.dates}</span> },
+    { key: 'n', header: 'Days', num: true, render: (r) => <b className="tnum">{fmtDays(r.days)}</b> },
+    { key: 'r', header: 'Reason', render: (r) => <span className="hrl-wrap">{r.reason ?? '—'}</span> },
     { key: 'a', header: 'Approver', render: (r) => r.approverName ?? '—' },
-    { key: 's', header: 'Status', render: (r) => <Tag tone={LEAVE_STATUS_TONE[r.status]}>{LEAVE_STATUS_LABEL[r.status]}</Tag> },
+    { key: 's', header: 'Status', render: (r) => <span className={`em-status s-${reqKind(r.status)}`}><i aria-hidden="true" />{LEAVE_STATUS_LABEL[r.status]}</span> },
     {
       key: 'x',
       header: '',
       render: (r) =>
         r.can.approve ? (
-          <div className="row" style={{ flexWrap: 'nowrap' }}>
-            <button className="btn btn-ghost btn-sm" onClick={() => setRejecting(r)}>Reject</button>
-            <button className="btn btn-secondary btn-sm" disabled={approve.isPending} onClick={() => approve.mutate(r)}>Approve</button>
+          <div className="hrl-acts" onClick={(e) => e.stopPropagation()}>
+            <ActBtn icon="x" label="Reject" danger onClick={() => setRejecting(r)} />
+            <ActBtn icon="check" label="Approve" primary disabled={approve.isPending} onClick={() => approve.mutate(r)} />
           </div>
         ) : null,
     },
   ];
   const count = (k: string) => (k === 'CANCELLED' ? (c.CANCELLED ?? 0) + (c.WITHDRAWN ?? 0) + (c.CANCELLATION_PENDING ?? 0) : (c[k] ?? 0));
-  const label = (k: string, text: string) => `${text}${list.data ? ` · ${count(k)}` : ''}`;
+  const REQ_ICON: Record<(typeof REQ_TABS)[number], IconName> = { ALL: 'listChecks', PENDING: 'hourglass', APPROVED: 'checkCircle', REJECTED: 'xCircle', CANCELLED: 'arrowLeft' };
   return (
     <div className="stack" style={{ gap: 12 }}>
-      <div className="lp-toolbar">
-        <Tabs
-          tabs={REQ_TABS.map((s) => ({ value: s, label: label(s, s === 'ALL' ? 'All' : s === 'CANCELLED' ? 'Withdrawn / cancelled' : LEAVE_STATUS_LABEL[s]) }))}
-          value={status}
-          onChange={(s) => { setStatus(s); setPage(1); }}
-        />
-        <span className="spacer" />
-        <select className="input" style={{ width: 160 }} value={typeId} onChange={(e) => { setTypeId(e.target.value); setPage(1); }}>
+      <RcSeg
+        label="Request status"
+        options={REQ_TABS.map((s) => ({ value: s, icon: REQ_ICON[s], label: s === 'ALL' ? 'All' : s === 'CANCELLED' ? 'Withdrawn / cancelled' : LEAVE_STATUS_LABEL[s], count: list.data ? count(s) : undefined }))}
+        value={status}
+        onChange={(s) => { setStatus(s); setPage(1); }}
+      />
+      <div className="rc-toolbar hrl-filters">
+        <SearchBox value={q} onChange={(v) => { setQ(v); setPage(1); }} placeholder="Search name or request no." />
+        <select className="input" value={typeId} onChange={(e) => { setTypeId(e.target.value); setPage(1); }} aria-label="Leave type">
           <option value="">All leave types</option>
           {opts(look.data, 'leaveTypes').map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
         </select>
-        <select className="input" style={{ width: 160 }} value={deptId} onChange={(e) => { setDeptId(e.target.value); setPage(1); }}>
+        <select className="input" value={deptId} onChange={(e) => { setDeptId(e.target.value); setPage(1); }} aria-label="Department">
           <option value="">All departments</option>
           {opts(look.data, 'departments').map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
         </select>
-        <input className="input" style={{ width: 200 }} placeholder="Search name or request no." value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} />
+        {list.data && (
+          <span className="rc-count">
+            <b className="tnum">{list.data.total}</b> {list.data.total === 1 ? 'request' : 'requests'}
+          </span>
+        )}
       </div>
-      {list.error ? <ErrorBlock error={list.error} retry={() => list.refetch()} /> : <DataTable columns={cols} rows={list.data?.items} loading={list.isLoading} rowKey={(r) => r.id} empty="No requests match." />}
+      {list.error ? (
+        <ErrorBlock error={list.error} retry={() => list.refetch()} />
+      ) : (
+        <div className="rc-table em-table hrl-table">
+          <DataTable columns={cols} rows={list.data?.items} loading={list.isLoading} rowKey={(r) => r.id} empty="No requests match." mobileCards />
+        </div>
+      )}
       {list.data && <Pager page={page} pageSize={25} total={list.data.total} onPage={setPage} />}
       {rejecting && <RejectModal row={{ id: rejecting.id, employeeName: rejecting.employeeName, typeName: rejecting.typeName, status: rejecting.status }} onClose={() => setRejecting(null)} />}
     </div>
@@ -337,6 +567,13 @@ const HOLIDAY_TYPES = [
   { value: 'MANDATORY', label: 'Mandatory (office closed)' },
   { value: 'OPTIONAL', label: 'Optional (restricted)' },
 ];
+
+/** "2026-11-08" → parts for the date tile (parsed as a local calendar date). */
+function dateParts(key: string) {
+  const [y, m, d] = key.split('-').map(Number);
+  const dt = new Date(y!, (m ?? 1) - 1, d ?? 1);
+  return { day: d ?? '', mon: dt.toLocaleDateString('en-GB', { month: 'short' }), time: dt.getTime() };
+}
 
 function HolidaysTab() {
   const can = useCan();
@@ -360,72 +597,98 @@ function HolidaysTab() {
   // Holidays added before the one-per-date rule can still clash: flag them so HR deletes the extra one.
   const clashWith = (h: HolidayRow) => (q.data ?? []).find((o) => o.id !== h.id && o.date === h.date && holidayLocationsOverlap(o.locationIds, h.locationIds));
   const clashDates = [...new Set((q.data ?? []).filter((h) => clashWith(h)).map((h) => h.dateLabel))];
-  const cols: Column<HolidayRow>[] = [
-    { key: 'd', header: 'Date', render: (h) => <span className="tnum">{h.date}</span> },
-    { key: 'w', header: 'Day', render: (h) => h.weekday },
-    {
-      key: 'n',
-      header: 'Holiday',
-      render: (h) => {
-        const other = clashWith(h);
-        return (
-          <span>
-            {h.name}{' '}
-            {other && (
-              <Tag tone="danger" title="Two holidays on one date for the same people — keep one and delete the other">
-                Same date as {other.name}
-              </Tag>
-            )}
-          </span>
-        );
-      },
-    },
-    { key: 't', header: 'Type', render: (h) => <Tag tone={h.type === 'MANDATORY' ? 'accent' : 'outline'}>{h.type === 'MANDATORY' ? 'Mandatory' : 'Optional'}</Tag> },
-    { key: 'l', header: 'Locations', render: (h) => h.locations },
-    ...(manage
-      ? [
-          {
-            key: 'x',
-            header: '',
-            render: (h: HolidayRow) => (
-              <div className="row" style={{ justifyContent: 'flex-end', flexWrap: 'nowrap' }} onClick={(e) => e.stopPropagation()}>
-                <button className="btn btn-ghost btn-sm" onClick={() => setForm(h)}>Edit</button>
-                <button className="btn btn-ghost btn-sm" onClick={() => setRemoving(h)}>Delete</button>
-              </div>
-            ),
-          },
-        ]
-      : []),
-  ];
+  const rows = q.data ?? [];
+  const mandatory = rows.filter((h) => h.type === 'MANDATORY').length;
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const nextId = rows.find((h) => dateParts(h.date).time >= today.getTime())?.id;
   return (
-    <div className="stack" style={{ gap: 12 }}>
-      <div className="lp-toolbar">
+    <div className="stack" style={{ gap: 14 }}>
+      <div className="rc-toolbar">
         {manage && (
           <>
-            <button className="btn btn-primary btn-sm" onClick={() => setForm('add')}>Add holiday</button>
-            <button className="btn btn-secondary btn-sm" onClick={() => setTool('import')}>Import list</button>
-            <button className="btn btn-secondary btn-sm" onClick={() => setTool('copy')}>Copy from {year - 1}</button>
+            <button className="btn btn-primary btn-sm hrl-btn" onClick={() => setForm('add')}><Icon name="plus" size={14} />Add holiday</button>
+            <button className="btn btn-secondary btn-sm hrl-btn" onClick={() => setTool('import')}><Icon name="download" size={14} />Import list</button>
+            <button className="btn btn-secondary btn-sm hrl-btn" onClick={() => setTool('copy')}><Icon name="refresh" size={14} />Copy from {year - 1}</button>
           </>
         )}
-        <span className="spacer" />
-        <Seg options={[thisYear - 1, thisYear, thisYear + 1].map((y) => ({ value: String(y), label: String(y) }))} value={String(year)} onChange={(v) => setYear(Number(v))} />
+        <span className="hrl-spacer" />
+        {q.data && (
+          <span className="hrl-hsum">
+            <b className="tnum">{rows.length}</b> holidays · <b className="tnum">{mandatory}</b> mandatory · <b className="tnum">{rows.length - mandatory}</b> optional
+          </span>
+        )}
+        <RcSeg label="Year" options={[thisYear - 1, thisYear, thisYear + 1].map((y) => ({ value: String(y), label: String(y) }))} value={String(year)} onChange={(v) => setYear(Number(v))} />
       </div>
-      <div className="note">
-        Mandatory holidays are paid days off: they are skipped in leave day counts, attendance and payroll working days. Optional holidays stay working days — employees take them as leave.{' '}
-        {rules.data &&
-          (rules.data.enabled
-          ? `Anyone called in to work on a holiday or weekly off logs the hours in their timesheet; when the timesheet gets final approval, comp-off is credited automatically — 1 day for ${dur(rules.data.fullDayMinutes)} or more (capped at the shift length), ½ day for ${dur(rules.data.halfDayMinutes)} or more — valid for ${rules.data.expiryDays} days.`
-          : 'Comp-off is switched off (no active comp-off leave type), so holiday work is not credited.')}
+      <div className="hrl-note">
+        <Icon name="sun" size={16} />
+        <span>
+          Mandatory holidays are paid days off: they are skipped in leave day counts, attendance and payroll working days. Optional holidays stay working days — employees take them as leave.{' '}
+          {rules.data &&
+            (rules.data.enabled
+            ? `Anyone called in to work on a holiday or weekly off logs the hours in their timesheet; when the timesheet gets final approval, comp-off is credited automatically — 1 day for ${dur(rules.data.fullDayMinutes)} or more (capped at the shift length), ½ day for ${dur(rules.data.halfDayMinutes)} or more — valid for ${rules.data.expiryDays} days.`
+            : 'Comp-off is switched off (no active comp-off leave type), so holiday work is not credited.')}
+        </span>
       </div>
       {clashDates.length > 0 && (
-        <div className="note" style={{ borderColor: 'var(--color-danger)', color: 'var(--color-danger)' }}>
-          {clashDates.join(', ')} {clashDates.length === 1 ? 'has' : 'have'} two holidays for the same people. Keep one and delete the other — only one holiday per date is allowed.
+        <div className="hrl-note danger">
+          <Icon name="alert" size={16} />
+          <span>{clashDates.join(', ')} {clashDates.length === 1 ? 'has' : 'have'} two holidays for the same people. Keep one and delete the other — only one holiday per date is allowed.</span>
         </div>
       )}
       {q.error ? (
         <ErrorBlock error={q.error} retry={() => q.refetch()} />
+      ) : q.isLoading ? (
+        <Loading />
+      ) : rows.length === 0 ? (
+        <RcEmpty icon="sun" title={`No holidays for ${year}`}>{manage ? `No holidays for ${year} yet — add one or import a ready-made list.` : `No holidays published for ${year} yet.`}</RcEmpty>
       ) : (
-        <DataTable columns={cols} rows={q.data} loading={q.isLoading} rowKey={(h) => h.id} onRowClick={manage ? (h) => setForm(h) : undefined} empty={manage ? `No holidays for ${year} yet — add one or import a ready-made list.` : `No holidays published for ${year} yet.`} />
+        <div className="hrl-hgrid">
+          {rows.map((h) => {
+            const p = dateParts(h.date);
+            const other = clashWith(h);
+            const past = p.time < today.getTime();
+            const open = manage ? () => setForm(h) : undefined;
+            return (
+              <article
+                key={h.id}
+                className={`hrl-hol ${h.type === 'MANDATORY' ? 'mand' : 'opt'}${past ? ' past' : ''}${h.id === nextId ? ' next' : ''}${other ? ' clash' : ''}${open ? ' clickable' : ''}`}
+                role={open ? 'button' : undefined}
+                tabIndex={open ? 0 : undefined}
+                onClick={open}
+                onKeyDown={open ? (e) => (e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget && (e.preventDefault(), open()) : undefined}
+              >
+                <span className="hrl-hol-date" aria-hidden="true">
+                  <span className="hrl-hol-mon">{p.mon}</span>
+                  <span className="hrl-hol-day tnum">{p.day}</span>
+                  <span className="hrl-hol-wd">{h.weekday}</span>
+                </span>
+                <span className="hrl-hol-body">
+                  <b className="hrl-hol-name">{h.name}</b>
+                  <span className="hrl-hol-meta">
+                    <span className="tnum">{h.date}</span>
+                    {h.id === nextId && <span className="hrl-hol-next">Next up</span>}
+                  </span>
+                  <span className="hrl-hol-tags">
+                    <span className={`hrl-htype ${h.type === 'MANDATORY' ? 'mand' : 'opt'}`}>{h.type === 'MANDATORY' ? 'Mandatory' : 'Optional'}</span>
+                    <span className="hrl-hol-loc" title={h.locations}><Icon name="mapPin" size={12} />{h.locations}</span>
+                  </span>
+                  {other && (
+                    <span className="em-status s-deleted hrl-hol-clash" title="Two holidays on one date for the same people — keep one and delete the other">
+                      <i aria-hidden="true" />Same date as {other.name}
+                    </span>
+                  )}
+                </span>
+                {manage && (
+                  <span className="hrl-hol-acts" onClick={(e) => e.stopPropagation()}>
+                    <ActBtn icon="pen" label="Edit" onClick={() => setForm(h)} />
+                    <ActBtn icon="trash" label="Delete" danger onClick={() => setRemoving(h)} />
+                  </span>
+                )}
+              </article>
+            );
+          })}
+        </div>
       )}
       {form && <HolidayForm row={form === 'add' ? null : form} onClose={() => setForm(null)} />}
       {tool === 'import' && <HolidayImportForm year={year} onClose={() => setTool(null)} />}
@@ -477,7 +740,8 @@ function HolidayForm({ row, onClose }: { row: HolidayRow | null; onClose: () => 
   if (look.isLoading) return null;
   return (
     <FormModal
-      title={row ? `Edit ${row.name}` : 'Add holiday'}
+      className={RC_DLG}
+      title={<RcDlgTitle icon={row ? 'pen' : 'sun'} sub={row ? row.dateLabel : 'One day or a range of days'}>{row ? `Edit ${row.name}` : 'Add holiday'}</RcDlgTitle>}
       fields={fields}
       initial={row ? { name: row.name, date: row.date, type: row.type, locationIds: row.locationIds } : { type: 'MANDATORY' }}
       submitLabel={row ? 'Save' : 'Add holiday'}
@@ -504,7 +768,8 @@ function HolidayImportForm({ year, onClose }: { year: number; onClose: () => voi
     : [{ name: 'calendar', label: 'Holiday list', type: 'select', span: 2, required: true, options: HOLIDAY_CALENDARS.map((c) => ({ value: c, label: c === 'National' ? 'National (all India)' : `${c} (national + state)` })) }];
   return (
     <FormModal
-      title={uk ? `Import ${year} UK bank holidays` : `Import ${year} holidays`}
+      className={RC_DLG}
+      title={<RcDlgTitle icon="download" sub="Ready-made list · safe to import twice">{uk ? `Import ${year} UK bank holidays` : `Import ${year} holidays`}</RcDlgTitle>}
       intro={
         uk
           ? "Adds the GOV.UK bank holidays for the year, with substitute days. They apply to the work locations set to that nation (Work locations → nation); if no location has a nation yet they apply to every location. Dates that already have a holiday are skipped, so importing twice is safe."

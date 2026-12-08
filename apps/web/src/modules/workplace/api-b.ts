@@ -22,6 +22,7 @@ import type {
   FacilityListResponse,
   FacilityRow,
   FrontDeskCard,
+  GameHint,
   GameKey,
   GameResult,
   GameStart,
@@ -138,7 +139,8 @@ export const hubApi = {
   // Wellness
   wellnessToday: () => get<WellnessToday>('/wellness/today'),
   startGame: (game: GameKey) => post<GameStart>(`/wellness/${game}/start`),
-  completeGame: (game: GameKey, b: { startToken: string; solution: unknown; hintsUsed: number; moves?: number; revealed: boolean }) => post<GameResult>(`/wellness/${game}/complete`, b),
+  completeGame: (game: GameKey, b: { startToken: string; solution: unknown; moves?: number; revealed: boolean }) => post<GameResult>(`/wellness/${game}/complete`, b),
+  gameHint: (game: GameKey, b: { startToken: string; state: unknown; selected?: [number, number] }) => post<GameHint>(`/wellness/${game}/hint`, b),
   leaderboard: (week: 'current' | 'last') => get<LeaderboardResponse>('/wellness/leaderboard', { week }),
   wellnessSettings: () => get<WellnessSettingsView>('/wellness/settings'),
   updateWellnessSettings: (b: { enabledGames?: GameKey[]; unlockTime?: string }) => patch<WellnessSettingsView>('/wellness/settings', b),

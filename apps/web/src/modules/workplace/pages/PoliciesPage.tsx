@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import { WP_POLICY_CATEGORIES, WP_POLICY_CATEGORY_LABEL, type PolicyComplianceRow, type PolicyCompliancePerson, type PolicyDetail, type PolicyRow, type WpHolidayRow } from '@lexisora/shared';
+import { WP_POLICY_CATEGORIES, WP_POLICY_CATEGORY_LABEL, type PolicyComplianceRow, type PolicyCompliancePerson, type PolicyDetail, type PolicyRow, type WpAudienceRule, type WpHolidayRow } from '@lexisora/shared';
 import { download, fileUrl } from '@/lib/api';
 import { useCan } from '@/lib/auth';
 import { useAction } from '@/lib/query';
@@ -32,6 +32,22 @@ const CAT: Record<string, { icon: IconName; color: string }> = {
 const catOf = (c: string) => CAT[c] ?? CAT.OTHER!;
 const catLabel = (c: string) => WP_POLICY_CATEGORY_LABEL[c as keyof typeof WP_POLICY_CATEGORY_LABEL] ?? c;
 const tint = (color: string) => ({ '--pc': color }) as CSSProperties;
+
+/**
+ * Audience picker options — the same departments / projects the notice form offers (D:/P: keys).
+ * Nothing picked = everyone.
+ */
+function useAudienceField(): FieldDef {
+  const opts = useQuery({ queryKey: wpKeys.noticeAudiences, queryFn: wpApi.noticeAudiences, staleTime: 60_000 });
+  const options = [
+    ...(opts.data?.departments ?? []).map((d) => ({ value: `D:${d.value}`, label: d.label })),
+    ...(opts.data?.projects ?? []).map((p) => ({ value: `P:${p.value}`, label: `${p.label} (project)` })),
+  ];
+  return { name: 'audience', label: 'Applies to', type: 'multiselect', span: 2, options, hint: 'Pick departments or projects — leave empty for everyone' };
+}
+const audienceKeys = (rules: WpAudienceRule[]) => rules.filter((r) => r.refId && (r.type === 'DEPARTMENT' || r.type === 'PROJECT')).map((r) => `${r.type === 'DEPARTMENT' ? 'D' : 'P'}:${r.refId}`);
+const audienceRules = (keys: unknown): WpAudienceRule[] =>
+  (Array.isArray(keys) ? (keys as string[]) : []).map((k) => ({ type: k.startsWith('D:') ? ('DEPARTMENT' as const) : ('PROJECT' as const), refId: k.slice(2) }));
 
 /** "12 / 40" → [12, 40]. */
 const ratio = (s: string | null): [number, number] | null => {
@@ -121,12 +137,9 @@ export default function PoliciesPage() {
     { value: 'all', label: 'All policies', icon: 'book', count: counts?.all ?? null },
     { value: 'pending', label: 'Pending for me', icon: 'hourglass', count: counts?.pending ?? null },
     { value: 'holidays', label: 'Holiday list', icon: 'sun' },
-    ...(manage
-      ? [
-          { value: 'compliance' as const, label: 'Compliance', icon: 'shield' as IconName },
-          { value: 'archived' as const, label: 'Archived', icon: 'archive' as IconName, count: counts?.archived || null },
-        ]
-      : []),
+    // Managers see compliance for their own team (scoped by the API); HR sees everyone.
+    ...(manage || overview.data?.complianceScope ? [{ value: 'compliance' as const, label: overview.data?.complianceScope === 'team' ? 'Team compliance' : 'Compliance', icon: 'shield' as IconName }] : []),
+    ...(manage ? [{ value: 'archived' as const, label: 'Archived', icon: 'archive' as IconName, count: counts?.archived || null }] : []),
   ];
 
   return (
@@ -271,7 +284,7 @@ export default function PoliciesPage() {
         </div>
       )}
       {tab === 'holidays' && <HolidayTab />}
-      {tab === 'compliance' && manage && <ComplianceTab onOpen={(id) => openReader(id)} />}
+      {tab === 'compliance' && (manage || !!overview.data?.complianceScope) && <ComplianceTab onOpen={(id) => openReader(id)} canRemind={manage} />}
 
       {readId && <PolicyReader id={readId} onClose={() => openReader(null)} />}
       {upload && <UploadPolicyForm onClose={() => setUpload(false)} />}
@@ -368,8 +381,11 @@ function PolicyReader({ id, onClose }: { id: string; onClose: () => void }) {
   const [checked, setChecked] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [newVersion, setNewVersion] = useState(false);
+  const [editAudience, setEditAudience] = useState(false);
   const [confirm, setConfirm] = useState<'archive' | null>(null);
   const opened = useRef(Date.now());
+  /** Seconds still to wait per the server (which records the first open); counts down from `opened`. */
+  const [serverWait, setServerWait] = useState<number | null>(null);
 
   useEffect(() => {
     const k = (e: KeyboardEvent) => e.key === 'Escape' && !newVersion && !confirm && onClose();
@@ -388,7 +404,25 @@ function PolicyReader({ id, onClose }: { id: string; onClose: () => void }) {
   const shown = p?.versions.find((v) => v.id === (versionId ?? current?.id)) ?? current;
   const needsAck = !!p && p.myState === 'PENDING' && shown?.id === current?.id;
   const minRead = p?.minReadSeconds ?? 10;
-  const remaining = Math.max(0, minRead - seconds);
+  const remaining = Math.max(0, (serverWait ?? minRead) - seconds);
+  // Tell the server the reader is open: the minimum read time is enforced from its first-open time.
+  const currentId = needsAck ? current?.id : undefined;
+  useEffect(() => {
+    if (!currentId) return;
+    let live = true;
+    wpApi
+      .openPolicy(currentId)
+      .then((r) => {
+        if (!live) return;
+        opened.current = Date.now();
+        setSeconds(0);
+        setServerWait(r.remainingSeconds);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [currentId]);
   const c = catOf(p?.category ?? 'OTHER');
   const comp = ratio(p?.compliance ?? null);
 
@@ -538,6 +572,7 @@ function PolicyReader({ id, onClose }: { id: string; onClose: () => void }) {
                     { icon: 'user', label: 'Published by', value: shown?.publishedBy ?? '—', hide: !shown?.publishedBy },
                     { icon: 'clock', label: 'Published', value: shown?.publishedAt ? dayMonthTime(shown.publishedAt) : '—', hide: !shown?.publishedAt },
                     { icon: 'pen', label: 'Acknowledgement', value: p.requiresAck ? `Required · within ${p.ackDueDays} days` : 'Not needed' },
+                    { icon: 'users', label: 'Applies to', value: p.audienceLabel, hide: !manage },
                     { icon: 'hourglass', label: 'Your due date', value: p.dueAt ? dayMonthTime(p.dueAt) : '—', hide: p.myState !== 'PENDING' || !p.dueAt },
                   ]}
                 />
@@ -592,6 +627,10 @@ function PolicyReader({ id, onClose }: { id: string; onClose: () => void }) {
                           <Icon name="upload" size={14} />
                           New version
                         </button>
+                        <button className="btn btn-ghost btn-sm" onClick={() => setEditAudience(true)}>
+                          <Icon name="users" size={14} />
+                          Audience
+                        </button>
                         <button className="btn btn-ghost btn-sm wk-danger-ghost" onClick={() => setConfirm('archive')}>
                           <Icon name="archive" size={14} />
                           Archive
@@ -610,6 +649,7 @@ function PolicyReader({ id, onClose }: { id: string; onClose: () => void }) {
           </div>
         )}
         {newVersion && p && <NewVersionForm policy={p} onClose={() => setNewVersion(false)} />}
+        {editAudience && p && <AudienceForm policy={p} onClose={() => setEditAudience(false)} />}
         {confirm === 'archive' && (
           <ConfirmDialog
             title="Archive this policy?"
@@ -634,6 +674,7 @@ const yesNo = [
 
 function UploadPolicyForm({ onClose }: { onClose: () => void }) {
   const create = useAction((b: Record<string, unknown>) => wpApi.createPolicy(b), { success: 'Policy published', invalidate: [wpKeys.policies, wpKeys.dashboard] });
+  const audience = useAudienceField();
   const fields: FieldDef[] = [
     { name: 'title', label: 'Title', type: 'text', required: true, span: 2 },
     { name: 'fileId', label: 'File', type: 'file', required: true, span: 2, category: 'policy', accept: 'application/pdf', hint: 'PDF, up to 20 MB' },
@@ -647,6 +688,7 @@ function UploadPolicyForm({ onClose }: { onClose: () => void }) {
     },
     { name: 'effectiveFrom', label: 'Effective from', type: 'date' },
     { name: 'ackDueDays', label: 'Acknowledge within (days)', type: 'number', showIf: (v) => v.requiresAck !== 'No' },
+    audience,
     { name: 'changeSummary', label: 'What changed', type: 'area', span: 2, placeholder: 'Optional summary shown above the document' },
   ];
   return (
@@ -655,7 +697,7 @@ function UploadPolicyForm({ onClose }: { onClose: () => void }) {
       intro={
         <div className="wk-hint">
           <Icon name="bell" size={15} />
-          <span>Everyone is notified when you publish. Policies that need acknowledgement show up in each employee’s to-do list until they confirm.</span>
+          <span>Everyone it applies to is notified when you publish. Policies that need acknowledgement show up in each employee’s to-do list until they confirm.</span>
         </div>
       }
       fields={fields}
@@ -671,6 +713,7 @@ function UploadPolicyForm({ onClose }: { onClose: () => void }) {
           effectiveFrom: v.effectiveFrom || null,
           ackDueDays: Number(v.ackDueDays) > 0 ? Number(v.ackDueDays) : 7,
           changeSummary: v.changeSummary || null,
+          audiences: audienceRules(v.audience),
         })
       }
     />
@@ -704,6 +747,33 @@ function NewVersionForm({ policy, onClose }: { policy: PolicyDetail; onClose: ()
       submitLabel="Publish version"
       onClose={onClose}
       onSubmit={(v) => save.mutateAsync({ fileId: v.fileId, effectiveFrom: v.effectiveFrom || null, changeSummary: v.changeSummary || null, requiresReack: v.requiresReack !== 'No' })}
+    />
+  );
+}
+
+/** Change who the policy applies to: newcomers get a requirement, pending ones outside it are dropped. */
+function AudienceForm({ policy, onClose }: { policy: PolicyDetail; onClose: () => void }) {
+  const qc = useQueryClient();
+  const audience = useAudienceField();
+  const save = useAction((b: { audiences: WpAudienceRule[] }) => wpApi.setPolicyAudience(policy.id, b.audiences), {
+    success: 'Audience updated',
+    invalidate: [wpKeys.policies, wpKeys.dashboard],
+    onSuccess: (d) => qc.setQueryData(wpKeys.policy(policy.id), d),
+  });
+  return (
+    <FormModal
+      title={<DialogTitle icon="users">Who {policy.title} applies to</DialogTitle>}
+      intro={
+        <div className="wk-hint">
+          <Icon name="bell" size={15} />
+          <span>People added to the audience are asked to acknowledge the current version. Acknowledgements already given are kept.</span>
+        </div>
+      }
+      fields={[audience]}
+      initial={{ audience: audienceKeys(policy.audiences) }}
+      submitLabel="Save"
+      onClose={onClose}
+      onSubmit={(v) => save.mutateAsync({ audiences: audienceRules(v.audience) })}
     />
   );
 }
@@ -997,7 +1067,7 @@ function YearGrid({ year, items }: { year: number; items: Hol[] }) {
 
 // ── Compliance ─────────────────────────────────────────────────────────────
 
-function ComplianceTab({ onOpen }: { onOpen: (id: string) => void }) {
+function ComplianceTab({ onOpen, canRemind }: { onOpen: (id: string) => void; canRemind: boolean }) {
   const { data, isLoading, error, refetch } = useQuery({ queryKey: wpKeys.compliance, queryFn: wpApi.compliance });
   const [sel, setSel] = useState<PolicyComplianceRow | null>(null);
   const rows = data ?? [];
@@ -1041,12 +1111,12 @@ function ComplianceTab({ onOpen }: { onOpen: (id: string) => void }) {
           <DataTable columns={cols} rows={data} rowKey={(r) => r.id} loading={isLoading} onRowClick={setSel} empty="No policies require acknowledgement." />
         </div>
       </div>
-      {sel && <ComplianceDrawer row={sel} onClose={() => setSel(null)} onOpen={() => onOpen(sel.id)} />}
+      {sel && <ComplianceDrawer row={sel} canRemind={canRemind} onClose={() => setSel(null)} onOpen={() => onOpen(sel.id)} />}
     </>
   );
 }
 
-function ComplianceDrawer({ row, onClose, onOpen }: { row: PolicyComplianceRow; onClose: () => void; onOpen: () => void }) {
+function ComplianceDrawer({ row, canRemind, onClose, onOpen }: { row: PolicyComplianceRow; canRemind: boolean; onClose: () => void; onOpen: () => void }) {
   const { toastError } = useToast();
   const [state, setState] = useState<'pending' | 'overdue' | 'done'>('pending');
   const { data, isLoading } = useQuery({ queryKey: wpKeys.compliancePeople(row.id, state), queryFn: () => wpApi.compliancePeople(row.id, state) });
@@ -1106,10 +1176,12 @@ function ComplianceDrawer({ row, onClose, onOpen }: { row: PolicyComplianceRow; 
                 <Icon name="download" size={14} />
                 Export CSV
               </button>
-              <button className="btn btn-secondary btn-sm" disabled={!row.pending || remind.isPending} onClick={() => remind.mutate(undefined)}>
-                <Icon name="bell" size={14} />
-                Remind
-              </button>
+              {canRemind && (
+                <button className="btn btn-secondary btn-sm" disabled={!row.pending || remind.isPending} onClick={() => remind.mutate(undefined)}>
+                  <Icon name="bell" size={14} />
+                  Remind
+                </button>
+              )}
             </div>
           </div>
           {isLoading && <Loading />}

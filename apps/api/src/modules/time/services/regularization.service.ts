@@ -11,8 +11,8 @@ import { requireContext, type RequestContext } from '../../../core/context/reque
 import { AppError, forbidden, notFound } from '../../../core/http/errors';
 import { CrossReader } from '../cross';
 import { attachmentError, CORRECTION_ATTACHMENT } from '../lib/attachments';
-import { canExcuseLate } from '../lib/day-calc';
-import { addDays, dateOf, dayLabel, istHm, istInstant, istKeyOf, keyOf, monthOf, monthRange, parseHm } from '../lib/time-utils';
+import { canExcuseLate, crossesMidnight, isWeeklyOff, offDayCorrectionError, reversedTimesError } from '../lib/day-calc';
+import { addDays, dateOf, dayLabel, istHm, istInstant, istKeyOf, keyOf, monthOf, monthRange, overdueReminder, parseHm } from '../lib/time-utils';
 import { AttendanceService } from './attendance.service';
 import { PeriodLockService } from './period-lock.service';
 import { PolicyService } from './policy.service';
@@ -43,7 +43,7 @@ export class RegularizationService {
     const today = istKeyOf(new Date());
     if (input.date > today) throw new AppError(422, 'REGULARIZATION_FUTURE', "You can't regularize a future date");
     // Same policy column as My attendance shows for that day (HYBRID / WFH days use the effective one).
-    const { policy } = await this.attendance.resolve(emp, input.date);
+    const { policy, shift, location } = await this.attendance.resolve(emp, input.date);
     if (input.date < addDays(today, -policy.regularizationWindowDays)) {
       throw new AppError(422, 'REGULARIZATION_WINDOW', `Corrections must be requested within ${policy.regularizationWindowDays} days`);
     }
@@ -64,11 +64,25 @@ export class RegularizationService {
       const day = await this.prisma.attendanceDay.findFirst({ where: { employeeId, date: dateOf(input.date) }, select: { isLate: true, lateExcused: true } });
       if (!day || !canExcuseLate(day)) throw new AppError(422, 'NOT_LATE', 'There is no late mark to excuse on this date');
     } else {
+      // A weekly off / holiday needs no correction unless it was worked (there are punches to fix).
+      const holidays = await this.policies.holidaysBetween(input.date, input.date);
+      const hasPunches = (await this.prisma.attendancePunch.count({ where: { employeeId, attendanceDate: dateOf(input.date), status: 'ACCEPTED' } })) > 0;
+      const offErr = offDayCorrectionError({ weeklyOff: isWeeklyOff(input.date, shift), holidayName: this.policies.holidayName(holidays, input.date, emp.workLocationId ?? location?.id ?? null), hasPunches });
+      if (offErr) throw new AppError(422, 'REGULARIZATION_OFF_DAY', offErr);
+      if (input.correctedIn && input.correctedOut) {
+        const err = reversedTimesError(parseHm(input.correctedIn), parseHm(input.correctedOut), shift);
+        if (err) throw new AppError(422, 'REGULARIZATION_SPAN', err, { fieldErrors: { correctedOut: ['Must be after the punch-in'] } });
+      }
       inAt = input.correctedIn ? istInstant(input.date, parseHm(input.correctedIn)) : null;
       outAt = input.correctedOut ? istInstant(input.date, parseHm(input.correctedOut)) : null;
       if (inAt && outAt && outAt <= inAt) outAt = new Date(outAt.getTime() + 86_400_000); // night shift out after midnight
       // The corrected day must end up as one complete span: a missing side comes from what was recorded.
-      const span = await this.correctedSpan(employeeId, input.date, inAt, outAt);
+      let span = await this.correctedSpan(employeeId, input.date, inAt, outAt);
+      // Night shift, only the out time corrected: an early-morning out belongs to the next calendar day.
+      if (outAt && !inAt && span.inAt && span.outAt && span.outAt <= span.inAt && crossesMidnight(shift)) {
+        outAt = new Date(outAt.getTime() + 86_400_000);
+        span = await this.correctedSpan(employeeId, input.date, inAt, outAt);
+      }
       if (span.openNow) throw new AppError(422, 'PUNCHED_IN', "You're punched in right now · punch out first, then correct the day");
       if (!span.inAt || !span.outAt) throw new AppError(422, 'REGULARIZATION_INCOMPLETE', span.inAt ? 'Enter the punch-out time too' : 'Enter the punch-in time too', { fieldErrors: { [span.inAt ? 'correctedOut' : 'correctedIn']: ['Required for this correction'] } });
       if (span.outAt <= span.inAt) throw new AppError(422, 'REGULARIZATION_SPAN', 'The punch-out must be after the punch-in');
@@ -141,6 +155,45 @@ export class RegularizationService {
     const where: any = { ...this.scopeWhere(ctx), ...(status && status !== 'ALL' ? { status } : {}) };
     if (ctx.employeeId) where.employeeId = { not: ctx.employeeId };
     return this.rows(await this.prisma.attendanceRegularization.findMany({ where, orderBy: [{ status: 'asc' }, { createdAt: 'desc' }], take: 100 }));
+  }
+
+  /**
+   * Daily (IST morning): a correction still PENDING once its day has passed reminds the approver; from
+   * 3 days past, HR (attendance.manage) is told too (with no approver, HR straight away). The start is
+   * the later of the corrected date and the day it was requested (a correction is always for a past
+   * date, so one raised today is not overdue yet). Non-destructive and idempotent per day.
+   */
+  async remindOverdue(now = new Date()): Promise<number> {
+    const today = istKeyOf(now);
+    const pending = await this.prisma.attendanceRegularization.findMany({ where: { status: 'PENDING', date: { lt: dateOf(today) } }, orderBy: { date: 'asc' } });
+    if (!pending.length) return 0;
+    const sent = await this.prisma.notification.findMany({ where: { type: { in: ['regularization.overdue', 'regularization.overdue.hr'] }, createdAt: { gte: istInstant(today, 0) } }, select: { type: true, userId: true, link: true } });
+    const done = new Set(sent.map((n) => `${n.type}|${n.userId}|${n.link}`));
+    const names = new Map((await this.prisma.employee.findMany({ where: { id: { in: [...new Set(pending.map((r) => r.employeeId))] } }, select: { id: true, fullName: true, userId: true } })).map((e) => [e.id, e]));
+    let hr: string[] | null = null;
+    let n = 0;
+    for (const r of pending) {
+      const date = keyOf(r.date);
+      const raised = istKeyOf(r.createdAt);
+      const due = overdueReminder(raised > date ? raised : date, today);
+      if (!due.due) continue;
+      const emp = names.get(r.employeeId);
+      const link = `/approvals?tab=corrections&id=${r.id}`;
+      const fresh = (type: string, users: string[]) => users.filter((u) => u !== emp?.userId && !done.has(`${type}|${u}|${link}`));
+      const what = `${REGULARIZATION_TYPE_LABEL[r.type]} · ${dayLabel(date)}`;
+      const approverUsers = fresh('regularization.overdue', r.approverEmployeeId ? await this.notifications.usersForEmployees([r.approverEmployeeId]) : []);
+      if (approverUsers.length) {
+        await this.notifications.notify({ userIds: approverUsers, type: 'regularization.overdue', title: `${emp?.fullName ?? 'An employee'}'s attendance correction is still waiting for you`, body: `${what} · pending ${due.daysPast} ${due.daysPast === 1 ? 'day' : 'days'}`, link, from: 'Attendance' });
+      }
+      let hrUsers: string[] = [];
+      if (due.notifyHr || !r.approverEmployeeId) {
+        hr ??= await this.notifications.usersWithPermission('attendance.manage');
+        hrUsers = fresh('regularization.overdue.hr', hr);
+        if (hrUsers.length) await this.notifications.notify({ userIds: hrUsers, type: 'regularization.overdue.hr', title: `Attendance correction pending ${due.daysPast} ${due.daysPast === 1 ? 'day' : 'days'}: ${emp?.fullName ?? 'employee'}`, body: `${what}${r.approverEmployeeId ? '' : ' · no approver is set'}`, link, from: 'Attendance' });
+      }
+      if (approverUsers.length || hrUsers.length) n++;
+    }
+    return n;
   }
 
   async pendingCount(ctx: RequestContext): Promise<number> {

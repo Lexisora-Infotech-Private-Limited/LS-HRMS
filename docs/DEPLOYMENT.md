@@ -76,32 +76,43 @@ The browser is intentionally not exposed directly to the public internet.
 
 ## 5. Desktop tracker for remote staff
 
-**Automatic:** every merge to `main` builds the installer in CI (job `tracker-windows`, which also writes
-`latest.json`). The deploy job copies both to the server (`.tracker-release/`) and `deploy.sh` publishes
-them, unless the same or a newer version is already published. To ship a new tracker version, bump
-`version` in `apps/tracker/package.json` and merge. Nothing has to be uploaded by hand.
+There are three installers — Windows (`.exe`), Linux (`.AppImage`), macOS (`.dmg`) — published
+independently, one per platform. **My profile → Devices** in the web portal shows one download card per
+platform; a card only appears once something has been published for it.
 
-**By hand**, e.g. to publish right away, or with release notes: build on a Windows PC and upload:
+**Automatic:** every merge to `main` builds all three in CI (jobs `tracker-windows`, `tracker-linux`,
+`tracker-mac` — the macOS job runs on a GitHub-hosted Mac runner, so no physical Mac is needed — each
+also writes its own `latest.json`). The deploy job copies them to the server (`.tracker-release/`,
+`.tracker-release-linux/`, `.tracker-release-mac/`) and `deploy.sh` publishes each, unless the same or a
+newer version is already published for that platform. To ship a new tracker version, bump `version` in
+`apps/tracker/package.json` and merge. Nothing has to be uploaded by hand.
+
+**By hand**, e.g. to publish right away or with release notes: build on the matching OS (Windows/Linux
+builds can both be done from a Windows PC; macOS still needs an actual Mac for a local build, though CI
+no longer requires one) and upload:
 
 ```powershell
-deploy.bat tracker                                   # same as menu [8]
-# or: powershell -ExecutionPolicy Bypass -File deploy\publish-tracker.ps1 [-ServerUrl https://hrms.example.com] [-Notes "..."]
-#     ... -InstallerPath <exe built in CI>   upload a CI build      ... -Local   this PC's Docker stack instead
+deploy.bat tracker                                   # same as menu [8] — builds + publishes Windows AND Linux
+# or: powershell -ExecutionPolicy Bypass -File deploy\publish-tracker.ps1 -Platform win|linux|mac [-ServerUrl https://hrms.example.com] [-Notes "..."]
+#     ... -InstallerPath <file built in CI, or a .dmg built on a Mac>   upload a build made elsewhere
+#     ... -Local   this PC's Docker stack instead of uploading to a remote server
 ```
 
 - The server the app connects to out of the box is `serverUrl` in `apps/tracker/tracker.config.json`
   (the live HRMS). Change it there (or pass `-ServerUrl` / set `LEXISORA_SERVER_URL`) if the live
   address changes; unpaired trackers move to the new build's server when they are updated.
 - The script asks for a **platform-admin** login on that server and uploads the installer
-  (`POST /api/v1/tracker/releases`). Employees download it from **My profile → Devices → Download for
-  Windows**; installed trackers see it under **Settings → Check for updates**. Bump `version` in
+  (`POST /api/v1/tracker/releases/<platform>`). Employees download it from **My profile → Devices**;
+  installed trackers see it under **Settings → Check for updates**. Bump `version` in
   `apps/tracker/package.json` before publishing an update.
 - Employees sign in to the tracker with the same email and password as the web portal; the workspace
   is optional (the server finds it from the email). Accounts without an employee record are told to
   ask HR — the tracker needs an employee to record time against.
-- The installer is not code-signed, so Windows shows "Windows protected your PC" on first run:
-  **More info → Run anyway**. Only an Authenticode certificate (`CSC_LINK` / `CSC_KEY_PASSWORD` at build
-  time, or Azure Trusted Signing) removes that warning.
+- None of the three installers are code-signed yet, so each OS warns once on first run — the exact steps
+  are shown right on the portal's download card for that platform (Windows SmartScreen "More info → Run
+  anyway"; Linux needs the AppImage marked executable first; macOS Gatekeeper needs right-click → Open).
+  Only a platform-specific signing certificate (Windows: `CSC_LINK` / `CSC_KEY_PASSWORD` at build time, or
+  Azure Trusted Signing; macOS: an Apple Developer ID + notarization) removes that warning.
 - **Smart App Control** (Windows 11, Windows Security → App & browser control) blocks unsigned apps
   outright: no "Run anyway", the tracker simply won't start. Check a PC with
   `(Get-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy).VerifiedAndReputablePolicyState`

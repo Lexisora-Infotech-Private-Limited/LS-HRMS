@@ -361,7 +361,8 @@ export function boardAccess(a: BoardAccessInput): { canView: boolean; canManage:
   return {
     canView,
     canManage: a.viewAll || a.isDeptLead || a.isProjectLead,
-    canAllocate: a.viewAll || a.isDeptLead,
+    // The project lead staffs every board of their own project (not only the department lead).
+    canAllocate: a.viewAll || a.isDeptLead || a.isProjectLead,
   };
 }
 

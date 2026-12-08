@@ -162,3 +162,11 @@ export function pickAssignee(members: string[], openCounts: Map<string, number>)
 }
 
 export const AUTO_CLOSE_DAYS_DEFAULT = 7;
+
+/**
+ * The requester may escalate their own ticket once, while it is open, below the top level and
+ * its SLA is at risk or breached (agents keep their own, unconditional escalate right).
+ */
+export function requesterMayEscalate(p: { isRequester: boolean; open: boolean; slaState: string; escalationLevel: number; requesterEscalatedAt: Date | null }): boolean {
+  return p.isRequester && p.open && !p.requesterEscalatedAt && p.escalationLevel < 2 && (p.slaState === 'AT_RISK' || p.slaState === 'BREACHED');
+}

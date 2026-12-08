@@ -14,8 +14,94 @@ import {
   type TrackerEvent,
   type TrackerTimelineBlock,
 } from '@lexisora/shared';
+import { desktopPunchAllowed, type Audience, type LocationRules, type PolicyRules } from '../time/lib/policy';
 
 export { estimateSkewSeconds, resolveSegmentKind, summarizeSegments, validateSegments, SKEW_CORRECT_THRESHOLD_SEC };
+
+// ── alerts to the employee's head (reporting manager / team lead) ───────────
+/** Minutes before a punched-in employee's silent tracker / open idle span is reported. */
+export const TRACKER_ALERT_MINUTES = { offline: 15, idle: 30 } as const;
+
+/**
+ * Punched in but the tracker has sent nothing for `minutes` (closed, PC asleep, no network, never
+ * started): returns since when (the later of punch-in and the last signal), else null.
+ */
+export function offlineSince(p: { sessionStart: Date; lastSeenAt: Date | null; now: Date; minutes?: number }): Date | null {
+  const since = p.lastSeenAt && p.lastSeenAt > p.sessionStart ? p.lastSeenAt : p.sessionStart;
+  return p.now.getTime() - since.getTime() >= (p.minutes ?? TRACKER_ALERT_MINUTES.offline) * 60_000 ? since : null;
+}
+
+/** An idle span still open (last idle event is IDLE_START) for `minutes` or more. */
+export function idleTooLong(last: { type: string; at: Date } | null, now: Date, minutes: number = TRACKER_ALERT_MINUTES.idle): boolean {
+  return !!last && last.type === 'IDLE_START' && now.getTime() - last.at.getTime() >= minutes * 60_000;
+}
+
+/**
+ * Today's break so far (finished breaks the server has + the one running now) against the shift's
+ * allowance: the seconds over it, or 0.
+ */
+export function breakOverSeconds(p: { syncedBreakSec: number; runningSince: Date | null; now: Date; allowanceMin: number }): number {
+  const running = p.runningSince ? Math.max(0, (p.now.getTime() - p.runningSince.getTime()) / 1000) : 0;
+  return Math.max(0, Math.round(p.syncedBreakSec + running - p.allowanceMin * 60));
+}
+
+/** "1h 05m" / "25m" */
+export function shortMinutes(sec: number): string {
+  const m = Math.round(sec / 60);
+  return m >= 60 ? `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m` : `${m}m`;
+}
+
+type Span = { startAt: Date; endAt: Date };
+
+/**
+ * Seconds of closed punched-in sessions not covered by any tracker segment (work, break or idle).
+ * Sessions attendance doesn't count (auto-closed, not desktop) are skipped, as in computeDay.
+ */
+export function untrackedSessionSeconds(sessions: { startedAt: Date; endedAt: Date | null; autoClosed?: boolean; source: string }[], segments: Span[]): number {
+  const segs = segments.map((s) => [s.startAt.getTime(), s.endAt.getTime()] as const).sort((a, b) => a[0] - b[0]);
+  let total = 0;
+  for (const s of sessions) {
+    if (!s.endedAt || (s.autoClosed && s.source !== 'DESKTOP')) continue;
+    const from = s.startedAt.getTime();
+    const to = s.endedAt.getTime();
+    if (to <= from) continue;
+    let covered = 0;
+    let cursor = from;
+    for (const [a, b] of segs) {
+      const lo = Math.max(a, cursor);
+      const hi = Math.min(b, to);
+      if (hi > lo) {
+        covered += hi - lo;
+        cursor = hi;
+      }
+    }
+    total += to - from - covered;
+  }
+  return Math.max(0, Math.round(total / 1000));
+}
+
+/**
+ * Tracker mode from the same audience / policy / location the attendance service resolves for a
+ * punch, so the Punch-in button shows exactly when a desktop punch would be accepted.
+ */
+export function trackerPunchMode(p: {
+  audience: Audience;
+  policy: PolicyRules;
+  location: LocationRules | null;
+  /** A biometric IN today (office / hybrid staff): the tracker follows the biometric session. */
+  biometricToday: boolean;
+  officeMessage: string;
+}): { mode: 'PUNCH' | 'MONITOR_ONLY'; message: string | null } {
+  if (p.biometricToday) return { mode: 'MONITOR_ONLY', message: 'You punched in with biometric at the office today. The tracker records activity only.' };
+  if (desktopPunchAllowed(p.policy, p.location)) return { mode: 'PUNCH', message: null };
+  if (p.audience === 'OFFICE' || p.location?.punchMode === 'BIOMETRIC_ONLY') return { mode: 'MONITOR_ONLY', message: p.officeMessage };
+  return {
+    mode: 'MONITOR_ONLY',
+    message: p.policy.allowWebPunch
+      ? 'Desktop punch-in is turned off in your attendance policy. Punch in on the web portal; the tracker records activity after that.'
+      : 'Desktop punch-in is turned off in your attendance policy. The tracker records activity after you punch in.',
+  };
+}
 
 /** Split items into ones not seen before and duplicates (already stored, or repeated in the batch). */
 export function partitionByClientId<T extends { clientId: string }>(items: T[], existing: Iterable<string>) {

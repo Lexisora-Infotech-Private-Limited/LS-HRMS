@@ -22,9 +22,11 @@ import { useToast } from '@/lib/toast';
 import { useQueryClient } from '@tanstack/react-query';
 import { FileDrop } from '@/components/form';
 import { DataTable, type Column } from '@/components/table';
-import { Card, ErrorBlock, Kpis, Loading, Modal, PageHeader, Pills, Tag, type Tone } from '@/components/ui';
+import { Card, ErrorBlock, Loading, Modal, Pills, Tag, type Tone } from '@/components/ui';
+import { Icon } from '@/components/icons';
 import { peopleApi, peopleKeys } from '../api';
 import { todayKey } from '../components';
+import { RC_DLG, RcAvatar, RcDlgTitle, RcEmpty, RcFigure, RcHero, RcSeg } from '../recruit-ui';
 import '../people.css';
 
 type Filter = 'all' | 'due' | 'missing' | 'checked';
@@ -49,9 +51,9 @@ export default function RightToWorkPage() {
 
   if (me.region !== 'GB') {
     return (
-      <div className="stack" style={{ gap: 18 }}>
-        <PageHeader title="Right to work" />
-        <div className="note">Right to work checks are for companies set up in the United Kingdom.</div>
+      <div data-screen-label="Right to work" className="stack rc-page em-page" style={{ gap: 18 }}>
+        <RcHero icon="shield" title="Right to work" sub="UK right to work checks: who has been checked, how, and when the next check is due." />
+        <RcEmpty icon="globe" title="Only for UK workspaces">Right to work checks are for companies set up in the United Kingdom.</RcEmpty>
       </div>
     );
   }
@@ -60,7 +62,19 @@ export default function RightToWorkPage() {
   const items = q.data?.items ?? [];
   const rows = items.filter((r) => inFilter(r, filter));
   const cols: Column<RtwPersonRow>[] = [
-    { key: 'p', header: 'Person', render: (r) => <div><div>{r.name}</div><div className="pp-sub">{r.empCode}{r.employeeStatus === 'ONBOARDING' && r.joiningDate ? ` · starts ${formatDate(r.joiningDate)}` : ''}</div></div> },
+    {
+      key: 'p',
+      header: 'Person',
+      render: (r) => (
+        <span className="em-person">
+          <RcAvatar name={r.name} size={36} />
+          <span className="em-person-text">
+            <b>{r.name}</b>
+            <small>{r.empCode}{r.employeeStatus === 'ONBOARDING' && r.joiningDate ? ` · starts ${formatDate(r.joiningDate)}` : ''}</small>
+          </span>
+        </span>
+      ),
+    },
     { key: 'm', header: 'How checked', render: (r) => (r.check ? <div><div>{r.check.methodLabel}</div><div className="pp-sub">{formatDate(r.check.checkedOn)}</div></div> : <span className="faint">—</span>) },
     { key: 'd', header: 'Document', render: (r) => (r.check ? <div><div>{r.check.documentType}</div>{r.check.shareCode && <div className="pp-sub tnum">{r.check.shareCode}</div>}</div> : '—') },
     {
@@ -95,26 +109,32 @@ export default function RightToWorkPage() {
       render: (r) => (
         <span className="row" style={{ gap: 6, justifyContent: 'space-between' }} onClick={(e) => e.stopPropagation()}>
           <Tag tone={rtwTone(r.status)} title={r.check?.warnings.join(' ')}>{r.statusLabel}{r.check?.warnings.length ? ' · !' : ''}</Tag>
-          <button className="btn btn-ghost btn-sm" onClick={() => setRecording({ employeeId: r.employeeId })}>{r.check ? 'Re-check' : 'Record'}</button>
+          <button className="btn btn-ghost btn-sm" onClick={() => setRecording({ employeeId: r.employeeId })}><Icon name={r.check ? 'refresh' : 'plus'} size={14} />{r.check ? 'Re-check' : 'Record'}</button>
         </span>
       ),
     },
   ];
 
   return (
-    <div data-screen-label="Right to work" className="stack" style={{ gap: 18 }}>
-      <PageHeader
+    <div data-screen-label="Right to work" className="stack rc-page em-page" style={{ gap: 18 }}>
+      <RcHero
+        icon="shield"
         title="Right to work"
         sub="Check every worker's right to work in the UK before they start, keep the evidence, and re-check time-limited permission before it ends."
-        actions={<button className="btn btn-primary" onClick={() => setRecording({})}>Record a check</button>}
-      />
-      <Kpis
-        items={[
-          { label: 'Checked', value: c ? c.checked : '—', sub: c ? `of ${c.total} people` : undefined },
-          { label: 'Re-check due', value: c ? c.followUpDue + c.expired : '—', sub: c?.expired ? `${c.expired} permission${c.expired === 1 ? '' : 's'} expired` : 'Within 60 days' },
-          { label: 'Not checked', value: c ? c.missing : '—', sub: c?.noRight ? `${c.noRight} with no right to work` : 'Check before day one' },
-          { label: 'Sponsored workers', value: c ? c.sponsored : '—', sub: 'Sponsor reporting duties apply' },
-        ]}
+        actions={
+          <button className="btn rc-btn-glow" onClick={() => setRecording({})}>
+            <Icon name="plus" size={16} />
+            Record a check
+          </button>
+        }
+        aside={
+          <div className="rc-figs">
+            <RcFigure value={c ? c.checked : '—'} label={c ? `Checked of ${c.total}` : 'Checked'} icon="checkCircle" tone="green" on={filter === 'checked'} onClick={() => setFilter(filter === 'checked' ? 'all' : 'checked')} />
+            <RcFigure value={c ? c.followUpDue + c.expired : '—'} label={c?.expired ? `Re-check due · ${c.expired} expired` : 'Re-check due'} icon="hourglass" tone="amber" on={filter === 'due'} onClick={() => setFilter(filter === 'due' ? 'all' : 'due')} />
+            <RcFigure value={c ? c.missing : '—'} label="Not checked" icon="alert" tone="red" on={filter === 'missing'} onClick={() => setFilter(filter === 'missing' ? 'all' : 'missing')} />
+            <RcFigure value={c ? c.sponsored : '—'} label="Sponsored" icon="idCard" tone="violet" />
+          </div>
+        }
       />
       <div className="kpis" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))' }}>
         {RTW_METHODS.map((m) => (
@@ -123,20 +143,27 @@ export default function RightToWorkPage() {
           </Card>
         ))}
       </div>
-      <Pills<Filter>
-        value={filter}
-        onChange={setFilter}
-        options={[
-          { value: 'all', label: `All · ${items.length}` },
-          { value: 'due', label: `Due soon · ${items.filter((r) => inFilter(r, 'due')).length}` },
-          { value: 'missing', label: `Missing · ${items.filter((r) => inFilter(r, 'missing')).length}` },
-          { value: 'checked', label: `Checked · ${items.filter((r) => inFilter(r, 'checked')).length}` },
-        ]}
-      />
+      <div className="rc-toolbar">
+        <RcSeg<Filter>
+          label="Right to work filter"
+          value={filter}
+          onChange={setFilter}
+          options={[
+            { value: 'all', label: 'All', icon: 'users', count: items.length },
+            { value: 'due', label: 'Due soon', icon: 'hourglass', count: items.filter((r) => inFilter(r, 'due')).length },
+            { value: 'missing', label: 'Missing', icon: 'alert', count: items.filter((r) => inFilter(r, 'missing')).length },
+            { value: 'checked', label: 'Checked', icon: 'checkCircle', count: items.filter((r) => inFilter(r, 'checked')).length },
+          ]}
+        />
+      </div>
       {q.error ? (
         <ErrorBlock error={q.error} retry={() => void q.refetch()} />
+      ) : q.data && rows.length === 0 ? (
+        <RcEmpty icon="shield" title="Nobody here.">Current staff and joiners show up automatically.</RcEmpty>
       ) : (
-        <DataTable columns={cols} rows={q.data ? rows : undefined} loading={q.isLoading} rowKey={(r) => r.employeeId} onRowClick={(r) => setHistoryFor(r.employeeId)} empty="Nobody here. Current staff and joiners show up automatically." />
+        <div className="rc-table em-table">
+          <DataTable columns={cols} rows={q.data ? rows : undefined} loading={q.isLoading} rowKey={(r) => r.employeeId} onRowClick={(r) => setHistoryFor(r.employeeId)} mobileCards empty="Nobody here. Current staff and joiners show up automatically." />
+        </div>
       )}
       {recording && <RecordCheckModal people={items} employeeId={recording.employeeId} onClose={() => setRecording(null)} />}
       {historyFor && <HistoryModal employeeId={historyFor} onClose={() => setHistoryFor(null)} onRecord={() => setRecording({ employeeId: historyFor })} />}
@@ -200,7 +227,8 @@ function RecordCheckModal({ people, employeeId, onClose }: { people: RtwPersonRo
 
   return (
     <Modal
-      title="Record a right to work check"
+      className={RC_DLG}
+      title={<RcDlgTitle icon="shield" sub="Keep the evidence; time-limited permission gets a re-check date">Record a right to work check</RcDlgTitle>}
       wide
       onClose={onClose}
       actions={
@@ -294,7 +322,8 @@ function HistoryModal({ employeeId, onClose, onRecord }: { employeeId: string; o
   const h = q.data;
   return (
     <Modal
-      title={h ? `${h.name} · ${h.empCode}` : 'Right to work history'}
+      className={RC_DLG}
+      title={<RcDlgTitle icon="history" sub={h ? h.empCode : undefined}>{h ? `${h.name} · right to work` : 'Right to work history'}</RcDlgTitle>}
       wide
       onClose={onClose}
       actions={

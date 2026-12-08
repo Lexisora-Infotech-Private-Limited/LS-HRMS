@@ -23,7 +23,7 @@ export type BoardMembersView = {
   candidates: { value: string; label: string }[];
 };
 
-/** Department-isolated team boards: board view, and member allocation by the department lead. */
+/** Department-isolated team boards: board view, and member allocation by the department lead or the project lead. */
 @Injectable()
 export class BoardsService {
   constructor(
@@ -160,7 +160,7 @@ export class BoardsService {
 
   async allocate(projectId: string, departmentId: string, employeeId: string) {
     const { v, project, dept, rights } = await this.load(projectId, departmentId);
-    if (!rights.canAllocate) throw forbidden(`Only the ${dept.name} lead can allocate members to this board`);
+    if (!rights.canAllocate) throw forbidden(`Only the ${dept.name} lead or the project lead can allocate members to this board`);
     if (project.status === 'ARCHIVED') throw new AppError(423, 'PROJECT_LOCKED', 'Archived projects are read-only');
     const e = await this.prisma.employee.findFirst({ where: { id: employeeId }, select: { id: true, fullName: true, userId: true, status: true } });
     if (!e || e.status === 'EXITED') throw badRequest('Employee not found');
@@ -179,7 +179,7 @@ export class BoardsService {
 
   async revoke(projectId: string, departmentId: string, employeeId: string) {
     const { v, project, dept, rights } = await this.load(projectId, departmentId);
-    if (!rights.canAllocate) throw forbidden(`Only the ${dept.name} lead can change this board's members`);
+    if (!rights.canAllocate) throw forbidden(`Only the ${dept.name} lead or the project lead can change this board's members`);
     // Same lock as allocate: archived projects are read-only (members included).
     if (project.status === 'ARCHIVED') throw new AppError(423, 'PROJECT_LOCKED', 'Archived projects are read-only');
     const row = await this.prisma.boardMember.findFirst({ where: { projectId, departmentId, employeeId } });

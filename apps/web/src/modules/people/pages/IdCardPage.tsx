@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type PointerEvent as RPointerEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type PointerEvent as RPointerEvent, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -64,10 +64,14 @@ import { useAction } from '@/lib/query';
 import { useToast } from '@/lib/toast';
 import { FormModal, type FieldDef } from '@/components/form';
 import { DataTable, type Column } from '@/components/table';
-import { ConfirmDialog, ErrorBlock, Loading, Modal, PageHeader, Pills, Seg, Tabs, Tag, type Tone } from '@/components/ui';
+import { ConfirmDialog, ErrorBlock, Loading, Modal, Seg, Tag } from '@/components/ui';
+import { Icon, type IconName } from '@/components/icons';
+import { SearchBox } from '@/components/premium';
 import { lookupsFor, peopleApi, peopleKeys, type PrintBatchRow } from '../api';
+import { RC_DLG, RcAvatar, RcDlgTitle, RcHero, RcSeg } from '../recruit-ui';
 import { QrScanPageDrawer, VisitingCardAccessPanel } from './VcardSettingsPanels';
 import '../people.css';
+import '../designer-premium.css';
 
 /**
  * ID card designer (M10): elements palette, CR80 front/back canvas with draggable, resizable
@@ -96,8 +100,40 @@ const VCARD_DIMS = { w: 88.9, h: 50.8 } as const;
 const FAMILY = { serif: "'Times New Roman', 'Liberation Serif', Times, serif", sans: "Arial, 'Liberation Sans', Helvetica, sans-serif" };
 const PT_TO_MM = 25.4 / 72;
 
-const STATUS_TONE: Record<string, Tone> = { QUEUED: 'outline', READY: 'accent', SENT_TO_PRINT: 'outline', PRINTED: 'accent', ISSUED: 'accent', REVOKED: 'danger', SURRENDERED: 'neutral', REPLACED: 'neutral', VOID: 'neutral' };
+/** Status pill colour family (premium kit: .em-status s-*). */
+const STATUS_PILL: Record<string, string> = { QUEUED: 's-notice', READY: 's-other', SENT_TO_PRINT: 's-intern', PRINTED: 's-other', ISSUED: 's-active', REVOKED: 's-deleted', SURRENDERED: 's-exited', REPLACED: 's-exited', VOID: 's-exited' };
 const BATCH_LABEL: Record<string, string> = { QUEUED: 'Queued', SENT: 'Sent', ACKNOWLEDGED: 'Acknowledged', DELIVERED: 'Delivered', FAILED: 'Failed' };
+const BATCH_PILL: Record<string, string> = { QUEUED: 's-notice', SENT: 's-intern', ACKNOWLEDGED: 's-other', DELIVERED: 's-active', FAILED: 's-deleted' };
+function StatusPill({ cls, title, children }: { cls: string | undefined; title?: string; children: ReactNode }) {
+  return (
+    <span className={`em-status ${cls ?? 's-exited'}`} title={title}>
+      <i />
+      {children}
+    </span>
+  );
+}
+/** Palette tile glyph per element key. */
+const PALETTE_ICON: Record<string, IconName> = {
+  photo: 'camera',
+  name: 'user',
+  designation: 'briefcase',
+  code: 'hash',
+  blood: 'heart',
+  qr: 'grid',
+  logo: 'building',
+  dob: 'cake',
+  mobile: 'phone',
+  address: 'mapPin',
+  email: 'send',
+  emergency: 'lifebuoy',
+  department: 'users',
+  company: 'tag',
+  companyAddress: 'mapPin',
+  static: 'pen',
+  signature: 'scroll',
+  image: 'upload',
+  shape: 'layers',
+};
 
 // ── Element palette (wireframe idEls + spec extras) ───────────────────────
 
@@ -237,18 +273,21 @@ export default function IdCardPage() {
   };
 
   return (
-    <div data-screen-label="ID card designer" className="stack" style={{ gap: 18 }}>
-      <PageHeader
+    <div data-screen-label="ID card designer" className="stack rc-page em-page hrd-page">
+      <RcHero
+        icon="idCard"
         title="ID card designer"
         sub="Drag fields onto the card. Cards generate automatically when a photo and details are uploaded."
         actions={
           <>
-            <button className="btn btn-secondary" style={{ borderColor: 'var(--color-accent)', color: 'var(--color-accent)', fontWeight: 600 }} onClick={() => setQrPanel(true)} title="Company details and preview of the page a scan opens">◧ QR scan page</button>
-            <button className="btn btn-secondary" onClick={() => setRoleTpls(true)}>Templates by role</button>
-            <button className="btn btn-secondary" disabled={!n || generate.isPending} title={n ? undefined : 'No new joiner has a complete profile yet'} onClick={() => generate.mutate(undefined)}>
+            <button className="btn rc-btn-ghost" onClick={() => setQrPanel(true)} title="Company details and preview of the page a scan opens"><Icon name="grid" size={15} />QR scan page</button>
+            <button className="btn rc-btn-ghost" onClick={() => setRoleTpls(true)}><Icon name="users" size={15} />Templates by role</button>
+            <button className="btn rc-btn-ghost" disabled={!n || generate.isPending} title={n ? undefined : 'No new joiner has a complete profile yet'} onClick={() => generate.mutate(undefined)}>
+              <Icon name="sparkle" size={15} />
               {generate.isPending ? 'Generating…' : `Generate for ${n} new joiner${n === 1 ? '' : 's'}`}
             </button>
-            <button className="btn btn-primary" disabled={!ready} title={ready ? undefined : 'Generate cards first'} onClick={() => setConfirmPrint(true)}>
+            <button className="btn rc-btn-glow" disabled={!ready} title={ready ? undefined : 'Generate cards first'} onClick={() => setConfirmPrint(true)}>
+              <Icon name="send" size={15} />
               Send to print vendor
             </button>
           </>
@@ -256,24 +295,28 @@ export default function IdCardPage() {
       />
       {roleTpls && <RoleTemplatesModal onClose={() => setRoleTpls(false)} />}
       {waiting.length > 0 && (
-        <div className="note" style={{ fontSize: 13 }}>
-          {waiting.length} waiting for photo or blood group:{' '}
-          {waiting.map((w, i) => (
-            <span key={w.cardId}>
-              {i > 0 && ' · '}
-              <a href={`/employees/${w.employeeId}`} onClick={(e) => { e.preventDefault(); nav(`/employees/${w.employeeId}`); }}>{w.name}</a>
-              <span className="faint"> ({w.missing.join(', ')})</span>
-            </span>
-          ))}
+        <div className="hrd-notice" role="status">
+          <span className="hrd-notice-ic" aria-hidden="true"><Icon name="hourglass" size={17} /></span>
+          <div className="hrd-notice-body">
+            <b>{waiting.length} waiting for photo or blood group:</b>{' '}
+            {waiting.map((w, i) => (
+              <span key={w.cardId}>
+                {i > 0 && ' · '}
+                <a href={`/employees/${w.employeeId}`} onClick={(e) => { e.preventDefault(); nav(`/employees/${w.employeeId}`); }}>{w.name}</a>
+                <span className="faint"> ({w.missing.join(', ')})</span>
+              </span>
+            ))}
+          </div>
         </div>
       )}
-      <Tabs<Tab>
+      <RcSeg<Tab>
+        label="ID card sections"
         value={tab}
         onChange={pickTab}
-        tabs={[
-          { value: 'designer', label: 'Designer' },
-          { value: 'cards', label: `Cards${ready ? ` · ${ready} ready` : ''}` },
-          { value: 'batches', label: `Print batches${batches.data?.length ? ` · ${batches.data.length}` : ''}` },
+        options={[
+          { value: 'designer', label: 'Designer', icon: 'pen' },
+          { value: 'cards', label: `Cards${ready ? ` · ${ready} ready` : ''}`, icon: 'idCard' },
+          { value: 'batches', label: 'Print batches', icon: 'layers', count: batches.data?.length ? batches.data.length : undefined },
         ]}
       />
       {qrPanel && <QrScanPageDrawer onClose={() => setQrPanel(false)} />}
@@ -431,31 +474,45 @@ function Designer({ settings, initialEmployee, visiting = false }: { settings: I
   const setBgFit = (p: Partial<IdCardBgFit>) => setDraft((d) => (d ? { ...d, [side === 'front' ? 'frontBgFit' : 'backBgFit']: { ...(side === 'front' ? d.frontBgFit : d.backBgFit), ...p } } : d));
 
   return (
-    <div className="pp-idc">
+    <div className="pp-idc hrd-designer">
       {/* Left: elements + templates */}
-      <div className="stack" style={{ gap: 6 }}>
-        <div className="pp-idc-kick">Elements</div>
-        {palette.map((p) => (
-          <PaletteButton key={p.key} item={p} onAdd={() => addEl(p)} />
-        ))}
-        <div className="pp-idc-kick" style={{ marginTop: 6 }}>More</div>
-        {paletteMore.map((p) => (
-          <PaletteButton key={p.key} item={p} onAdd={() => addEl(p)} />
-        ))}
-        <div className="pp-idc-kick" style={{ marginTop: 10 }}>Templates</div>
-        {tpls.data!.map((t) => (
-          <button key={t.id} type="button" className={`pp-idc-el pp-idc-tpl${t.id === tpl.id ? ' on' : ''}`} style={{ cursor: 'pointer' }} onClick={() => pickTemplate(t.id)}>
-            <span>{t.name}</span>
-            <span className="faint" style={{ fontSize: 11, marginLeft: 6 }}>{t.isDefault ? 'Default · ' : ''}v{t.version}</span>
-          </button>
-        ))}
-        <button type="button" className="btn btn-ghost btn-sm" style={{ alignSelf: 'flex-start' }} onClick={() => setCreating(true)}>+ New template</button>
-        {!tpl.isDefault && <button type="button" className="btn btn-ghost btn-sm" style={{ alignSelf: 'flex-start' }} onClick={() => setDeleting(true)}>Delete this template</button>}
-      </div>
+      <aside className="hrd-panel hrd-palette">
+        <div className="hrd-sec-h"><span className="hrd-sec-ic" aria-hidden="true"><Icon name="grid" size={14} /></span>Elements</div>
+        <div className="hrd-tiles">
+          {palette.map((p) => (
+            <PaletteButton key={p.key} item={p} onAdd={() => addEl(p)} />
+          ))}
+        </div>
+        <div className="hrd-sec-h"><span className="hrd-sec-ic" aria-hidden="true"><Icon name="plus" size={14} /></span>More</div>
+        <div className="hrd-tiles">
+          {paletteMore.map((p) => (
+            <PaletteButton key={p.key} item={p} onAdd={() => addEl(p)} />
+          ))}
+        </div>
+        <div className="hrd-sec-h"><span className="hrd-sec-ic" aria-hidden="true"><Icon name="layers" size={14} /></span>Templates</div>
+        <div className="hrd-tpls">
+          {tpls.data!.map((t) => (
+            <button key={t.id} type="button" className={`hrd-tpl${t.id === tpl.id ? ' on' : ''}`} aria-pressed={t.id === tpl.id} onClick={() => pickTemplate(t.id)}>
+              <span className="hrd-tpl-ic" aria-hidden="true"><Icon name={visiting ? 'contact' : 'idCard'} size={15} /></span>
+              <span className="hrd-tpl-name">{t.name}</span>
+              <span className="hrd-tpl-meta">{t.isDefault ? 'Default · ' : ''}v{t.version}</span>
+            </button>
+          ))}
+        </div>
+        <div className="hrd-tpl-actions">
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setCreating(true)}><Icon name="plus" size={14} />New template</button>
+          {!tpl.isDefault && <button type="button" className="btn btn-ghost btn-sm hrd-danger" onClick={() => setDeleting(true)}><Icon name="trash" size={14} />Delete this template</button>}
+        </div>
+      </aside>
 
       {/* Centre: canvas */}
-      <div className="pp-idc-stage">
-        <Seg<Side> value={side} onChange={(v) => { setSide(v); setSel(null); setEditingId(null); setBgAdjust(false); setPhotoMove(false); }} options={[{ value: 'front', label: 'Front' }, { value: 'back', label: 'Back' }]} />
+      <div className="pp-idc-stage hrd-stage">
+        <RcSeg<Side>
+          label="Card side"
+          value={side}
+          onChange={(v) => { setSide(v); setSel(null); setEditingId(null); setBgAdjust(false); setPhotoMove(false); }}
+          options={[{ value: 'front', label: 'Front' }, { value: 'back', label: 'Back' }]}
+        />
         <Canvas
           dims={dims}
           els={els}
@@ -480,29 +537,37 @@ function Designer({ settings, initialEmployee, visiting = false }: { settings: I
             if (item) addEl(item, at);
           }}
         />
-        <div className="row" style={{ gap: 8, flexWrap: 'wrap', justifyContent: 'center', fontSize: 13 }}>
-          <label htmlFor="idc-emp" className="faint">Preview as</label>
-          <select id="idc-emp" className="input" style={{ width: 200 }} value={employeeId} onChange={(e) => setEmployeeId(e.target.value)}>
+        <div className="hrd-preview-as">
+          <Icon name="eye" size={15} />
+          <label htmlFor="idc-emp">Preview as</label>
+          <select id="idc-emp" className="input" value={employeeId} onChange={(e) => setEmployeeId(e.target.value)}>
             {!employeeId && <option value="">First queued joiner</option>}
             {(emps.data?.employees ?? []).map((o) => (
               <option key={o.value} value={o.value}>{o.label}</option>
             ))}
           </select>
         </div>
-        <div className="faint" style={{ fontSize: 12, textAlign: 'center', maxWidth: 420 }}>
-          {visiting ? 'Visiting card' : 'CR80'} · {dims.w} × {dims.h} mm · drag to move, corner to resize (1 mm snap) · arrow keys nudge, Delete removes. {visiting ? 'The QR opens the employee’s own card. To use your company QR instead, delete it and add an Image (upload) with your QR picture.' : 'The QR opens the public verification page once the card is generated.'}
+        <div className="hrd-stage-hint">
+          <span className="hrd-dim tnum">{visiting ? 'Visiting card' : 'CR80'} · {dims.w} × {dims.h} mm</span>
+          <span>drag to move, corner to resize (1 mm snap) · arrow keys nudge, Delete removes. {visiting ? 'The QR opens the employee’s own card. To use your company QR instead, delete it and add an Image (upload) with your QR picture.' : 'The QR opens the public verification page once the card is generated.'}</span>
         </div>
-        <div className="row" style={{ gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
-          <button className="btn btn-ghost btn-sm" disabled={!dirty} onClick={() => { setDraft(toDraft(tpl)); setSel(null); }}>Discard changes</button>
-          {!visiting && <button className="btn btn-secondary btn-sm" disabled={!employeeId} onClick={() => setPreviewing(true)} title={dirty ? 'Shows the published version' : undefined}>Preview print</button>}
-          {!tpl.isDefault && <button className="btn btn-secondary btn-sm" disabled={makeDefault.isPending} onClick={() => makeDefault.mutate(undefined)}>Set as default</button>}
-          <button className="btn btn-primary btn-sm" disabled={!dirty || publish.isPending} onClick={() => publish.mutate(draft)}>{publish.isPending ? 'Publishing…' : visiting ? 'Publish visiting card' : 'Publish template'}</button>
+        <div className="hrd-stage-actions">
+          <button className="btn btn-ghost btn-sm" disabled={!dirty} onClick={() => { setDraft(toDraft(tpl)); setSel(null); }}><Icon name="rotate" size={14} />Discard changes</button>
+          {!visiting && <button className="btn btn-secondary btn-sm" disabled={!employeeId} onClick={() => setPreviewing(true)} title={dirty ? 'Shows the published version' : undefined}><Icon name="eye" size={14} />Preview print</button>}
+          {!tpl.isDefault && <button className="btn btn-secondary btn-sm" disabled={makeDefault.isPending} onClick={() => makeDefault.mutate(undefined)}><Icon name="star" size={14} />Set as default</button>}
+          <button className="btn btn-primary btn-sm hrd-publish" disabled={!dirty || publish.isPending} onClick={() => publish.mutate(draft)}><Icon name="upload" size={14} />{publish.isPending ? 'Publishing…' : visiting ? 'Publish visiting card' : 'Publish template'}</button>
         </div>
       </div>
 
       {/* Right: properties */}
-      <div className="stack" style={{ gap: 10 }}>
-        <div className="pp-idc-kick">Properties · {selected ? (selected.label ?? selected.type.toLowerCase()) : 'Card'}</div>
+      <aside className="hrd-panel hrd-props">
+        <div className="hrd-props-h">
+          <span className="hrd-props-ic" aria-hidden="true"><Icon name={selected ? (PALETTE_ICON[selected.id.split('-')[0] ?? ''] ?? 'pen') : visiting ? 'contact' : 'idCard'} size={16} /></span>
+          <span className="hrd-props-t">
+            <small>Properties</small>
+            <b>{selected ? (selected.label ?? selected.type.toLowerCase()) : 'Card'}</b>
+          </span>
+        </div>
         {selected ? (
           <ElementProps visiting={visiting} el={selected} photoMoving={photoMove} onPhotoMove={setPhotoMove} cardW={dims.w} cardH={dims.h} onPatch={(p) => patchEl(selected.id, p)} onFont={(p) => patchFont(selected.id, p)} onLayer={(d) => layer(selected.id, d)} onDuplicate={() => dupEl(selected.id)} onDelete={() => removeEl(selected.id)} />
         ) : (
@@ -512,8 +577,8 @@ function Designer({ settings, initialEmployee, visiting = false }: { settings: I
             <span className="field-hint">{draft.orientation === 'PORTRAIT' ? 'Portrait' : 'Landscape'} · select an element on the card to edit it</span>
           </div>
         )}
-        <div className="field">
-          <label>Background · {side}</label>
+        <div className="field hrd-sec">
+          <label className="hrd-sec-label"><Icon name="palette" size={14} />Background · {side}</label>
           {bgId ? (
             <div className="stack" style={{ gap: 6 }}>
               <img src={fileUrl(bgId)} alt="" style={{ width: '100%', height: 60, objectFit: 'cover', border: '1px solid var(--color-divider)', borderRadius: 4 }} />
@@ -535,13 +600,14 @@ function Designer({ settings, initialEmployee, visiting = false }: { settings: I
           ) : (
             <label className="pp-idc-upload">
               <input type="file" accept="image/png,image/jpeg" style={{ display: 'none' }} disabled={bgBusy} onChange={(e) => { void uploadBg(e.target.files?.[0] ?? null); e.target.value = ''; }} />
+              <Icon name="upload" size={16} />
               {bgBusy ? 'Uploading…' : 'Upload image'}
             </label>
           )}
         </div>
         {!visiting && (
-        <div className="field">
-          <label htmlFor="idc-vendor">Print vendor</label>
+        <div className="field hrd-sec">
+          <label htmlFor="idc-vendor" className="hrd-sec-label"><Icon name="send" size={14} />Print vendor</label>
           <input id="idc-vendor" className="input" type="email" value={vendor} onChange={(e) => setVendor(e.target.value)} placeholder="print@vendor.in" />
           <div className="row" style={{ gap: 6, marginTop: 4 }}>
             {settings && vendor.trim() !== settings.printVendorEmail && (
@@ -551,7 +617,7 @@ function Designer({ settings, initialEmployee, visiting = false }: { settings: I
           </div>
         </div>
         )}
-      </div>
+      </aside>
 
       {switchTo && (
         <ConfirmDialog
@@ -602,7 +668,7 @@ function PaletteButton({ item, onAdd }: { item: PaletteItem; onAdd: () => void }
   return (
     <button
       type="button"
-      className="pp-idc-el"
+      className="hrd-tile"
       draggable
       title="Drag onto the card, or click to add"
       onDragStart={(e) => {
@@ -611,7 +677,8 @@ function PaletteButton({ item, onAdd }: { item: PaletteItem; onAdd: () => void }
       }}
       onClick={onAdd}
     >
-      {item.label}
+      <span className="hrd-tile-ic" aria-hidden="true"><Icon name={PALETTE_ICON[item.key] ?? 'plus'} size={16} /></span>
+      <span className="hrd-tile-l">{item.label}</span>
     </button>
   );
 }
@@ -812,7 +879,7 @@ function Canvas({
 
   const sorted = idCardDrawOrder(els);
   return (
-    <div ref={wrap} style={{ width: '100%', display: 'flex', justifyContent: 'center' }}>
+    <div ref={wrap} className="hrd-canvas-wrap" style={{ width: '100%', display: 'flex', justifyContent: 'center' }}>
       <div
         ref={card}
         className="pp-idc-card"
@@ -1254,7 +1321,8 @@ function NewTemplateModal({ visiting = false, current, onClose, onCreated }: { v
   ];
   return (
     <FormModal
-      title={visiting ? 'New visiting card template' : 'New ID card template'}
+      className={RC_DLG}
+      title={<RcDlgTitle icon={visiting ? 'contact' : 'idCard'} sub="Start from a copy of the current design or a blank card">{visiting ? 'New visiting card template' : 'New ID card template'}</RcDlgTitle>}
       fields={fields}
       initial={{ orientation: current.orientation, start: 'copy' }}
       submitLabel="Create template"
@@ -1285,7 +1353,7 @@ function PrintPreviewModal({ templateId, employeeId, name, onClose }: { template
   const [stamp] = useState(() => Date.now());
   const src = (side: Side) => authUrl(`/id-cards/templates/${templateId}/preview/${side}?employeeId=${encodeURIComponent(employeeId)}&t=${stamp}`);
   return (
-    <Modal title={`Print preview${name ? ` · ${name}` : ''}`} wide onClose={onClose} actions={<button className="btn btn-secondary" onClick={onClose}>Close</button>}>
+    <Modal className={`${RC_DLG} hrd-dlg`} title={<RcDlgTitle icon="eye" sub="300 DPI · front & back">{`Print preview${name ? ` · ${name}` : ''}`}</RcDlgTitle>} wide onClose={onClose} actions={<button className="btn btn-secondary" onClick={onClose}>Close</button>}>
       <div className="dialog-body stack" style={{ gap: 10 }}>
         <div className="faint" style={{ fontSize: 12.5 }}>Rendered by the server at 300 DPI from the published template — exactly what the print PDF contains.</div>
         <div className="row" style={{ gap: 16, flexWrap: 'wrap', justifyContent: 'center' }}>
@@ -1313,7 +1381,8 @@ function SettingsModal({ settings, onClose }: { settings: IdCardSettings; onClos
   ];
   return (
     <FormModal
-      title="ID card settings"
+      className={RC_DLG}
+      title={<RcDlgTitle icon="settings" sub="Print vendor, card back and generation rules">ID card settings</RcDlgTitle>}
       fields={fields}
       initial={settings}
       submitLabel="Save settings"
@@ -1342,13 +1411,14 @@ function RoleTemplatesModal({ onClose }: { onClose: () => void }) {
   const roles = useQuery({ queryKey: [...peopleKeys.idcards, 'role-templates'], queryFn: () => peopleApi.roleTemplates() });
   const templates = useQuery({ queryKey: K.templates, queryFn: () => peopleApi.idTemplates() });
   const save = useAction((choices: Record<string, string | null>) => peopleApi.saveRoleTemplates(choices), { success: 'Templates by role saved', invalidate: INVALIDATE });
-  if (!roles.data || !templates.data) return <Modal title="ID card template for each role" onClose={onClose}><div className="dialog-body"><Loading /></div></Modal>;
+  if (!roles.data || !templates.data) return <Modal className={RC_DLG} title={<RcDlgTitle icon="users">ID card template for each role</RcDlgTitle>} onClose={onClose}><div className="dialog-body"><Loading /></div></Modal>;
   const def = templates.data.find((t) => t.isDefault);
   const options = [{ value: '', label: `Company default (${def?.name ?? '—'})` }, ...templates.data.filter((t) => !t.isDefault).map((t) => ({ value: t.id, label: t.name }))];
   const fields: FieldDef[] = roles.data.roles.map((r) => ({ name: r.key, label: r.name, type: 'select', span: 2, options }));
   return (
     <FormModal
-      title="ID card template for each role"
+      className={RC_DLG}
+      title={<RcDlgTitle icon="users" sub="Everyone in a role gets that template">ID card template for each role</RcDlgTitle>}
       fields={fields}
       initial={Object.fromEntries(roles.data.roles.map((r) => [r.key, roles.data!.choices[r.key] ?? '']))}
       submitLabel="Save"
@@ -1380,17 +1450,17 @@ function CardsTab() {
   const { toast, toastError } = useToast();
 
   const columns: Column<IdCardRow>[] = [
-    { key: 'e', header: 'Employee', render: (r) => r.employee },
-    { key: 'c', header: 'Emp ID', render: (r) => <span className="tnum">{r.empCode}</span> },
-    { key: 't', header: 'Template', render: (r) => <span>{r.template ?? <span className="faint">Default</span>} {r.customTemplate && <Tag tone="accent">Own template</Tag>}{r.byRole && <Tag tone="outline">By role</Tag>}</span> },
-    { key: 's', header: 'Status', render: (r) => <Tag tone={STATUS_TONE[r.status] ?? 'neutral'} title={r.serial}>{r.statusLabel}</Tag> },
-    { key: 'g', header: 'Generated', render: (r) => (r.generatedAt ? formatDate(r.generatedAt) : <span className="faint">—</span>) },
-    { key: 'b', header: 'Print batch', render: (r) => r.printBatch ?? <span className="faint">—</span> },
+    { key: 'e', header: 'Employee', render: (r) => <span className="hrd-person"><RcAvatar name={r.employee} size={34} /><b>{r.employee}</b></span> },
+    { key: 'c', header: 'Emp ID', render: (r) => <span className="em-code tnum">{r.empCode}</span> },
+    { key: 't', header: 'Template', render: (r) => <span className="hrd-tplcell">{r.template ?? <span className="faint">Default</span>} {r.customTemplate && <Tag tone="accent">Own template</Tag>}{r.byRole && <Tag tone="outline">By role</Tag>}</span> },
+    { key: 's', header: 'Status', render: (r) => <StatusPill cls={STATUS_PILL[r.status]} title={r.serial}>{r.statusLabel}</StatusPill> },
+    { key: 'g', header: 'Generated', render: (r) => (r.generatedAt ? <span className="hrd-date">{formatDate(r.generatedAt)}</span> : <span className="faint">—</span>) },
+    { key: 'b', header: 'Print batch', render: (r) => (r.printBatch ? <span className="em-code">{r.printBatch}</span> : <span className="faint">—</span>) },
     {
       key: 'a',
       header: '',
       render: (r) => (
-        <span className="row" style={{ gap: 4, justifyContent: 'flex-end', flexWrap: 'wrap' }} onClick={(e) => e.stopPropagation()}>
+        <span className="row hrd-row-acts" style={{ gap: 4, justifyContent: 'flex-end', flexWrap: 'wrap' }} onClick={(e) => e.stopPropagation()}>
           <button className="btn btn-ghost btn-sm" onClick={() => setPreviewing(r)}>Preview</button>
           <button className="btn btn-ghost btn-sm" onClick={() => download(`/id-cards/${r.id}/pdf`).catch(toastError)}>PDF</button>
           {r.status !== 'REVOKED' && <button className="btn btn-ghost btn-sm" onClick={() => setChoosing(r)}>Template</button>}
@@ -1406,9 +1476,10 @@ function CardsTab() {
   ];
 
   return (
-    <div className="stack" style={{ gap: 12 }}>
-      <div className="row-between" style={{ gap: 12, flexWrap: 'wrap' }}>
-        <Pills<CardFilter>
+    <div className="stack" style={{ gap: 14 }}>
+      <div className="hrd-toolbar">
+        <RcSeg<CardFilter>
+          label="Card status"
           value={filter}
           onChange={setFilter}
           options={[
@@ -1420,18 +1491,20 @@ function CardsTab() {
             { value: 'REVOKED', label: 'Revoked' },
           ]}
         />
-        <input className="input pp-search" placeholder="Search name or Emp ID" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search cards" />
+        <SearchBox placeholder="Search name or Emp ID" value={q} onChange={setQ} />
       </div>
       {list.error ? (
         <ErrorBlock error={list.error} retry={() => void list.refetch()} />
       ) : (
-        <DataTable columns={columns} rows={list.data} loading={list.isLoading} rowKey={(r) => r.id} onRowClick={setPreviewing} empty="No ID cards in this view. A card is queued for every employee you add." />
+        <div className="rc-table em-table hrd-table">
+          <DataTable columns={columns} rows={list.data} loading={list.isLoading} rowKey={(r) => r.id} onRowClick={setPreviewing} empty="No ID cards in this view. A card is queued for every employee you add." />
+        </div>
       )}
       {previewing && (
-        <Modal title={`${previewing.employee} · ${previewing.serial}`} wide onClose={() => setPreviewing(null)} actions={<><button className="btn btn-secondary" onClick={() => download(`/id-cards/${previewing.id}/pdf`).catch(toastError)}>Download PDF</button><button className="btn btn-primary" onClick={() => setPreviewing(null)}>Close</button></>}>
+        <Modal className={`${RC_DLG} hrd-dlg`} title={<RcDlgTitle icon="idCard" sub={previewing.serial}>{previewing.employee}</RcDlgTitle>} wide onClose={() => setPreviewing(null)} actions={<><button className="btn btn-secondary" onClick={() => download(`/id-cards/${previewing.id}/pdf`).catch(toastError)}>Download PDF</button><button className="btn btn-primary" onClick={() => setPreviewing(null)}>Close</button></>}>
           <div className="dialog-body stack" style={{ gap: 10 }}>
-            <div className="row" style={{ gap: 8 }}>
-              <Tag tone={STATUS_TONE[previewing.status] ?? 'neutral'}>{previewing.statusLabel}</Tag>
+            <div className="row" style={{ gap: 8, alignItems: 'center' }}>
+              <StatusPill cls={STATUS_PILL[previewing.status]}>{previewing.statusLabel}</StatusPill>
               {previewing.generatedAt && <span className="faint" style={{ fontSize: 12.5 }}>Generated {formatDate(previewing.generatedAt)}</span>}
             </div>
             <div className="row" style={{ gap: 16, flexWrap: 'wrap', justifyContent: 'center' }}>
@@ -1447,7 +1520,8 @@ function CardsTab() {
       )}
       {choosing && templates.data && (
         <FormModal
-          title={`ID card template for ${choosing.employee}`}
+          className={RC_DLG}
+          title={<RcDlgTitle icon="layers">{`ID card template for ${choosing.employee}`}</RcDlgTitle>}
           fields={[{ name: 'templateId', label: 'Template', type: 'select', span: 2, options: [{ value: '', label: `Company default (${templates.data.find((t) => t.isDefault)?.name ?? '—'})` }, ...templates.data.filter((t) => !t.isDefault).map((t) => ({ value: t.id, label: t.name }))] }] as FieldDef[]}
           initial={{ templateId: choosing.customTemplate ? (choosing.templateId ?? '') : '' }}
           submitLabel="Use this template"
@@ -1462,7 +1536,8 @@ function CardsTab() {
       )}
       {reasonFor && (
         <Modal
-          title={reasonFor.kind === 'revoke' ? `Revoke ${reasonFor.row.employee}’s card` : `Reissue a card for ${reasonFor.row.employee}`}
+          className={RC_DLG}
+          title={<RcDlgTitle icon={reasonFor.kind === 'revoke' ? 'xCircle' : 'refresh'}>{reasonFor.kind === 'revoke' ? `Revoke ${reasonFor.row.employee}’s card` : `Reissue a card for ${reasonFor.row.employee}`}</RcDlgTitle>}
           onClose={() => setReasonFor(null)}
           actions={
             <>
@@ -1494,17 +1569,17 @@ function BatchesTab({ rows, loading, error, retry }: { rows: PrintBatchRow[] | u
     invalidate: INVALIDATE,
   });
   const columns: Column<PrintBatchRow>[] = [
-    { key: 'c', header: 'Batch', render: (r) => <span className="tnum">{r.code}</span> },
-    { key: 's', header: 'Sent', render: (r) => (r.sentAt ? `${formatDate(r.sentAt)}, ${formatTime(r.sentAt)}` : '—') },
-    { key: 'n', header: 'Cards', num: true, render: (r) => r.cards },
-    { key: 'v', header: 'Vendor', render: (r) => r.vendor },
-    { key: 'st', header: 'Status', render: (r) => <Tag tone={r.status === 'DELIVERED' ? 'accent' : r.status === 'FAILED' ? 'danger' : 'outline'}>{BATCH_LABEL[r.status] ?? r.status}</Tag> },
+    { key: 'c', header: 'Batch', render: (r) => <span className="hrd-batch"><span className="hrd-batch-ic" aria-hidden="true"><Icon name="layers" size={15} /></span><span className="em-code tnum">{r.code}</span></span> },
+    { key: 's', header: 'Sent', render: (r) => (r.sentAt ? <span className="hrd-date">{formatDate(r.sentAt)}<small>{formatTime(r.sentAt)}</small></span> : '—') },
+    { key: 'n', header: 'Cards', num: true, render: (r) => <b className="tnum hrd-count">{r.cards}</b> },
+    { key: 'v', header: 'Vendor', render: (r) => <span className="hrd-vendor"><Icon name="send" size={13} />{r.vendor}</span> },
+    { key: 'st', header: 'Status', render: (r) => <StatusPill cls={BATCH_PILL[r.status]}>{BATCH_LABEL[r.status] ?? r.status}</StatusPill> },
     {
       key: 'a',
       header: '',
       render: (r) => (
-        <span className="row" style={{ gap: 4, justifyContent: 'flex-end' }}>
-          <a className="btn btn-ghost btn-sm" href={fileUrl(r.pdfFileId)} target="_blank" rel="noopener noreferrer">PDF</a>
+        <span className="row hrd-row-acts" style={{ gap: 4, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+          <a className="btn btn-ghost btn-sm" href={fileUrl(r.pdfFileId)} target="_blank" rel="noopener noreferrer"><Icon name="download" size={14} />PDF</a>
           {r.status === 'SENT' && <button className="btn btn-ghost btn-sm" disabled={mark.isPending} onClick={() => mark.mutate({ id: r.id, status: 'acknowledged' })}>Mark acknowledged</button>}
           {(r.status === 'SENT' || r.status === 'ACKNOWLEDGED') && <button className="btn btn-secondary btn-sm" disabled={mark.isPending} onClick={() => mark.mutate({ id: r.id, status: 'delivered' })}>Mark delivered</button>}
         </span>
@@ -1512,7 +1587,11 @@ function BatchesTab({ rows, loading, error, retry }: { rows: PrintBatchRow[] | u
     },
   ];
   if (error) return <ErrorBlock error={error} retry={retry} />;
-  return <DataTable columns={columns} rows={rows} loading={loading} rowKey={(r) => r.id} empty="No print batches yet. Generate cards, then send them to the print vendor." />;
+  return (
+    <div className="rc-table em-table hrd-table">
+      <DataTable columns={columns} rows={rows} loading={loading} rowKey={(r) => r.id} empty="No print batches yet. Generate cards, then send them to the print vendor." />
+    </div>
+  );
 }
 
 /** The visiting card designer: the same canvas, sized 3.5 × 2 in, for the one company-wide visiting card. */
@@ -1526,9 +1605,17 @@ export function VisitingCardDesigner() {
     setSp(next, { replace: true });
   };
   return (
-    <div data-screen-label="Visiting card designer" className="stack" style={{ gap: 18 }}>
-      <PageHeader title="Visiting card designer" sub="Design the visiting card every employee gets, and choose who gets one." />
-      <Tabs<'designer' | 'access'> value={tab} onChange={pickTab} tabs={[{ value: 'designer', label: 'Designer' }, { value: 'access', label: 'Access' }]} />
+    <div data-screen-label="Visiting card designer" className="stack rc-page em-page hrd-page">
+      <RcHero icon="contact" title="Visiting card designer" sub="Design the visiting card every employee gets, and choose who gets one." />
+      <RcSeg<'designer' | 'access'>
+        label="Visiting card sections"
+        value={tab}
+        onChange={pickTab}
+        options={[
+          { value: 'designer', label: 'Designer', icon: 'pen' },
+          { value: 'access', label: 'Access', icon: 'key' },
+        ]}
+      />
       {tab === 'access' ? <VisitingCardAccessPanel /> : <Designer settings={undefined} initialEmployee={null} visiting />}
     </div>
   );

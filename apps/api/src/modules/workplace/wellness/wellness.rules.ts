@@ -1,4 +1,17 @@
-import { formatGameClock, GAME_INFO, type GameKey, type LeaderboardPersonRow, type LeaderboardTeamRow, type WellnessTile } from '@lexisora/shared';
+import {
+  formatGameClock,
+  GAME_INFO,
+  isLadderWord,
+  ladderPath,
+  oneLetterApart,
+  type GameKey,
+  type LadderPuzzle,
+  type LeaderboardPersonRow,
+  type LeaderboardTeamRow,
+  type QueensPuzzle,
+  type SudokuPuzzle,
+  type WellnessTile,
+} from '@lexisora/shared';
 import { addDaysKey, dateOnly, MONTHS_SHORT, weekStartKey } from '../common/dates';
 
 /** Pure wellness rules (spec §10.5): weeks, streaks, team and individual leaderboards, tiles. */
@@ -114,4 +127,45 @@ export function nextUnlockLabel(now: Date, unlock = '00:00'): string {
   const hh = Math.floor(left / 60);
   const mm = left % 60;
   return `New set unlocks at ${unlock} IST · in ${hh ? `${hh}h ` : ''}${mm}m`;
+}
+
+type HintPuzzle = { queens?: QueensPuzzle; sudoku?: SudokuPuzzle; ladder?: LadderPuzzle };
+type HintBody = { row: number; col: number } | { row: number; col: number; value: number } | { keep: number; word: string };
+
+const grid = (state: unknown, n: number): number[][] | null =>
+  Array.isArray(state) && state.length === n && state.every((r) => Array.isArray(r) && r.length === n && r.every((v) => Number.isInteger(v))) ? (state as number[][]) : null;
+
+/**
+ * The next hint for the board the player has now, computed from the server-held solution
+ * (null when there is nothing left to hint). Mirrors the old in-browser hints:
+ * queens — the first row whose queen is missing or misplaced; sudoku — the selected cell when it
+ * is wrong, else the first wrong cell; ladder — the next word from the furthest word that can still
+ * reach the target (dropping later dead-end words).
+ */
+export function hintFor(p: HintPuzzle, state: unknown, selected?: [number, number]): HintBody | null {
+  if (p.queens) {
+    const { n, solution } = p.queens;
+    const cells = grid(state, n) ?? Array.from({ length: n }, () => Array<number>(n).fill(0));
+    const row = solution.findIndex((col, r) => cells[r]![col] !== 2 || cells[r]!.some((v, x) => v === 2 && x !== col));
+    return row < 0 ? null : { row, col: solution[row]! };
+  }
+  if (p.sudoku) {
+    const sol = p.sudoku.solution;
+    const g = grid(state, 6) ?? p.sudoku.givens;
+    const wrong = (r: number, c: number) => g[r]![c] !== sol[r]![c];
+    if (selected && selected[0] < 6 && selected[1] < 6 && p.sudoku.givens[selected[0]]![selected[1]] === 0 && wrong(...selected)) return { row: selected[0], col: selected[1], value: sol[selected[0]]![selected[1]]! };
+    for (let r = 0; r < 6; r++) for (let c = 0; c < 6; c++) if (wrong(r, c)) return { row: r, col: c, value: sol[r]![c]! };
+    return null;
+  }
+  if (p.ladder) {
+    const words = Array.isArray(state) && state.length && state.length <= 40 ? state.map((w) => String(w).toLowerCase()) : [p.ladder.start];
+    if (words[0] !== p.ladder.start) words.splice(0, words.length, p.ladder.start);
+    for (let i = words.length - 1; i >= 0; i--) {
+      if (i > 0 && (!isLadderWord(words[i]!) || !oneLetterApart(words[i - 1]!, words[i]!))) continue;
+      const path = ladderPath(words[i]!, p.ladder.target);
+      if (path && path.length > 1) return { keep: i + 1, word: path[1]! };
+    }
+    return null;
+  }
+  return null;
 }

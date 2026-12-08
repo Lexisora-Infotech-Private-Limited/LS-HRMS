@@ -25,6 +25,8 @@ import {
   type UpdateSelfInput,
   deleteEmployeeSchema,
   type DeleteEmployeeInput,
+  deletedRetentionSchema,
+  type DeletedRetention,
 } from '@lexisora/shared';
 import { RequirePerm } from '../../../core/auth/decorators';
 import { forbidden } from '../../../core/http/errors';
@@ -33,6 +35,7 @@ import { sendFile } from '../../workplace/common/http';
 import { MastersService } from '../masters/masters.service';
 import { PeopleAccess } from '../people.access';
 import { EmployeesService } from './employees.service';
+import { EmployeeEraseService } from './erase.service';
 import { ProfileService } from './profile.service';
 
 const sendCsv = (res: Response, name: string, csv: string) => {
@@ -47,6 +50,7 @@ export class EmployeesController {
   constructor(
     private readonly employees: EmployeesService,
     private readonly access: PeopleAccess,
+    private readonly eraser: EmployeeEraseService,
   ) {}
 
   @Get()
@@ -65,6 +69,26 @@ export class EmployeesController {
   @RequirePerm('employees.view', 'employees.manage')
   async export(@Query(new ZodPipe(employeeListQuery)) q: EmployeeListQuery, @Res() res: Response) {
     sendCsv(res, 'employees.csv', await this.employees.exportCsv(q));
+  }
+
+  /** Next free Emp ID per employment type, pre-filled in Add employee. Nothing is reserved. */
+  @Get('next-code')
+  @RequirePerm('employees.manage')
+  nextCode() {
+    return this.employees.previewEmpCodes();
+  }
+
+  /** Deleted tab: how many days after delete a record is erased for good (null = never automatically). */
+  @Get('deleted/retention')
+  @RequirePerm('employees.manage')
+  deletedRetention() {
+    return this.eraser.retention();
+  }
+
+  @Put('deleted/retention')
+  @RequirePerm('employees.manage')
+  setDeletedRetention(@Body(new ZodPipe(deletedRetentionSchema)) dto: DeletedRetention) {
+    return this.eraser.setRetention(dto);
   }
 
   @Post()
@@ -114,7 +138,8 @@ export class EmployeesController {
 
   // ── Edit & lifecycle ──
   @Patch('me')
-  updateSelf(@Body(new ZodPipe(updateSelfSchema)) dto: UpdateSelfInput) {
+  // passthrough: fields an employee may not change reach the service, which rejects them by name (400).
+  updateSelf(@Body(new ZodPipe(updateSelfSchema.passthrough())) dto: UpdateSelfInput & Record<string, unknown>) {
     return this.employees.updateSelf(dto);
   }
 
@@ -136,6 +161,14 @@ export class EmployeesController {
   @HttpCode(200)
   restore(@Param('id') id: string) {
     return this.employees.restore(id);
+  }
+
+  /** Deleted tab → Erase: removes the record for good (anonymised instead when history points at it). */
+  @Post(':id/erase')
+  @RequirePerm('employees.manage')
+  @HttpCode(200)
+  erase(@Param('id') id: string) {
+    return this.eraser.erase(id);
   }
 
   @Post(':id/invite')

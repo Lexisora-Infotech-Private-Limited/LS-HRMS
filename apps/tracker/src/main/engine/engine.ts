@@ -202,16 +202,22 @@ export class TrackerEngine {
     return true;
   }
 
-  punchIn(now: number, taskId: string | null, opts: { attached?: boolean } = {}): EngineOutput {
+  /**
+   * `opts.since` (attach only): the work segment starts there instead of `now`, so continuing a session
+   * opened on the web counts from its punch-in, as the attendance clock does. Clamped to the same
+   * business day and to `now`; the screenshot / idle clocks still start at `now`.
+   */
+  punchIn(now: number, taskId: string | null, opts: { attached?: boolean; since?: number } = {}): EngineOutput {
     if (this.s.status !== 'OUT') throw new EngineError('ALREADY_PUNCHED_IN', 'You are already punched in');
     this.rollDay(now);
     const out = emptyOutput();
+    const since = opts.attached && opts.since !== undefined && opts.since < now && this.deps.dayKey(opts.since) === this.s.dayKey ? opts.since : now;
     this.s.status = 'WORKING';
     this.s.attached = !!opts.attached;
     this.s.activeTaskId = taskId ?? this.s.activeTaskId;
-    this.s.open = this.seg.open('WORK', this.s.activeTaskId, now);
+    this.s.open = this.seg.open('WORK', this.s.activeTaskId, since);
     this.idle.reset();
-    this.s.firstInAt ??= now;
+    this.s.firstInAt ??= since;
     this.s.nextShotAtActiveSec = this.s.activeSec + this.cfg.screenshotIntervalSec;
     this.s.continuousWorkSec = 0;
     this.s.breakReminded = false;
