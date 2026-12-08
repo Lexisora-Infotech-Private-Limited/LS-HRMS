@@ -17,6 +17,18 @@ export function dateOf(key: string): Date {
   return new Date(`${key}T00:00:00.000Z`);
 }
 
+/** "2026-09-29" is a real calendar date (not "2026-13-45" / "2026-02-30"). */
+export function isDateKey(v: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+  const d = dateOf(v);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
+}
+
+/** "2026-09" is a real month (01–12). */
+export function isMonthKey(v: string): boolean {
+  return /^\d{4}-(0[1-9]|1[0-2])$/.test(v);
+}
+
 /** @db.Date value → "2026-09-29". */
 export function keyOf(d: Date): string {
   return d.toISOString().slice(0, 10);
@@ -135,6 +147,18 @@ export function weeklyOffLabel(days: number[]): string {
   const order = [1, 2, 3, 4, 5, 6, 0];
   const s = order.filter((d) => days.includes(d)).map((d) => DOW_SHORT[d]);
   return s.length ? s.join(', ') : 'None';
+}
+
+/** Days past the start date after which a still-pending request is also flagged to HR. */
+export const OVERDUE_HR_AFTER_DAYS = 3;
+
+/**
+ * Daily reminder for a request still PENDING (leave / attendance correction): due once its start
+ * date has passed (start < today); HR is told too from `hrAfterDays` days past the start.
+ */
+export function overdueReminder(start: string, today: string, hrAfterDays = OVERDUE_HR_AFTER_DAYS): { due: boolean; daysPast: number; notifyHr: boolean } {
+  const daysPast = Math.round((dateOf(today).getTime() - dateOf(start).getTime()) / DAY_MS);
+  return { due: daysPast >= 1, daysPast: Math.max(0, daysPast), notifyHr: daysPast >= hrAfterDays };
 }
 
 export function minutesBetween(a: Date, b: Date): number {

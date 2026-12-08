@@ -12,6 +12,8 @@ import { NotificationsService } from '../../../core/notifications/notifications.
 import { EventsService } from '../../../core/registry/events.service';
 import { requireContext } from '../../../core/context/request-context';
 import { notFound } from '../../../core/http/errors';
+import { regionOfTenant } from '../../../core/region/region-cache';
+import { drawEotmCertificate } from './eotm-certificate';
 
 const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 
@@ -108,8 +110,25 @@ export class CertificatesService implements OnModuleInit {
     const qr = await QRCode.toBuffer(verifyUrl(cert.verificationCode), { type: 'png', margin: 1, width: 240 });
     const accent = tenant.brandAccent || PDF_COLORS.accent;
     const meta = (cert.metadata ?? {}) as Record<string, any>;
+    const issuedOn = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' }).format(cert.issuedAt);
+    const companyDesign = cert.type === 'EOTM' && regionOfTenant(cert.tenantId) === 'IN';
+    const logo = companyDesign ? await this.logoBytes(tenant.logoFileId, cert.tenantId) : null;
     const buf = await this.pdf.render(
       (doc) => {
+        if (companyDesign) {
+          drawEotmCertificate(doc, {
+            company: tenant.legalName || tenant.name,
+            holderName: cert.holderName,
+            monthLabel: cert.subtitle ?? '',
+            signatoryName: signatory?.fullName ?? 'Authorised signatory',
+            signatoryTitle: signatory?.designation?.name ?? 'Director',
+            issuedOn,
+            verifyCode: formatCode(cert.verificationCode),
+            qr,
+            logo,
+          });
+          return;
+        }
         const W = doc.page.width;
         const H = doc.page.height;
         doc.rect(24, 24, W - 48, H - 48).lineWidth(2).strokeColor(accent).stroke();
@@ -125,7 +144,7 @@ export class CertificatesService implements OnModuleInit {
         if (meta.citation) doc.font('Times-Italic').fontSize(13).fillColor(PDF_COLORS.ink).text(`“${meta.citation}”`, 140, 336, { align: 'center', width: W - 280 });
         const baseY = H - 150;
         doc.font('Helvetica').fontSize(9).fillColor(PDF_COLORS.muted).text('ISSUED ON', 80, baseY, { characterSpacing: 1 });
-        doc.font('Helvetica').fontSize(12).fillColor(PDF_COLORS.ink).text(new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' }).format(cert.issuedAt), 80, baseY + 14);
+        doc.font('Helvetica').fontSize(12).fillColor(PDF_COLORS.ink).text(issuedOn, 80, baseY + 14);
         doc.moveTo(W / 2 - 110, baseY + 30).lineTo(W / 2 + 110, baseY + 30).lineWidth(0.5).strokeColor(PDF_COLORS.rule).stroke();
         doc.font('Helvetica-Bold').fontSize(11).fillColor(PDF_COLORS.ink).text(signatory?.fullName ?? 'Authorised signatory', W / 2 - 150, baseY + 36, { width: 300, align: 'center' });
         doc.font('Helvetica').fontSize(9).fillColor(PDF_COLORS.muted).text(signatory?.designation?.name ?? 'Admin / CEO', W / 2 - 150, baseY + 52, { width: 300, align: 'center' });
@@ -144,6 +163,18 @@ export class CertificatesService implements OnModuleInit {
       }
     }
     return updated;
+  }
+
+  /** The workspace logo when pdfkit can embed it (PNG / JPEG), else null. */
+  private async logoBytes(fileId: string | null, tenantId: string): Promise<Buffer | null> {
+    if (!fileId) return null;
+    try {
+      const { row, data } = await this.storage.read(fileId, tenantId);
+      return /^image\/(png|jpe?g)$/.test(row.mime) ? data : null;
+    } catch (e) {
+      this.log.warn(`Certificate logo ${fileId} unreadable: ${(e as Error).message}`);
+      return null;
+    }
   }
 
   /** PDF bytes, rendering first if the job has not run yet. */

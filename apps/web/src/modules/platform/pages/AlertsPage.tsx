@@ -26,7 +26,8 @@ export default function AlertsPage() {
   const readAll = useAction(() => alertsApi.readAll(), { success: 'All alerts marked as read', invalidate: [['notifications']] });
 
   // Newest first; alerts dated in the future (upcoming birthdays, events) follow, soonest first.
-  const rows = useMemo(() => upcomingLast(alerts.data ?? []), [alerts.data]);
+  const loaded = useMemo(() => alerts.data?.pages.flatMap((p) => p.items) ?? [], [alerts.data]);
+  const rows = useMemo(() => upcomingLast(loaded), [loaded]);
   const cat = useMemo(() => new Map(rows.map((a) => [a.id, alertCategory(a.type, a.link, a.title)])), [rows]);
   const counts = {
     all: rows.length,
@@ -158,7 +159,14 @@ export default function AlertsPage() {
           <p>{emptyCopy[tab]}</p>
         </div>
       )}
-      {rows.length >= 50 && <div className="faint" style={{ fontSize: 12 }}>Showing your 50 most recent alerts.</div>}
+      {alerts.hasNextPage && (
+        <div style={{ display: 'flex', justifyContent: 'center' }}>
+          <button className="btn btn-secondary btn-sm" disabled={alerts.isFetchingNextPage} onClick={() => void alerts.fetchNextPage()}>
+            <Icon name="history" size={14} />
+            {alerts.isFetchingNextPage ? 'Loading…' : 'Load more'}
+          </button>
+        </div>
+      )}
     </div>
   );
 }

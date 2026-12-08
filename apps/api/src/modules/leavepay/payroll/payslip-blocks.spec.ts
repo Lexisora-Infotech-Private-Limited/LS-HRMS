@@ -28,7 +28,7 @@ describe('fields', () => {
     expect(fillFields('Hi {{employee.name}} ({{ employee.code }}) {{nope.field}}!', v)).toBe('Hi Sample Employee (EMP-0001) !');
     expect(v['pay.net']).toBe('Rs. 89,600.00');
     expect(v['pay.period']).toBe('September 2026');
-    expect(v['employee.bank']).toBe('XXXX XXXX 4321 · HDFC0001234');
+    expect(v['employee.bank']).toBe('••••••4321 · HDFC0001234');
     expect(v['note.idle']).toBe(''); // no idle deduction in the sample
     expect(v['note.employer']).toContain('PF (employer) Rs. 1,800.00');
   });

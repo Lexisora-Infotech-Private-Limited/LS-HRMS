@@ -184,7 +184,7 @@ export class ProfileService {
   }
 
   /** HR edit form: masked PAN / Aadhaar on file and the current card images (front / back). */
-  private async identityFor(e: { id: string; panEnc: string | null; aadhaarLast4: string | null }): Promise<ProfileIdentity> {
+  private async identityFor(e: { id: string; panEnc: string | null; aadhaarLast4: string | null; bankAccountLast4: string | null; bankIfsc: string | null; bankName: string | null; uan: string | null; esicNumber: string | null }): Promise<ProfileIdentity> {
     const docs = await this.prisma.employeeDocument.findMany({
       where: { employeeId: e.id, docType: { in: ['PAN', 'PAN_BACK', 'AADHAAR', 'AADHAAR_BACK'] }, isCurrent: true, deletedAt: null },
       select: { docType: true, fileId: true },
@@ -193,6 +193,11 @@ export class ProfileService {
     return {
       panMasked: e.panEnc ? maskPan(this.crypto.decrypt(e.panEnc)) : null,
       aadhaarMasked: e.aadhaarLast4 ? maskAadhaar(e.aadhaarLast4) : null,
+      bankAccountMasked: e.bankAccountLast4 ? maskAccount(e.bankAccountLast4) : null,
+      bankIfsc: e.bankIfsc,
+      bankName: e.bankName,
+      uan: e.uan,
+      esicNumber: e.esicNumber,
       panFrontFileId: file('PAN'),
       panBackFileId: file('PAN_BACK'),
       aadhaarFrontFileId: file('AADHAAR'),

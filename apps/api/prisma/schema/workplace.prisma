@@ -135,6 +135,8 @@ enum WpPostKind {
   KUDOS
   POLL
   WELCOME
+  BIRTHDAY
+  ANNIVERSARY
 }
 
 enum WpPostStatus {
@@ -157,13 +159,23 @@ model Post {
   publishedAt           DateTime?
   publishedByEmployeeId String?
   reviewNote            String?
-  pinned                Boolean       @default(false)
+  /// Employee posts (India): when the author last sent it to HR for review.
+  submittedAt           DateTime?
+  /// Employee posts: the HR / admin who last approved or sent it back.
+  reviewedByEmployeeId  String?
+  pinned               Boolean       @default(false)
   likeCount             Int           @default(0)
   commentCount          Int           @default(0)
   eotmAwardId           String?       @unique
   kudosId               String?       @unique
   /// WELCOME posts: the new joiner (one welcome post per person).
   welcomeEmployeeId     String?       @unique
+  /// BIRTHDAY / ANNIVERSARY posts: whose day it is.
+  celebrationEmployeeId String?
+  /// BIRTHDAY / ANNIVERSARY posts: "BIRTHDAY:<employeeId>:<yyyy>" — one post per person per year.
+  celebrationKey        String?       @unique
+  /// ANNIVERSARY posts: completed years.
+  celebrationYears      Int?
   /// POLL posts: voting closes at this time (null = open until archived).
   pollClosesAt          DateTime?
   editedAt              DateTime?
@@ -177,6 +189,7 @@ model Post {
   updatedAt             DateTime      @updatedAt
 
   @@index([tenantId, status, pinned, publishedAt])
+  @@index([tenantId, status, submittedAt])
 }
 
 model PostLike {
@@ -516,6 +529,8 @@ model HelpdeskTicket {
   slaState               WpSlaState       @default(ON_TRACK)
   escalationLevel        Int              @default(0)
   escalatedToEmployeeIds String[]
+  /// The requester may escalate their own ticket once, while its SLA is at risk or breached.
+  requesterEscalatedAt   DateTime?
   resolutionNote         String?
   csat                   Int?
   reopenCount            Int              @default(0)
@@ -649,6 +664,8 @@ model LessonProgress {
   positionSec    Int        @default(0)
   watchedBuckets Int[]
   completedAt    DateTime?
+  /// Server time of the last progress call — watched time is credited only up to the wall clock since then.
+  lastBeatAt     DateTime?
 
   @@unique([enrollmentId, lessonId])
 }
@@ -793,6 +810,8 @@ model PolicyAck {
   ackIp           String?
   ackUserAgent    String?
   readSeconds     Int?
+  /// When the employee first opened this version (server clock) — the minimum read time runs from here.
+  openedAt        DateTime?
   lastRemindedAt  DateTime?
 
   @@unique([policyVersionId, employeeId])

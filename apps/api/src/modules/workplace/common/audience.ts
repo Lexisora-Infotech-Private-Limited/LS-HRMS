@@ -8,7 +8,7 @@ export { departmentsFullyUnder, projectIdsByEmployee, resolveAudience, ruleMatch
 
 export const ACTIVE_STATUSES = ['ACTIVE', 'NOTICE_PERIOD'] as const;
 
-export type Brief = { id: string; name: string; first: string; initials: string; userId: string | null; designation: string | null; department: string | null; departmentId: string | null; status: string };
+export type Brief = { id: string; name: string; first: string; initials: string; userId: string | null; designation: string | null; department: string | null; departmentId: string | null; status: string; photoFileId: string | null };
 
 /**
  * Audience resolver + people directory shared by notices, policies, events, LMS
@@ -82,12 +82,12 @@ export class AudienceService {
     if (!ids.length) return new Map();
     const rows = await this.prisma.employee.findMany({
       where: { id: { in: ids } },
-      select: { id: true, fullName: true, firstName: true, userId: true, status: true, departmentId: true, designation: { select: { name: true } }, department: { select: { name: true } } },
+      select: { id: true, fullName: true, firstName: true, userId: true, status: true, departmentId: true, photoFileId: true, designation: { select: { name: true } }, department: { select: { name: true } } },
     });
     return new Map(
       rows.map((e) => [
         e.id,
-        { id: e.id, name: e.fullName, first: e.firstName, initials: initialsOf(e.fullName), userId: e.userId, designation: e.designation?.name ?? null, department: e.department?.name ?? null, departmentId: e.departmentId, status: e.status },
+        { id: e.id, name: e.fullName, first: e.firstName, initials: initialsOf(e.fullName), userId: e.userId, designation: e.designation?.name ?? null, department: e.department?.name ?? null, departmentId: e.departmentId, status: e.status, photoFileId: e.photoFileId },
       ]),
     );
   }

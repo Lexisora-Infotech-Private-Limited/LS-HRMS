@@ -24,7 +24,8 @@ import { CertificatesService } from '../common/certificates.service';
 import { excerptOf } from '../common/html';
 import { dayMonth, istInstant, monthLabel, todayKey } from '../common/dates';
 import { FeedService } from '../feed/feed.service';
-import { eotmEligible, eotmMonthError, eotmMonthOptions, eotmPostBody, kudosLimitError, kudosPostBody, kudosPostTitle, topBadge } from './kudos.rules';
+import { currentRegion } from '../../../core/region/region-cache';
+import { eotmEligible, eotmMonthError, eotmMonthOptions, eotmPostBody, kudosEnabled, kudosLimitError, kudosPostBody, kudosPostTitle, topBadge } from './kudos.rules';
 
 export const EOTM_BADGE = 'Employee of the Month';
 const DAY = 86_400_000;
@@ -116,6 +117,7 @@ export class KudosService {
 
   async give(dto: KudosCreateInput): Promise<KudosRow> {
     const v = this.viewer();
+    if (!kudosEnabled(currentRegion())) throw badRequest('Kudos aren’t used in this workspace — recognise people with Employee of the Month', 'KUDOS_DISABLED');
     if (!v.me) throw forbidden('Only employees can give kudos');
     const me = v.me;
     const [recipient, badge] = await Promise.all([
@@ -221,6 +223,8 @@ export class KudosService {
       monthLabel: monthLabel(a.month),
       employeeId: a.employeeId,
       name: people.get(a.employeeId)?.name ?? '—',
+      photoFileId: people.get(a.employeeId)?.photoFileId ?? null,
+      designation: people.get(a.employeeId)?.designation ?? null,
       citation: a.citation,
       announcedBy: people.get(a.announcedByEmployeeId)?.name ?? '—',
       announcedAt: a.createdAt.toISOString(),
@@ -244,7 +248,7 @@ export class KudosService {
   }
 
   async eotmOptions(): Promise<EotmOptions> {
-    const months = eotmMonthOptions(todayKey());
+    const months = eotmMonthOptions(todayKey(), currentRegion());
     const taken = await this.prisma.eotmAward.findMany({ where: { month: { in: months }, revokedAt: null }, select: { month: true } });
     return { months: months.map((m) => ({ value: m, label: monthLabel(m), taken: taken.some((t) => t.month === m) })), current: await this.currentAward() };
   }
@@ -253,7 +257,7 @@ export class KudosService {
     const v = this.viewer();
     if (!v.me) throw forbidden('Only employees can announce awards');
     const me = v.me;
-    const monthErr = eotmMonthError(dto.month, todayKey());
+    const monthErr = eotmMonthError(dto.month, todayKey(), currentRegion());
     if (monthErr) throw new AppError(monthErr.status, monthErr.code, monthErr.message);
     const emp = await this.prisma.employee.findUnique({ where: { id: dto.employeeId }, select: { id: true, fullName: true, firstName: true, status: true, joiningDate: true, exitDate: true, userId: true } });
     if (!emp || !eotmEligible(emp, dto.month)) throw badRequest('Pick an employee who was active during that month', 'EOTM_RECIPIENT');
@@ -270,11 +274,13 @@ export class KudosService {
         await tx.eotmAward.delete({ where: { id: existing.id } });
       }
       const award = await tx.eotmAward.create({ data: { tenantId, employeeId: emp.id, month: dto.month, citation: dto.citation, announcedByEmployeeId: me } });
-      // The newest EOTM post is pinned; earlier EOTM posts are unpinned.
-      await tx.post.updateMany({ where: { kind: 'EOTM', pinned: true }, data: { pinned: false } });
-      const pinnedOthers = await tx.post.count({ where: { pinned: true, status: 'PUBLISHED', deletedAt: null } });
+      // The latest month's EOTM post is pinned and earlier ones are unpinned. Backfilling an older
+      // month (e.g. announcing September after November) must not take the pin from the latest.
+      const newer = await tx.eotmAward.count({ where: { revokedAt: null, month: { gt: dto.month } } });
+      if (!newer) await tx.post.updateMany({ where: { kind: 'EOTM', pinned: true }, data: { pinned: false } });
+      const pin = !newer && (await tx.post.count({ where: { pinned: true, status: 'PUBLISHED', deletedAt: null } })) < 3;
       const post = await tx.post.create({
-        data: { tenantId, kind: 'EOTM', status: 'PUBLISHED', title: `Employee of the Month: ${emp.fullName}`, bodyHtml: body, excerpt: excerptOf(body, 300), authorEmployeeId: me, publishedAt: now, publishedByEmployeeId: me, eotmAwardId: award.id, pinned: pinnedOthers < 3 },
+        data: { tenantId, kind: 'EOTM', status: 'PUBLISHED', title: `Employee of the Month: ${emp.fullName}`, bodyHtml: body, excerpt: excerptOf(body, 300), authorEmployeeId: me, publishedAt: now, publishedByEmployeeId: me, eotmAwardId: award.id, pinned: pin },
       });
       await tx.kudos.create({ data: { tenantId, giverEmployeeId: me, recipientEmployeeId: emp.id, badgeId: badge.id, message: dto.citation.slice(0, 500), postId: post.id } });
       const updated = await tx.eotmAward.update({ where: { id: award.id }, data: { postId: post.id } });

@@ -187,8 +187,11 @@ export function calculateItem(input: CalcInput): CalcResult {
       ptMonthlyPaise: ptApplies ? computePt(input.profile.ptStateCode, input.grossFixedPaise, month, input.profile.gender) : 0,
       declarations: input.profile.declarations,
     });
-    tds = t.tdsPaise;
     trace.push(t.trace);
+    // TDS never pushes net pay below zero: it is capped at what is left after the other employee deductions.
+    const tdsRoom = Math.max(0, grossEarned + adjPos - (pf.eePaise + esi.eePaise + pt + idleDed + adjNeg));
+    tds = Math.min(t.tdsPaise, tdsRoom);
+    if (tds < t.tdsPaise) trace.push(`TDS capped at ${rupees(tds)} (computed ${rupees(t.tdsPaise)}; only ${rupees(tdsRoom)} left after other deductions)`);
   }
 
   if (pf.eePaise) lines.push({ componentCode: 'PF_EE', label: 'Provident fund', kind: 'DEDUCTION', amountPaise: pf.eePaise, order: 100 });

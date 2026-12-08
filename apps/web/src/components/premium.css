@@ -26,11 +26,22 @@ a.wk-code:hover { border-color: var(--color-accent-300); color: var(--color-acce
 
 /* Hero tweaks on top of .phero */
 .wk-hero .phero-main { align-items: center; }
-.wk-hero-kicker { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--color-neutral-700); margin-bottom: 6px; }
-.wk-hero-sub { margin: 6px 0 0; color: var(--color-neutral-700); font-size: 14.5px; max-width: 70ch; }
+.wk-hero-kicker { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: rgba(226, 234, 246, .78); margin-bottom: 6px; }
+.wk-hero-sub { margin: 6px 0 0; color: rgba(226, 234, 246, .78); font-size: 14.5px; max-width: 70ch; }
 .wk-hero-status { display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12.5px; }
 .wk-hero-actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-left: auto; }
 .wk-hero-actions .btn { padding: 10px 16px; }
+/* Pieces pages put in the (brand-ink) hero that were drawn for a light ground. */
+.phero .wk-key { color: #fff; background: rgba(255, 255, 255, .12); border-color: rgba(255, 255, 255, .28); }
+.phero .wk-dotsep { background: rgba(226, 234, 246, .55); }
+.phero .tb-title-sep { color: rgba(226, 234, 246, .55); }
+.phero .tb-title-proj { background: linear-gradient(135deg, #ffffff, color-mix(in srgb, var(--color-accent-300) 70%, #fff)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.phero .ps-up { color: #86efac; }
+.phero .ps-down { color: #fca5a5; }
+.phero .vt-view { background: rgba(255, 255, 255, .1); border-color: rgba(255, 255, 255, .22); }
+.phero .vt-view button { color: rgba(226, 234, 246, .8); }
+.phero .vt-view button:hover { color: #fff; }
+.phero .vt-view button.on { background: #fff; color: var(--brand-ink); }
 .wk-back {
   align-self: flex-start; display: inline-flex; align-items: center; gap: 7px; font: inherit; font-size: 13.5px; cursor: pointer;
   padding: 7px 14px 7px 10px; border-radius: 999px; border: 1px solid var(--color-neutral-200); background: var(--color-bg); color: var(--color-neutral-800);

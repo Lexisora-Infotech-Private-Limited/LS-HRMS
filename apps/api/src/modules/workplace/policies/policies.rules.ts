@@ -74,3 +74,13 @@ export function pdfPageCount(buf: Buffer | null | undefined): number | null {
   const m = buf.toString('latin1').match(/\/Type\s*\/Page(?!s)/g);
   return m ? m.length : null;
 }
+
+/**
+ * Seconds still to wait before an acknowledgement is accepted: the minimum read time runs from
+ * the server-recorded first open (never from a client-reported number). Not opened yet = the
+ * full minimum.
+ */
+export function readSecondsRemaining(openedAt: Date | null | undefined, now: Date, minReadSeconds: number): number {
+  if (!openedAt) return minReadSeconds;
+  return Math.max(0, Math.ceil(minReadSeconds - (now.getTime() - openedAt.getTime()) / 1000));
+}

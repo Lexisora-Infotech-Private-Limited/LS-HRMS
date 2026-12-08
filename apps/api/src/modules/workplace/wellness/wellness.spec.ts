@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { elapsedFor, gameTile, leaderboardTile, nextUnlockLabel, peopleBoard, streakFrom, teamBoard, weekLabel, weekRange } from './wellness.rules';
+import { generateLadder, generateQueens, generateSudoku } from '@lexisora/shared';
+import { elapsedFor, gameTile, hintFor, leaderboardTile, nextUnlockLabel, peopleBoard, streakFrom, teamBoard, weekLabel, weekRange } from './wellness.rules';
 
 describe('wellness weeks and streaks', () => {
   it('weeks run Monday to Sunday', () => {
@@ -87,5 +88,29 @@ describe('tiles', () => {
     expect(gameTile('sudoku6', { completedAt: new Date(), elapsedSec: 134, points: 16, revealed: false })).toMatchObject({ sub: 'Solved in 2:14 · +16 pts', cta: 'Review', state: 'SOLVED' });
     expect(gameTile('wordladder', { completedAt: new Date(), elapsedSec: 700, points: 0, revealed: true }).state).toBe('REVEALED');
     expect(leaderboardTile('Development')).toMatchObject({ kicker: 'Weekly', title: 'Team leaderboard', sub: 'Development leads this week.', cta: 'View' });
+  });
+});
+
+describe('server-side game hints', () => {
+  it('queens: first row whose queen is missing or wrong', () => {
+    const q = generateQueens('t-hint', '2026-12-07');
+    const empty = Array.from({ length: q.n }, () => Array<number>(q.n).fill(0));
+    expect(hintFor({ queens: q }, empty)).toEqual({ row: 0, col: q.solution[0] });
+    const solved = empty.map((row, r) => row.map((_, c) => (q.solution[r] === c ? 2 : 0)));
+    expect(hintFor({ queens: q }, solved)).toBeNull();
+    expect(hintFor({ queens: q }, 'junk')).toEqual({ row: 0, col: q.solution[0] });
+  });
+  it('sudoku: prefers the selected wrong cell, never a given', () => {
+    const p = generateSudoku('t-hint', '2026-12-07');
+    const free: [number, number] = [0, p.givens[0]!.findIndex((v) => v === 0)];
+    expect(hintFor({ sudoku: p }, p.givens, free)).toEqual({ row: free[0], col: free[1], value: p.solution[free[0]]![free[1]] });
+    expect(hintFor({ sudoku: p }, p.solution)).toBeNull();
+  });
+  it('ladder: next word towards the target, dropping dead ends', () => {
+    const p = generateLadder('t-hint', '2026-12-07');
+    const h = hintFor({ ladder: p }, [p.start]) as { keep: number; word: string };
+    expect(h.keep).toBe(1);
+    expect(h.word).toHaveLength(p.start.length);
+    expect(hintFor({ ladder: p }, [p.start, 'zzzz'])).toMatchObject({ keep: 1 });
   });
 });

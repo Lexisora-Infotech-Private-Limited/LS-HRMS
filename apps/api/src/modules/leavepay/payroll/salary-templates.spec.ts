@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { STANDARD_SALARY_LINES, validateSalaryTemplateLines, type SalaryTemplateLine } from '@lexisora/shared';
 import { calculateItem, type CalcInput } from './payroll-calc';
-import { buildStructure, lowestWorkingCtc, structureFromGross, pickTemplate, templatesOverlap, type SalaryTemplateData, type TemplateLine } from './salary';
+import { buildStructure, lowestWorkingCtc, structureFromGross, pickTemplate, salaryEffectiveFromError, templatesOverlap, type SalaryTemplateData, type TemplateLine } from './salary';
+
+describe('salaryEffectiveFromError', () => {
+  it('earliest effective date is the 1st of the joining month', () => {
+    expect(salaryEffectiveFromError('2026-10-01', '2026-10-15')).toBeNull();
+    expect(salaryEffectiveFromError('2026-10-20', '2026-10-15')).toBeNull();
+    expect(salaryEffectiveFromError('2026-09-30', '2026-10-15')).toMatch(/2026-10-01 or later/);
+    expect(salaryEffectiveFromError('2020-01-01', null)).toBeNull();
+  });
+});
 
 const P = (rupees: number) => rupees * 100;
 

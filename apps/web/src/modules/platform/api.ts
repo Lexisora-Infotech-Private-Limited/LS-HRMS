@@ -1,6 +1,6 @@
-import { useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import type {
-  AlertDto,
+  AlertPage,
   AuditFacets,
   AuditQuery,
   AuditRowDto,
@@ -88,7 +88,14 @@ export function auditExportPath(q: Partial<AuditQuery>): string {
 
 // ── Alerts (core /notifications) ────────────────────────────────────────────
 
-export const useAlerts = () => useQuery({ queryKey: qk.alerts, queryFn: () => get<AlertDto[]>('/notifications') });
+/** Cursor-paged alerts: 50 at a time, `fetchNextPage()` loads older ones. */
+export const useAlerts = () =>
+  useInfiniteQuery({
+    queryKey: qk.alerts,
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam }) => get<AlertPage>('/notifications', pageParam ? { before: pageParam, limit: 50 } : { limit: 50 }),
+    getNextPageParam: (last) => last.nextCursor,
+  });
 export const alertsApi = {
   read: (id: string) => post<void>(`/notifications/${id}/read`),
   readAll: () => post<void>('/notifications/read-all'),

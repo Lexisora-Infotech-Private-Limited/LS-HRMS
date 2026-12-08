@@ -1,10 +1,13 @@
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { formatDate, formatINR } from '@lexisora/shared';
-import { Card, ErrorBlock, Loading, PageHeader, Tag } from '@/components/ui';
+import { ErrorBlock, Loading, Tag } from '@/components/ui';
+import { Icon } from '@/components/icons';
+import { RcHero } from '@/modules/people/recruit-ui';
 import { useAction } from '@/lib/query';
 import { billingApi, saasKeys, useCheckout } from '../api';
-import { QuoteTable } from './BillingPage';
+import { Panel, QuoteTable } from './BillingPage';
 import '../platform.css';
+import '../billing-premium.css';
 
 /**
  * Hosted checkout for an order created by Subscription & billing. With the mock gateway (dev,
@@ -31,13 +34,24 @@ export default function CheckoutPage() {
   const mock = c.gateway === 'MOCK';
 
   return (
-    <div data-screen-label="Checkout" className="stack pf-checkout" style={{ gap: 16 }}>
-      <PageHeader
-        kicker={<span className="pf-gateway-badge">{mock ? 'Test payment gateway' : 'Razorpay'}</span>}
+    <div data-screen-label="Checkout" className="stack rc-page em-page sb-page pf-checkout" style={{ gap: 18 }}>
+      <RcHero
+        icon="creditCard"
         title={`Pay ${formatINR(c.amountPaise, { decimals: true })}`}
         sub={`${c.tenantName} · ${c.description}`}
+        actions={
+          <Link className="btn rc-btn-ghost" to="/billing">
+            <Icon name="arrowLeft" size={16} />
+            Back to billing
+          </Link>
+        }
+        aside={
+          <div className="rc-pipe">
+            <span className="pf-gateway-badge on-hero"><Icon name="lock" size={13} />{mock ? 'Test payment gateway' : 'Razorpay secure checkout'}</span>
+          </div>
+        }
       />
-      <Card kicker="Order" title={<span className="pf-mono">{c.orderId}</span>}>
+      <Panel icon="receipt" kicker="Order" title={<span className="pf-mono">{c.orderId}</span>}>
         <QuoteTable q={c.quote} />
         <div className="muted" style={{ fontSize: 12.5 }}>
           Service period {formatDate(c.quote.periodStart)} – {formatDate(c.quote.periodEnd)} · Lexisora Infotech Pvt Ltd · GSTIN 24AAECL1234F1Z5
@@ -52,6 +66,7 @@ export default function CheckoutPage() {
           {open && mock && (
             <>
               <button className="btn btn-primary" disabled={confirm.isPending} onClick={() => confirm.mutate('success')}>
+                <Icon name="checkCircle" size={16} />
                 Pay {formatINR(c.amountPaise)} · success
               </button>
               <button className="btn btn-secondary" disabled={confirm.isPending} onClick={() => confirm.mutate('fail')}>
@@ -60,10 +75,9 @@ export default function CheckoutPage() {
             </>
           )}
           {open && !mock && <span className="muted" style={{ fontSize: 13 }}>Complete the payment in the Razorpay window. This page updates once the gateway confirms it.</span>}
-          <Link className="btn btn-ghost" to="/billing">Back to billing</Link>
         </div>
         {mock && open && <div className="field-hint">Test mode: no card is charged. The gateway event is signed and processed exactly like a live capture.</div>}
-      </Card>
+      </Panel>
     </div>
   );
 }

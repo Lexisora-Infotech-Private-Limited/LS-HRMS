@@ -98,7 +98,13 @@ export class PayrollEngineService {
     const emps = await this.prisma.employee.findMany({
       where: {
         ...(opts.employeeIds ? { id: { in: opts.employeeIds } } : {}),
-        OR: [{ status: { in: ['ACTIVE', 'NOTICE_PERIOD'] } }, { status: 'EXITED', exitDate: { gte: dd(b.start) } }],
+        // Serving notice: only while the last working day is in or after this period (an exit HR hasn't completed
+        // must not produce ₹0 payslips; the pre-check flags it). ONBOARDING joiners are flagged there too, not paid.
+        OR: [
+          { status: 'ACTIVE' },
+          { status: 'NOTICE_PERIOD', OR: [{ exitDate: null }, { exitDate: { gte: dd(b.start) } }] },
+          { status: 'EXITED', exitDate: { gte: dd(b.start) } },
+        ],
         AND: [{ OR: [{ joiningDate: null }, { joiningDate: { lte: dd(lock) } }] }],
       },
       include: { department: true, branch: true, leavepayPayrollProfile: true },

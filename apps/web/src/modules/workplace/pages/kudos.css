@@ -14,6 +14,7 @@
 /* — top: spotlight + stat tiles — */
 .kd2-top { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 16px; align-items: stretch; }
 .kd2-top .wk-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0; }
+.kd2-top.is-solo { grid-template-columns: minmax(0, 1fr); }
 .kd2-stat-text { display: block; font-size: 0.7em; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .kd2-spot {
@@ -52,6 +53,35 @@
 .kd2-spot-btn.is-gold { color: #451a03; border-color: transparent; background: linear-gradient(135deg, #fde68a, #f59e0b); box-shadow: 0 6px 16px rgba(245, 158, 11, 0.35); }
 .kd2-spot-btn.is-gold:hover { background: linear-gradient(135deg, #fef3c7, #fbbf24); }
 .kd2-spot-btn:focus-visible { outline: 2px solid #fde68a; outline-offset: 2px; }
+
+/* India spotlight: company ID-card colours (plum → pink with a cyan sweep) and the winner's photo. */
+.kd2-spot.is-brand {
+  min-height: 220px; gap: 26px; padding: 26px 30px;
+  background:
+    radial-gradient(circle at 14% 45%, rgba(253, 230, 138, 0.3), transparent 34%),
+    linear-gradient(120deg, #3b1030 0%, #6d1d52 34%, #b8287f 68%, #ec4fa8 100%);
+  box-shadow: 0 20px 44px rgba(122, 31, 92, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+.kd2-spot.is-brand::after { background: linear-gradient(90deg, #38bcd3, #fde68a, #ec4fa8); height: 4px; }
+.kd2-spot.is-brand > .kd2-spot-glow { background: radial-gradient(circle, rgba(56, 188, 211, 0.35), transparent 65%); }
+.kd2-spot.is-brand > .kd2-brand-art { position: absolute; inset: 0; z-index: 0; pointer-events: none; }
+.kd2-brand-cyan { position: absolute; inset: 0; background: linear-gradient(180deg, #5fd3e6, #2aa9c0); clip-path: polygon(84% 0, 90% 0, 76% 100%, 70% 100%); opacity: 0.9; }
+.kd2-brand-white { position: absolute; inset: 0; background: rgba(255, 255, 255, 0.14); clip-path: polygon(93% 0, 95% 0, 81% 100%, 79% 100%); }
+.kd2-spot.is-brand .kd2-spot-art { filter: none; }
+.kd2-spot.is-brand .eotm-photo-ring { box-shadow: 0 0 0 6px rgba(255, 255, 255, 0.12), 0 16px 34px rgba(0, 0, 0, 0.35); }
+.kd2-spot.is-brand .kd2-spot-k { color: #fde68a; }
+.kd2-brand-who { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; }
+.kd2-spot.is-brand h3 { font-size: 34px; letter-spacing: 0.01em; text-shadow: 0 2px 12px rgba(0, 0, 0, 0.25); }
+.kd2-brand-role { font-size: 12.5px; font-weight: 600; padding: 4px 12px; border-radius: 999px; color: #083344; background: #a5f0fb; box-shadow: 0 4px 12px rgba(56, 188, 211, 0.35); }
+.kd2-spot.is-brand .kd2-spot-cite { max-width: 560px; padding-left: 12px; border-left: 3px solid #38bcd3; }
+.kd2-hof-who .eotm-photo-ring { padding: 2px; box-shadow: none; }
+.kd2-hof-who .eotm-photo-ring > img { border-width: 2px; }
+.kd2-brand-trophy { flex: none; filter: drop-shadow(0 12px 20px rgba(0, 0, 0, 0.35)); margin-left: auto; }
+@media (max-width: 760px) {
+  .kd2-spot.is-brand { padding: 20px; }
+  .kd2-spot.is-brand h3 { font-size: 26px; }
+  .kd2-brand-trophy { display: none; }
+}
 
 /* — wall + leaders layout — */
 .kd2-wall-wrap { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
@@ -230,6 +260,8 @@
   .kd2-spot h3 { font-size: 21px; }
   .kd2-top .wk-stats { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
   .kd2-grid, .kd2-hof, .kd2-badges { grid-template-columns: minmax(0, 1fr); }
+  /* The winner's photo stays in the flow at full strength (only the trophy fades into the corner). */
+  .kd2-spot.is-brand .kd2-spot-art { position: static; opacity: 1; }
 }
 @media (prefers-reduced-motion: reduce) {
   .kd2-spot > .kd2-spot-rays { animation: none; }

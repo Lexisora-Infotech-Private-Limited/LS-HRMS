@@ -66,6 +66,9 @@ const router = createBrowserRouter([
       { path: 's/:screen', lazy: async () => ({ Component: (await import('./layout/ScreenRedirect')).ScreenRedirect }) },
       { path: 'change-password', element: <ChangePasswordPage /> },
       ...moduleRoutes,
+      // Old notification links still stored in databases.
+      { path: 'timesheets', element: <Navigate to="/timesheet" replace /> },
+      { path: 'work-locations', element: <Navigate to="/locations" replace /> },
       { path: '*', element: <NotFoundPage /> },
     ],
   },

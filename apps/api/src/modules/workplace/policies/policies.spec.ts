@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { minReadSecondsFor } from '@lexisora/shared';
-import { ackDueAt, complianceCounts, isOverdue, lowerTitle, pdfPageCount, reminderDue, requirementsForVersion } from './policies.rules';
+import { ackDueAt, complianceCounts, isOverdue, lowerTitle, pdfPageCount, readSecondsRemaining, reminderDue, requirementsForVersion } from './policies.rules';
 
 const ist = (s: string) => new Date(`${s}:00+05:30`);
 const fmt = (d: Date) => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).format(d);
@@ -75,5 +75,16 @@ describe('policy acknowledgements', () => {
     const pdf = Buffer.from('%PDF-1.3\n1 0 obj << /Type /Pages /Kids [2 0 R 3 0 R] >>\n2 0 obj << /Type /Page >>\n3 0 obj << /Type /Page >>\n%%EOF', 'latin1');
     expect(pdfPageCount(pdf)).toBe(2);
     expect(pdfPageCount(Buffer.from('not a pdf'))).toBeNull();
+  });
+});
+
+describe('policy minimum read time', () => {
+  it('runs from the server-recorded first open', () => {
+    const opened = new Date('2026-12-07T10:00:00Z');
+    expect(readSecondsRemaining(null, opened, 30)).toBe(30);
+    expect(readSecondsRemaining(opened, new Date('2026-12-07T10:00:00Z'), 30)).toBe(30);
+    expect(readSecondsRemaining(opened, new Date('2026-12-07T10:00:12.400Z'), 30)).toBe(18);
+    expect(readSecondsRemaining(opened, new Date('2026-12-07T10:00:30Z'), 30)).toBe(0);
+    expect(readSecondsRemaining(opened, new Date('2026-12-07T11:00:00Z'), 30)).toBe(0);
   });
 });

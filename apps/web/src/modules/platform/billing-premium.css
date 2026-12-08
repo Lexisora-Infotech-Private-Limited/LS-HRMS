@@ -1,7 +1,7 @@
 /* Subscription & billing (/billing): navy hero with seat / plan / renewal figures, plan cards with a gradient ring on the
    current plan, promo strip, seat-usage bar, invoice table and premium dialogs. Builds on people/recruit.css. Prefix sb-. */
 
-.sb-page { --sb-line: #e3e9f2; --sb-soft: #f6f8fc; --sb-ink: #0b1d44; }
+.sb-page { --sb-line: #e3e9f2; --sb-soft: #f6f8fc; --sb-ink: var(--brand-ink); }
 .sb-kicker { display: block; font-size: 11px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--color-accent-700); }
 .sb-h3 { margin: 3px 0 0; font-size: 22px; letter-spacing: -.01em; }
 .sb-muted { color: #64748b; }
@@ -42,13 +42,13 @@
 /* Current plan: gradient ring (border-box background trick) and a glow. */
 .sb-plan.current {
   border: 2px solid transparent;
-  background: linear-gradient(#fff, #fff) padding-box, linear-gradient(135deg, var(--pc2), var(--pc) 45%, #0b1d44) border-box;
+  background: linear-gradient(#fff, #fff) padding-box, linear-gradient(135deg, var(--pc2), var(--pc) 45%, var(--brand-ink)) border-box;
   box-shadow: 0 0 0 4px color-mix(in srgb, var(--pc) 12%, transparent), 0 26px 50px -26px color-mix(in srgb, var(--pc) 70%, transparent);
 }
 .sb-plan.current::before { display: none; }
 .sb-ribbon {
   position: absolute; top: -12px; right: 18px; display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 999px;
-  font-size: 11.5px; font-weight: 700; color: #fff; background: linear-gradient(135deg, var(--pc), #0b1d44); box-shadow: 0 8px 18px -8px var(--pc);
+  font-size: 11.5px; font-weight: 700; color: #fff; background: linear-gradient(135deg, var(--pc), var(--brand-ink)); box-shadow: 0 8px 18px -8px var(--pc);
 }
 .sb-ribbon.alt { color: #92400e; background: linear-gradient(135deg, #fef3c7, #fde68a); box-shadow: 0 8px 18px -10px #f59e0b; }
 .sb-plan-head { display: flex; align-items: center; gap: 11px; margin-bottom: 6px; }
@@ -65,8 +65,8 @@
   transition: transform .15s ease, box-shadow .15s ease, background-color .15s ease;
 }
 .sb-plan-cta:hover:not(:disabled) { background: #eef3fb; transform: translateY(-1px); }
-.sb-plan-cta.primary { color: #fff; border: 0; background: linear-gradient(135deg, var(--pc), #0b1d44); box-shadow: 0 12px 24px -12px var(--pc); }
-.sb-plan-cta.primary:hover:not(:disabled) { background: linear-gradient(135deg, var(--pc), #0b1d44); box-shadow: 0 16px 28px -12px var(--pc); }
+.sb-plan-cta.primary { color: #fff; border: 0; background: linear-gradient(135deg, var(--pc), var(--brand-ink)); box-shadow: 0 12px 24px -12px var(--pc); }
+.sb-plan-cta.primary:hover:not(:disabled) { background: linear-gradient(135deg, var(--pc), var(--brand-ink)); box-shadow: 0 16px 28px -12px var(--pc); }
 .sb-plan-cta:disabled { opacity: .55; cursor: not-allowed; }
 .sb-plan-cta .icon { transition: transform .15s ease; }
 .sb-plan-cta:hover:not(:disabled) .icon { transform: translateX(3px); }
@@ -92,15 +92,15 @@
   box-shadow: 0 1px 2px rgba(15, 23, 42, .04), 0 18px 36px -30px rgba(15, 23, 42, .45);
 }
 .sb-panel-head { display: flex; align-items: center; gap: 12px; }
-.sb-panel-ic { width: 40px; height: 40px; border-radius: 13px; flex: none; display: grid; place-items: center; color: #fff; background: linear-gradient(135deg, var(--color-accent-500), #0b1d44); box-shadow: 0 10px 20px -12px var(--color-accent-600); }
+.sb-panel-ic { width: 40px; height: 40px; border-radius: 13px; flex: none; display: grid; place-items: center; color: #fff; background: linear-gradient(135deg, var(--color-accent-500), var(--brand-ink)); box-shadow: 0 10px 20px -12px var(--color-accent-600); }
 .sb-panel-titles { flex: 1; min-width: 0; }
 .sb-panel-titles h3 { margin: 2px 0 0; font-size: 18px; line-height: 1.2; overflow-wrap: anywhere; }
 .sb-panel-actions { flex: none; }
-.sb-count { display: inline-grid; place-items: center; min-width: 30px; height: 26px; padding: 0 9px; border-radius: 999px; font-size: 12.5px; font-weight: 700; color: var(--color-accent-700); background: #e6efff; }
+.sb-count { display: inline-grid; place-items: center; min-width: 30px; height: 26px; padding: 0 9px; border-radius: 999px; font-size: 12.5px; font-weight: 700; color: var(--color-accent-700); background: var(--color-accent-100); }
 .sb-plan-panel { background: linear-gradient(180deg, #f5f8ff, #fff 55%); }
 
 .sb-line { font-size: 13px; color: #475569; }
-.sb-note { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-radius: 12px; font-size: 13px; color: #1e3a8a; background: #eef4ff; border: 1px solid #d3e0f7; }
+.sb-note { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-radius: 12px; font-size: 13px; color: var(--color-accent-800); background: var(--color-accent-100); border: 1px solid #d3e0f7; }
 
 /* Seats */
 .sb-seatbar { --bc: #22c55e; display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 14px; background: var(--sb-soft); border: 1px solid var(--sb-line); }
@@ -127,7 +127,7 @@
 .sb-address .icon { flex: none; margin-top: 2px; color: var(--color-accent-600); }
 .sb-edit, .sb-pdf {
   display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 10px; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer;
-  color: var(--color-accent-700); background: #eef4ff; border: 1px solid #d3e0f7; transition: background-color .15s ease, transform .15s ease;
+  color: var(--color-accent-700); background: var(--color-accent-100); border: 1px solid #d3e0f7; transition: background-color .15s ease, transform .15s ease;
 }
 .sb-edit:hover, .sb-pdf:hover { background: #dfe9ff; transform: translateY(-1px); }
 
@@ -143,10 +143,10 @@
 /* ── Dialogs ──────────────────────────────────────────────────────────────── */
 .sb-dlg .dialog-actions .btn { display: inline-flex; align-items: center; gap: 7px; }
 .sb-dlg-body .pf-stepper .input { border-radius: 10px; font-weight: 700; }
-.sb-dlg .pf-quote { border-radius: 14px; overflow: hidden; background: #f6f9ff; border: 1px solid #dbe7ff; }
+.sb-dlg .pf-quote { border-radius: 14px; overflow: hidden; background: #f6f9ff; border: 1px solid color-mix(in srgb, var(--color-accent) 14%, #fff); }
 .sb-dlg .pf-quote td { padding: 8px 14px; border-top-color: #e3ebf8; }
 .sb-dlg .pf-quote tr:first-child td { border-top: 0; }
-.sb-dlg .pf-quote tr.total td { font-size: 14.5px; color: #fff; background: linear-gradient(135deg, var(--color-accent-600), #0b1d44); border-top: 0; }
+.sb-dlg .pf-quote tr.total td { font-size: 14.5px; color: #fff; background: linear-gradient(135deg, var(--color-accent-600), var(--brand-ink)); border-top: 0; }
 
 /* ── Responsive ───────────────────────────────────────────────────────────── */
 @media (max-width: 1100px) {

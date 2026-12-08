@@ -1,4 +1,4 @@
-import { activeRegion, formatSortCode, maskNiNumber, taxYearLabel, taxYearStartOfPeriod, type UkStatutory } from '@lexisora/shared';
+import { activeRegion, formatSortCode, maskBankAccount, maskNiNumber, maskPan, taxYearLabel, taxYearStartOfPeriod, type UkStatutory } from '@lexisora/shared';
 import { currentRegion } from '../../../core/region/region-cache';
 import { Injectable, Logger } from '@nestjs/common';
 import { createHash, randomBytes } from 'node:crypto';
@@ -105,7 +105,7 @@ export class PayslipService {
     let panMasked: string | null = null;
     try {
       const pan = this.crypto.decrypt(emp.panEnc);
-      panMasked = pan ? `${pan.slice(0, 2)}••••${pan.slice(-4)}` : null;
+      panMasked = maskPan(pan);
     } catch {
       panMasked = null;
     }
@@ -143,7 +143,7 @@ export class PayslipService {
     const employer = item.lines.filter((l) => l.kind === 'EMPLOYER').map((l) => ({ label: l.label, amountPaise: l.amountPaise }));
     return {
       ...toPayslipRow(p),
-      employee: { name: emp.fullName, code: emp.empCode, designation: emp.designation?.name ?? null, department: emp.department?.name ?? null, joiningDate: emp.joiningDate ? dk(emp.joiningDate) : null, panMasked, uan: emp.uan, bankMasked: emp.bankAccountLast4 ? `XXXX XXXX ${emp.bankAccountLast4}` : null, ifsc: emp.bankIfsc },
+      employee: { name: emp.fullName, code: emp.empCode, designation: emp.designation?.name ?? null, department: emp.department?.name ?? null, joiningDate: emp.joiningDate ? dk(emp.joiningDate) : null, panMasked, uan: emp.uan, bankMasked: maskBankAccount(emp.bankAccountLast4), ifsc: emp.bankIfsc },
       company: { name: tenant.legalName ?? tenant.name, address: [tenant.address, tenant.city].filter(Boolean).join(', ') || null, pan: tenant.pan },
       payDate: item.run.paymentDate ? dk(item.run.paymentDate) : null,
       taxRegime: item.taxRegime,

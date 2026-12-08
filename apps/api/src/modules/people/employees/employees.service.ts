@@ -2,9 +2,12 @@ import { Injectable, Logger } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import {
   EMPLOYEE_CSV_HEADERS,
+  EMPLOYEE_BANK_KEYS,
   EMPLOYEE_IDENTITY_KEYS,
   PEOPLE_EMPLOYMENT_TYPES,
+  updateSelfSchema,
   type NextEmpCodes,
+  type EmployeeBankInput,
   type EmployeeIdentityInput,
   type CreateEmployeeInput,
   type EmployeeCounts,
@@ -38,8 +41,12 @@ import {
   exitBlockers,
   formatEmpCode,
   aadhaarError,
+  bankStatutoryErrors,
+  joiningDateError,
+  lookupIfsc,
   panError,
   maskAadhaar,
+  maskAccount,
   maskPan,
   maxCodeNumber,
   orderByManager,
@@ -286,7 +293,8 @@ export class EmployeesService {
     if (!dept) throw badRequest('Pick a department', 'DEPARTMENT_INVALID');
     if (!desig) throw badRequest('Pick a designation', 'DESIGNATION_INVALID');
     await this.assertManager(input.managerId);
-    if (input.joiningDate < '2000-01-01') throw badRequest('Joining date looks wrong');
+    const joiningProblem = joiningDateError(input.joiningDate, todayKey());
+    if (joiningProblem) throw badRequest(joiningProblem, 'JOINING_DATE_INVALID');
 
     let empCode: string;
     if (input.empCodeOverride) {
@@ -475,12 +483,23 @@ export class EmployeesService {
       for (const [key, docType] of ID_CARD_SIDES) if (identity[key] && current.some((d) => d.docType === docType && d.fileId === identity[key])) identity[key] = null;
     }
     this.checkIdentity(identity, { pan: !!before.panEnc, aadhaar: !!before.aadhaarEnc });
+    // Bank / UAN / ESIC: same treatment (account number encrypted, masked audit), never in the generic diff.
+    const bank: EmployeeBankInput = {};
+    for (const k of EMPLOYEE_BANK_KEYS) {
+      bank[k] = dto[k] || null;
+      delete dto[k];
+    }
+    this.checkBank(bank, before.bankIfsc);
     if (dto.managerId !== undefined) await this.assertManager(dto.managerId, id);
     // Emp ID: every screen reads it from this row, so one change shows everywhere. No two people share one.
     if (dto.empCode !== undefined && dto.empCode === before.empCode) delete dto.empCode;
     if (dto.empCode) {
       if (before.deletedAt) throw badRequest('Restore this employee before changing their Emp ID', 'EMPLOYEE_DELETED');
       await this.assertEmpCodeFree(dto.empCode, id);
+    }
+    if (dto.joiningDate && dto.joiningDate !== dbDateKey(before.joiningDate)) {
+      const err = joiningDateError(dto.joiningDate, todayKey());
+      if (err) throw badRequest(err, 'JOINING_DATE_INVALID');
     }
     const data: Prisma.EmployeeUncheckedUpdateInput = {};
     const changed: Record<string, [unknown, unknown]> = {};
@@ -503,7 +522,7 @@ export class EmployeesService {
       data.firstName = n.firstName;
       data.lastName = n.lastName;
     }
-    const identityChanged = await this.applyIdentity(id, identity);
+    const identityChanged = [...(await this.applyIdentity(id, identity)), ...(await this.applyBank(before, bank))];
     if (!Object.keys(changed).length) return { ok: true, changed: {}, identityChanged };
     await this.prisma.employee.update({ where: { id }, data });
     if (dto.fullName) await this.prisma.user.updateMany({ where: { id: before.userId ?? '' }, data: { name: dto.fullName } });
@@ -557,9 +576,77 @@ export class EmployeesService {
     return done;
   }
 
-  async updateSelf(dto: UpdateSelfInput) {
+  // ── Bank / UAN / ESIC (HR, India) ─────────────────────────────────────────
+
+  private checkBank(i: EmployeeBankInput, ifscOnFile: string | null) {
+    if (!EMPLOYEE_BANK_KEYS.some((k) => i[k])) return;
+    if (currentRegion() === 'GB') throw badRequest('Bank IFSC, UAN and ESIC details apply to India workspaces only', 'REGION_MISMATCH');
+    const errs = bankStatutoryErrors(i, { ifsc: ifscOnFile });
+    const first = Object.values(errs)[0];
+    if (first) throw new AppError(422, 'BANK_INVALID', first, { fieldErrors: Object.fromEntries(Object.entries(errs).map(([k, v]) => [k, [v]])) });
+  }
+
+  /**
+   * Save HR-entered bank & statutory details. The account number is encrypted (last 4 kept in clear), like onboarding;
+   * an HR-entered account counts as verified for payroll. The audit log holds field names and masked values only.
+   */
+  private async applyBank(before: { id: string; bankAccountEnc: string | null; bankIfsc: string | null; bankName: string | null; uan: string | null; esicNumber: string | null }, i: EmployeeBankInput): Promise<string[]> {
+    const data: Prisma.EmployeeUncheckedUpdateInput = {};
+    const done: string[] = [];
+    if (i.bankAccountNumber) {
+      let current: string | null = null;
+      try {
+        current = this.crypto.decrypt(before.bankAccountEnc);
+      } catch {
+        current = null;
+      }
+      if (current !== i.bankAccountNumber) {
+        data.bankAccountEnc = this.crypto.encrypt(i.bankAccountNumber);
+        data.bankAccountLast4 = i.bankAccountNumber.slice(-4);
+        done.push('bankAccountNumber');
+      }
+    }
+    if (i.bankIfsc && i.bankIfsc !== before.bankIfsc) {
+      data.bankIfsc = i.bankIfsc;
+      done.push('bankIfsc');
+    }
+    const bankName = i.bankName || (data.bankIfsc ? (lookupIfsc(i.bankIfsc!)?.bank ?? null) : null);
+    if (bankName && bankName !== before.bankName) {
+      data.bankName = bankName;
+      done.push('bankName');
+    }
+    if (i.uan && i.uan !== before.uan) {
+      data.uan = i.uan;
+      done.push('uan');
+    }
+    if (i.esicNumber && i.esicNumber !== before.esicNumber) {
+      data.esicNumber = i.esicNumber;
+      done.push('esicNumber');
+    }
+    if (!done.length) return done;
+    await this.prisma.employee.update({ where: { id: before.id }, data });
+    if (data.bankAccountEnc) {
+      // Entered by HR: the payroll bank file may use it straight away (onboarding's "verify bank" step is satisfied too).
+      const ctx = requireContext();
+      await this.prisma.employeePayrollProfile.updateMany({ where: { employeeId: before.id }, data: { bankVerified: true } });
+      await this.prisma.onboarding.updateMany({ where: { employeeId: before.id }, data: { bankVerifiedAt: new Date(), bankVerifiedBy: ctx.userName ?? 'HR' } });
+    }
+    await this.audit.record({
+      action: 'bank_statutory.updated',
+      entity: 'Employee',
+      entityId: before.id,
+      meta: { fields: done, ...(i.bankAccountNumber && data.bankAccountEnc ? { account: maskAccount(i.bankAccountNumber), verified: true } : {}), ...(data.bankIfsc ? { ifsc: i.bankIfsc } : {}) },
+    });
+    return done;
+  }
+
+  async updateSelf(dto: UpdateSelfInput & Record<string, unknown>) {
     const me = this.access.meId();
     if (!me) throw notFound('Employee');
+    // Anything outside the self-service fields is HR's to change: say so instead of silently dropping it.
+    const selfKeys = Object.keys(updateSelfSchema.shape);
+    const blocked = Object.keys(dto).filter((k) => !selfKeys.includes(k));
+    if (blocked.length) throw new AppError(400, 'FIELDS_NOT_SELF_EDITABLE', `You can't change ${blocked.join(', ')} yourself. Ask HR to update ${blocked.length === 1 ? 'it' : 'them'}.`, { fields: blocked });
     const allowed: UpdateSelfInput = {};
     for (const k of ['phone', 'personalEmail', 'bloodGroup', 'maritalStatus', 'address', 'emergencyContactName', 'emergencyContactPhone', 'photoFileId'] as const) {
       if (dto[k] !== undefined) (allowed as Record<string, unknown>)[k] = dto[k];

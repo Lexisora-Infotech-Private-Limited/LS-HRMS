@@ -157,7 +157,7 @@ export class RegionService implements OnModuleInit, OnModuleDestroy {
         label: 'Nation of each work location',
         done: locs > 0 && locsSet === locs,
         detail: `${locsSet} of ${locs} locations have a UK nation (decides which bank holidays apply).`,
-        link: '/work-locations',
+        link: '/locations',
       },
       {
         key: 'holidays',

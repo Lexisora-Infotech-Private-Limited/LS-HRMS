@@ -294,6 +294,9 @@ export type AlertDto = {
   createdAt: string;
   when?: string;
 };
+/** GET /notifications?before=<cursor>&limit= — newest first; pass `nextCursor` back as `before` for the next page. */
+export const alertsQuery = z.object({ before: z.string().max(100).optional(), limit: z.coerce.number().int().min(1).max(100).default(50) });
+export type AlertPage = { items: AlertDto[]; nextCursor: string | null };
 
 // ── Global search (core /search, rendered by the platform header component) ──
 

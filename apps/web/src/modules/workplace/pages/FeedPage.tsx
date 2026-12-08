@@ -2,9 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import { FEED_REACTION_EMOJI, FEED_REACTION_LABEL, FEED_REACTIONS, POLL_MAX_OPTIONS } from '@lexisora/shared';
-import type { FEED_KINDS, FeedComment, FeedListResponse, FeedPoll, FeedPostView, FeedReaction } from '@lexisora/shared';
+import type { FEED_KINDS, FeedComment, FeedListResponse, FeedPoll, FeedPostView, FeedReaction, FeedSidebar } from '@lexisora/shared';
 import { download } from '@/lib/api';
-import { useCan } from '@/lib/auth';
+import { useCan, useMe } from '@/lib/auth';
 import { useAction } from '@/lib/query';
 import { onRealtime } from '@/lib/socket';
 import { useToast } from '@/lib/toast';
@@ -12,6 +12,8 @@ import { ConfirmDialog, Empty, ErrorBlock, Loading, Modal } from '@/components/u
 import { Icon, IconTile, type IconName } from '@/components/icons';
 import { ago, dayMonthTime, fromLocalInput, toLocalInput, withFileTokens, wpApi, wpKeys } from '../api';
 import { htmlText, RichTextEditor, SafeHtml } from '../components/RichText';
+import { EotmPhoto } from '../components/EotmPhoto';
+import { ReviewPanel, ShareCard } from '../components/Contribute';
 import '../workplace.css';
 
 const PAGE = 10;
@@ -33,6 +35,9 @@ export default function FeedPage() {
   const focusId = params.get('post');
   const canPublish = can('feed.publish');
   const [kind, setKind] = useState<FilterKind>('ALL');
+  // India has Employee of the Month only: no kudos filter (the API leaves kudos posts out too).
+  const india = useMe().region !== 'GB';
+  const filters = india ? FILTERS.filter((f) => f.value !== 'KUDOS') : FILTERS.filter((f) => !INDIA_ONLY.includes(f.value));
 
   const feed = useInfiniteQuery({
     queryKey: [...wpKeys.feed, 'list', kind],
@@ -54,6 +59,17 @@ export default function FeedPage() {
   useEffect(() => onRealtime<{ postId: string; commentCount?: number }>('feed:comment', (e) => patchPost(qc, e.postId, { commentCount: e.commentCount })), [qc]);
   useEffect(() => onRealtime<{ postId: string; reactions?: FeedPostView['reactions'] }>('feed:react', (e) => patchPost(qc, e.postId, { reactions: e.reactions })), [qc]);
   useEffect(() => onRealtime('feed:poll', () => void qc.invalidateQueries({ queryKey: [...wpKeys.feed, 'list'] })), [qc]);
+  // Employee posts (India): a post was sent for review, taken back, approved or sent back — refresh
+  // HR's queue + count and the author's "My posts" without a reload.
+  useEffect(
+    () =>
+      onRealtime('feed:review', () => {
+        void qc.invalidateQueries({ queryKey: [...wpKeys.feed, 'list'] });
+        void qc.invalidateQueries({ queryKey: wpKeys.feedReview });
+        void qc.invalidateQueries({ queryKey: wpKeys.feedMine });
+      }),
+    [qc],
+  );
 
   // Deep link (?post=…): scroll the post into view once loaded.
   useEffect(() => {
@@ -96,14 +112,18 @@ export default function FeedPage() {
           </div>
         </section>
         <div className="ptabs" role="tablist" aria-label="Filter the feed">
-          {FILTERS.map((f) => (
+          {filters.map((f) => (
             <button key={f.value} type="button" role="tab" aria-selected={kind === f.value} className={`ptab${kind === f.value ? ' on' : ''}`} onClick={() => setKind(f.value)}>
               <Icon name={f.icon} size={15} />
               <span>{f.label}</span>
             </button>
           ))}
         </div>
+        {canPublish && india && (
+          <ReviewPanel count={feed.data?.pages[0]?.pendingReview ?? 0} autoOpen={params.get('tab') === 'review' || !!params.get('review')} focusId={params.get('review')} />
+        )}
         {canPublish && <Composer drafts={feed.data?.pages[0]?.drafts ?? 0} />}
+        {!canPublish && feed.data?.pages[0]?.canContribute && <ShareCard myOpen={feed.data.pages[0].myOpen ?? 0} openMineId={params.get('mine')} />}
         {feed.error && <ErrorBlock error={feed.error} retry={() => void feed.refetch()} />}
         {feed.isLoading && <Loading />}
         {/* A shared link to a post that was deleted or archived (or isn't visible to me): say so (L5). */}
@@ -137,7 +157,7 @@ export default function FeedPage() {
           </button>
         )}
       </div>
-      <FeedSidebarPanel />
+      <FeedSidebarPanel india={india} />
     </div>
   );
 }
@@ -160,9 +180,13 @@ const FILTERS: { value: FilterKind; label: string; icon: IconName }[] = [
   { value: 'KUDOS', label: 'Kudos', icon: 'award' },
   { value: 'POLL', label: 'Poll', icon: 'checkCircle' },
   { value: 'WELCOME', label: 'Welcome', icon: 'userPlus' },
+  { value: 'BIRTHDAY', label: 'Birthdays', icon: 'cake' },
+  { value: 'ANNIVERSARY', label: 'Anniversaries', icon: 'award' },
 ];
+/** Filters each region shows: India has no kudos; birthday / anniversary posts are India-only. */
+const INDIA_ONLY: FilterKind[] = ['BIRTHDAY', 'ANNIVERSARY'];
 /** Kind badge on a post: icon + colour family (k-*). */
-const KIND_ICON: Record<string, IconName> = { BLOG: 'book', MILESTONE: 'flag', UPDATE: 'megaphone', EOTM: 'trophy', KUDOS: 'award', POLL: 'checkCircle', WELCOME: 'userPlus' };
+const KIND_ICON: Record<string, IconName> = { BLOG: 'book', MILESTONE: 'flag', UPDATE: 'megaphone', EOTM: 'trophy', KUDOS: 'award', POLL: 'checkCircle', WELCOME: 'userPlus', BIRTHDAY: 'cake', ANNIVERSARY: 'award' };
 
 /** Kudos badge emblem by badge name (Star Coder, Bug Hunter, Team Player, Rising Star; anything else gets a ribbon). */
 function badgeStyle(name: string): { icon: IconName; cls: string } {
@@ -172,6 +196,45 @@ function badgeStyle(name: string): { icon: IconName; cls: string } {
   if (n.includes('team')) return { icon: 'users', cls: 'b-team' };
   if (n.includes('rising') || n.includes('star')) return { icon: 'rocket', cls: 'b-rising' };
   return { icon: 'award', cls: 'b-default' };
+}
+
+/** Birthday / work-anniversary post header: the person's photo, name, role and the occasion. */
+function CelebrationBanner({ kind, c }: { kind: 'BIRTHDAY' | 'ANNIVERSARY'; c: NonNullable<FeedPostView['celebration']> }) {
+  const bday = kind === 'BIRTHDAY';
+  return (
+    <div className={`fd-cel ${bday ? 'is-bday' : 'is-anniv'}`}>
+      <span className="fd-cel-photo">
+        <EotmPhoto name={c.name} photoFileId={c.photoFileId} size={76} medal={false} />
+        <i className="fd-cel-emoji" aria-hidden="true">
+          {bday ? '🎂' : '🎉'}
+        </i>
+      </span>
+      <div className="fd-cel-main">
+        <div className="fd-cel-kicker">{bday ? 'Happy birthday' : `${c.years ?? ''} year${c.years === 1 ? '' : 's'} with us`}</div>
+        <div className="fd-cel-name">{c.name}</div>
+        <div className="fd-welcome-chips">
+          {c.designation && (
+            <span>
+              <Icon name="briefcase" size={12} />
+              {c.designation}
+            </span>
+          )}
+          {c.department && (
+            <span>
+              <Icon name="building" size={12} />
+              {c.department}
+            </span>
+          )}
+        </div>
+      </div>
+      {!bday && c.years != null && (
+        <span className="fd-cel-years" aria-hidden="true">
+          <b>{c.years}</b>
+          <small>{c.years === 1 ? 'year' : 'years'}</small>
+        </span>
+      )}
+    </div>
+  );
 }
 
 /** Gold medal on a ribbon (Employee of the month). */
@@ -201,14 +264,71 @@ function Medal({ size = 64 }: { size?: number }) {
 
 // ── Sidebar ────────────────────────────────────────────────────────────────
 
-function FeedSidebarPanel() {
-  const can = useCan();
-  const { data } = useQuery({ queryKey: wpKeys.feedSidebar, queryFn: wpApi.feedSidebar });
-  const cel = useQuery({ queryKey: wpKeys.celebrations, queryFn: () => wpApi.celebrations(14) });
-  const events = useQuery({ queryKey: [...wpKeys.events, 30], queryFn: () => wpApi.events(30) });
-  const upcoming = (events.data ?? []).filter((e) => !e.cancelled).slice(0, 4);
+/** India's Employee of the Month card: the latest winner, their certificate and the two before. */
+function EotmSpotlight({ data }: { data: FeedSidebar | undefined }) {
+  const { toastError } = useToast();
+  const e = data?.eotm;
+  const previous = data?.previousEotm ?? [];
   return (
-    <aside className="stack wp-feed-side fd-side" style={{ gap: 16 }}>
+    <section className={`eb-card${e ? '' : ' empty'}`} aria-label="Employee of the month">
+      {/* ID-card artwork: pink sweep, cyan stripe, plum shade. */}
+      <div className="eb-band" aria-hidden="true">
+        <span className="eb-band-cyan" />
+        <span className="eb-band-plum" />
+      </div>
+      <div className="eb-head">
+        <Icon name="trophy" size={14} />
+        <span>Employee of the month</span>
+      </div>
+      {e ? (
+        <div className="eb-hero">
+          <EotmPhoto name={e.name} photoFileId={e.photoFileId} size={104} />
+          <div className="eb-month">{e.month}</div>
+          <div className="eb-name">{e.name}</div>
+          {e.designation && <div className="eb-role">{e.designation}</div>}
+          <p className="eb-cite">“{e.citation}”</p>
+        </div>
+      ) : (
+        <div className="eb-hero">
+          <div className="db-muted">{data ? 'Not announced yet.' : '…'}</div>
+        </div>
+      )}
+      {!!previous.length && (
+        <div className="eb-prev">
+          <div className="eb-prev-h">Previous winners</div>
+          <ul>
+            {previous.map((p) => (
+              <li key={p.month}>
+                <EotmPhoto name={p.name} photoFileId={p.photoFileId} size={34} medal={false} />
+                <span className="eb-prev-name">{p.name}</span>
+                <span className="eb-prev-month">{p.month}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {e && (
+        <div className="eb-acts">
+          {e.certificateId && (
+            <button type="button" className="eb-btn is-primary" onClick={() => void download(wpApi.certificatePdfPath(e.certificateId!)).catch(toastError)}>
+              <Icon name="download" size={14} />
+              Certificate
+            </button>
+          )}
+          <Link to="/kudos?tab=eotm" className="eb-btn">
+            Hall of fame
+            <Icon name="arrowRight" size={13} />
+          </Link>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** UK sidebar: this month’s Employee of the Month (or the last one) and kudos given this week. */
+function UkEotmAndKudos({ data, canGive }: { data: FeedSidebar | undefined; canGive: boolean }) {
+  return (
+    <>
       <section className={`fd-eotm-card${data?.eotm ? '' : ' empty'}`}>
         <div className="fd-side-h">
           <Icon name="trophy" size={16} />
@@ -258,13 +378,26 @@ function FeedSidebarPanel() {
           </ul>
         )}
         {data && !data.kudosThisWeek.length && <div className="db-muted">No kudos yet this week.</div>}
-        {can('kudos.give') && (
+        {canGive && (
           <Link to="/kudos?give=1" className="btn btn-soft db-wide">
             <Icon name="award" size={15} />
             Give kudos
           </Link>
         )}
       </section>
+    </>
+  );
+}
+
+function FeedSidebarPanel({ india }: { india: boolean }) {
+  const can = useCan();
+  const { data } = useQuery({ queryKey: wpKeys.feedSidebar, queryFn: wpApi.feedSidebar });
+  const cel = useQuery({ queryKey: wpKeys.celebrations, queryFn: () => wpApi.celebrations(14) });
+  const events = useQuery({ queryKey: [...wpKeys.events, 30], queryFn: () => wpApi.events(30) });
+  const upcoming = (events.data ?? []).filter((e) => !e.cancelled).slice(0, 4);
+  return (
+    <aside className="stack wp-feed-side fd-side" style={{ gap: 16 }}>
+      {india ? <EotmSpotlight data={data} /> : <UkEotmAndKudos data={data} canGive={can('kudos.give')} />}
 
       <section className="pcard fd-side-card db-party">
         <div className="pcard-h">
@@ -728,6 +861,7 @@ function PostCard({ p, highlight }: { p: FeedPostView; highlight?: boolean }) {
           </div>
         </div>
       )}
+      {(p.kind === 'BIRTHDAY' || p.kind === 'ANNIVERSARY') && p.celebration && <CelebrationBanner kind={p.kind} c={p.celebration} />}
       {kudos && badge ? (
         <div className={`fd-kudos ${badge.cls}`}>
           <span className={`fd-emblem ${badge.cls}`} aria-hidden="true">

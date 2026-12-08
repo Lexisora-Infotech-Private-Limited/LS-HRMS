@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type { EmployeeDocument, PeopleDocCategory, PeopleDocSource, PeopleDocType, PeopleDocVerification, Prisma } from '@prisma/client';
-import { DOC_CATEGORY_LABELS, type VaultRow } from '@lexisora/shared';
+import { DOC_CATEGORY_LABELS, maskAadhaar, type VaultRow } from '@lexisora/shared';
 import { AuditService } from '../../../core/audit/audit.service';
 import { requireContext } from '../../../core/context/request-context';
 import { AppError, badRequest, forbidden, notFound } from '../../../core/http/errors';
@@ -264,7 +264,7 @@ export class VaultService {
     });
     const emps = await this.prisma.employee.findMany({ where: { id: { in: rows.map((r) => r.employeeId) } }, select: { id: true, fullName: true, empCode: true, panEnc: true, aadhaarLast4: true } });
     const em = new Map(emps.map((e) => [e.id, e]));
-    return rows.map((d) => ({ ...this.toRow(d), employeeId: d.employeeId, employee: em.get(d.employeeId)?.fullName ?? '—', empCode: em.get(d.employeeId)?.empCode ?? '', captured: d.docType === 'AADHAAR' && em.get(d.employeeId)?.aadhaarLast4 ? `XXXX XXXX ${em.get(d.employeeId)!.aadhaarLast4}` : null }));
+    return rows.map((d) => ({ ...this.toRow(d), employeeId: d.employeeId, employee: em.get(d.employeeId)?.fullName ?? '—', empCode: em.get(d.employeeId)?.empCode ?? '', captured: d.docType === 'AADHAAR' ? maskAadhaar(em.get(d.employeeId)?.aadhaarLast4) : null }));
   }
 
   async pendingCount() {

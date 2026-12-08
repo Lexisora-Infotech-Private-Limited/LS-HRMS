@@ -169,15 +169,20 @@ export class LmsService {
     const { lesson, course, enr } = await this.lessonContext(lessonId);
     const tenantId = requireContext().tenantId;
     const prev = await this.prisma.lessonProgress.findFirst({ where: { enrollmentId: enr.id, lessonId } });
-    const pos = Math.min(Math.max(0, Math.round(dto.positionSec)), Math.max(lesson.durationSec, 0) + 5);
+    let pos = Math.min(Math.max(0, Math.round(dto.positionSec)), Math.max(lesson.durationSec, 0) + 5);
+    const now = new Date();
     let done = !!prev?.completedAt;
     let buckets = prev?.watchedBuckets ?? [];
     if (lesson.type === 'VIDEO' && !done) {
-      buckets = creditBuckets(buckets, prev?.positionSec ?? 0, pos, dto.playbackRate, lesson.durationSec).buckets;
+      // Watched time is credited only up to the wall-clock time since the previous call (the first call earns nothing).
+      const elapsedSec = prev?.lastBeatAt ? (now.getTime() - prev.lastBeatAt.getTime()) / 1000 : 0;
+      const c = creditBuckets(buckets, prev?.positionSec ?? 0, pos, dto.playbackRate, lesson.durationSec, elapsedSec);
+      buckets = c.buckets;
+      pos = Math.floor(c.position);
       done = isVideoComplete(buckets, lesson.durationSec);
     }
-    if (prev) await this.prisma.lessonProgress.update({ where: { id: prev.id }, data: { positionSec: pos, watchedBuckets: buckets, ...(done && !prev.completedAt ? { completedAt: new Date() } : {}) } });
-    else await this.prisma.lessonProgress.create({ data: { tenantId, enrollmentId: enr.id, lessonId, positionSec: pos, watchedBuckets: buckets, completedAt: done ? new Date() : null } });
+    if (prev) await this.prisma.lessonProgress.update({ where: { id: prev.id }, data: { positionSec: pos, watchedBuckets: buckets, lastBeatAt: now, ...(done && !prev.completedAt ? { completedAt: now } : {}) } });
+    else await this.prisma.lessonProgress.create({ data: { tenantId, enrollmentId: enr.id, lessonId, positionSec: pos, watchedBuckets: buckets, lastBeatAt: now, completedAt: done ? now : null } });
     return this.recompute(enr.id, course, lessonId);
   }
 

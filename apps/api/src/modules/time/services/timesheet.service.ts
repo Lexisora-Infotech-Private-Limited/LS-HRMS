@@ -33,6 +33,7 @@ import { isWeeklyOff, requiredMinutes } from '../lib/day-calc';
 import { KeyedLock } from '../lib/keyed-lock';
 import { planL1, planL2, submitMessage } from '../lib/routing';
 import {
+  attendanceMismatch,
   cellFinal,
   chainTones,
   countedCeiling,
@@ -41,6 +42,7 @@ import {
   isActiveTask,
   isEditableStatus,
   isQuietLine,
+  leaveDayConflicts,
   NOT_EMPTY_DRAFT,
   leaveLabel,
   MAX_DAY_MINUTES,
@@ -49,6 +51,7 @@ import {
   reanchorPending,
   reasonRequired,
   submitLabel,
+  submitOpenDay,
 } from '../lib/timesheet-calc';
 import { addDays, dateOf, dayLabel, daysBetween, dm, DOW_SHORT, hm, istHm, istInstant, istKeyOf, keyOf, mondayOf, parseHm, weekLabel } from '../lib/time-utils';
 import { PeriodLockService } from './period-lock.service';
@@ -72,12 +75,20 @@ export function defaultWeekStart(today: string): string {
   return dow === 1 || dow === 2 ? addDays(monday, -7) : monday;
 }
 
-/** Submission opens on the week's Friday at 15:00 IST (or any time once the week is over). */
-export function submitOpen(weekStart: string, now: Date): boolean {
+/**
+ * Submission opens at 15:00 IST on the week's last working day up to Friday (`openDay`, see
+ * submitOpenDay: Friday, or Thursday when Friday is a holiday), or any time once the week is over.
+ */
+export function submitOpen(weekStart: string, now: Date, openDay = addDays(weekStart, 4)): boolean {
   const today = istKeyOf(now);
   const weekEnd = addDays(weekStart, 6);
   if (today > weekEnd) return true;
-  return now.getTime() >= istInstant(addDays(weekStart, 4), 15 * 60).getTime();
+  return now.getTime() >= istInstant(openDay, 15 * 60).getTime();
+}
+
+/** "You can submit this week from Thu 24 Dec, 15:00" */
+export function submitTooEarlyMessage(openDay: string): string {
+  return `You can submit this week from ${dayLabel(openDay)}, 15:00`;
 }
 
 @Injectable()
@@ -378,7 +389,7 @@ export class TimesheetService {
       this.prisma.timesheetApprovalStep.findMany({ where: { timesheetId: id, cycle: ts.cycle } }),
       this.cross.leaveDays([ts.employeeId], from, to),
       // Worked minutes per day: the cell editor asks for a reason by the same rule as the server (L17).
-      this.prisma.attendanceDay.findMany({ where: { employeeId: ts.employeeId, date: { gte: dateOf(from), lte: dateOf(to) } }, select: { date: true, workedMinutes: true } }),
+      this.prisma.attendanceDay.findMany({ where: { employeeId: ts.employeeId, date: { gte: dateOf(from), lte: dateOf(to) } }, select: { date: true, workedMinutes: true, status: true, firstInAt: true } }),
     ]);
     const shift = toShiftLike(shiftRow);
     const required = requiredMinutes(shift);
@@ -401,6 +412,8 @@ export class TimesheetService {
         leave: lv ? { typeCode: lv.typeCode, fraction: lv.fraction, session, label: leaveLabel({ typeCode: lv.typeCode, fraction: lv.fraction, session }) } : null,
         expectedMinutes: expectedMinutes({ offDay: weeklyOff || !!holiday, leaveFraction: lv?.fraction ?? 0, requiredMinutes: required }),
         attendanceWorkedMinutes: attendance.find((a) => keyOf(a.date) === d)?.workedMinutes ?? 0,
+        attendanceStatus: attendance.find((a) => keyOf(a.date) === d)?.status ?? null,
+        mismatch: false,
       });
     }
     const scoped = opts.scopeProjectId !== undefined;
@@ -462,6 +475,11 @@ export class TimesheetService {
     const idleRow = days.map((d) => idleDays.find((x) => keyOf(x.date) === d.date)?.idleMinutes ?? 0);
     const dayTotals = days.map((_, i) => lines.reduce((s, l) => s + l.cells[i]!.final, 0));
     const pendingRow = days.map((_, i) => lines.reduce((s, l) => s + l.cells[i]!.pending, 0));
+    // Time on a day attendance shows as absent without punches (or on full-day leave): warn the approver.
+    days.forEach((day, i) => {
+      const att = attendance.find((a) => keyOf(a.date) === day.date);
+      day.mismatch = attendanceMismatch({ minutes: dayTotals[i]! + pendingRow[i]!, attendanceStatus: att?.status ?? null, hasPunches: !!att?.firstInAt, leaveFraction: day.leave?.fraction ?? 0 });
+    });
     const projectIds = [...new Set(allLines.map((l) => l.projectId).filter((x): x is string => !!x))];
     const projects = await this.cross.projectMap([...projectIds, ...ohRows.map((o) => o.projectId).filter((x): x is string => !!x)]);
     const l1Steps = steps.filter((s) => s.level === 1 && s.status !== 'CANCELLED');
@@ -505,6 +523,7 @@ export class TimesheetService {
       expected: days.reduce((s, d) => s + d.expectedMinutes, 0),
     };
     const status = ts.status as TimesheetStatusKey;
+    const openDay = submitOpenDay(from, (d) => !!days.find((x) => x.date === d && (x.weeklyOff || x.holiday)));
     const actedSteps = steps.filter((s) => s.status === 'APPROVED' || s.status === 'RETURNED');
     return {
       id: ts.id,
@@ -527,14 +546,32 @@ export class TimesheetService {
       outsideHours,
       version: ts.version,
       submitLabel: submitLabel(ts.status),
-      canSubmit: editable && submitOpen(from, now),
-      // Why Submit is greyed out before Friday 15:00 (L18).
-      submitHint: editable && !submitOpen(from, now) ? `You can submit this week from Fri ${dm(addDays(from, 4))}, 15:00` : null,
+      canSubmit: editable && submitOpen(from, now, openDay),
+      // Why Submit is greyed out before the last working day (Friday) 15:00 (L18).
+      submitHint: editable && !submitOpen(from, now, openDay) ? submitTooEarlyMessage(openDay) : null,
       canRecall: opts.owner && ts.status === 'SUBMITTED' && actedSteps.length === 0,
       hasTrackerData,
       screenshotCount: ts.screenshotCount,
       plNames,
     };
+  }
+
+  /** The day this employee's week opens for submission (last working day up to Friday, per shift and holidays). */
+  private async submitFromDay(employeeId: string, weekStart: string): Promise<string> {
+    const emp = await this.policies.employee(employeeId);
+    if (!emp) return addDays(weekStart, 4);
+    const [shiftRow, holidays] = await Promise.all([this.policies.shiftFor(emp, weekStart), this.policies.holidaysBetween(weekStart, addDays(weekStart, 4))]);
+    const shift = toShiftLike(shiftRow);
+    return submitOpenDay(weekStart, (d) => isWeeklyOff(d, shift) || !!this.policies.holidayName(holidays, d, emp.workLocationId));
+  }
+
+  /** 422 LEAVE_DAY: time can't be logged on a day of approved full-day leave. */
+  private async assertNotOnLeave(employeeId: string, dates: string[]) {
+    if (!dates.length) return;
+    const sorted = [...dates].sort();
+    const rows = await this.cross.leaveDays([employeeId], sorted[0]!, sorted.at(-1)!);
+    const hit = leaveDayConflicts(dates.map((date) => ({ date, minutes: 1, leaveFraction: CrossReader.leaveOnDay(rows.filter((r) => r.date === date))?.fraction ?? 0 })))[0];
+    if (hit) throw new AppError(422, 'LEAVE_DAY', `You were on approved full-day leave on ${dayLabel(hit)} · remove the time logged that day (cancel the leave first if you worked)`, { date: hit });
   }
 
   // ── employee edits ──────────────────────────────────────────────────────
@@ -568,6 +605,7 @@ export class TimesheetService {
     await this.locks.assertOpen(input.date);
     const line = ts.lines.find((l) => l.id === input.lineId);
     if (!line) throw notFound('Timesheet line');
+    if (input.minutes > 0) await this.assertNotOnLeave(ts.employeeId, [input.date]);
     let cell = line.cells.find((c) => keyOf(c.date) === input.date) ?? null;
     const parts = cell ?? { trackedMinutes: 0, idleAsWorkMinutes: 0, outsideHoursMinutes: 0, adjustmentMinutes: 0, pendingAdjustmentMinutes: 0 };
     const plan = planCellEdit(parts, input.minutes);
@@ -655,6 +693,7 @@ export class TimesheetService {
     this.assertInWeek(ts, input.date);
     if (input.date > istKeyOf(new Date())) throw new AppError(422, 'FUTURE_DATE', "You can't log time for a future date");
     await this.locks.assertOpen(input.date);
+    await this.assertNotOnLeave(ts.employeeId, [input.date]);
     const fromMin = parseHm(input.from);
     const toMin = parseHm(input.to);
     const { minutes, error } = outsideHoursMinutes(fromMin, toMin);
@@ -858,11 +897,16 @@ export class TimesheetService {
   private async submitNow(id: string, input: { expectedVersion?: number; confirmEmpty?: boolean }): Promise<SubmitResult> {
     let ts: Timesheet = await this.ownedEditable(id, input.expectedVersion);
     const now = new Date();
-    if (!submitOpen(keyOf(ts.weekStart), now)) throw new AppError(422, 'SUBMIT_TOO_EARLY', `You can submit this week from Fri ${dm(addDays(keyOf(ts.weekStart), 4))}, 15:00`);
+    const openDay = await this.submitFromDay(ts.employeeId, keyOf(ts.weekStart));
+    if (!submitOpen(keyOf(ts.weekStart), now, openDay)) throw new AppError(422, 'SUBMIT_TOO_EARLY', submitTooEarlyMessage(openDay));
     ts = await this.rebuildNow(id);
     if (ts.totalMinutes + ts.pendingMinutes <= 0 && !input.confirmEmpty) throw new AppError(422, 'EMPTY_TIMESHEET', 'This timesheet has no hours · add time before submitting');
     const emp = (await this.policies.employee(ts.employeeId))!;
     const full = await this.load(id);
+    // No hours on a day of approved full-day leave (tracker time included): remove them first.
+    const byDay = new Map<string, number>();
+    for (const c of full.lines.flatMap((l) => l.cells)) byDay.set(keyOf(c.date), (byDay.get(keyOf(c.date)) ?? 0) + claimedOf(c));
+    await this.assertNotOnLeave(ts.employeeId, [...byDay].filter(([, m]) => m > 0).map(([d]) => d));
     const oh = await this.prisma.outsideHoursEntry.findMany({ where: { timesheetId: id, reviewStatus: { not: 'REJECTED' } } });
     // Claimed time (counted + waiting for review) decides which Project Leads review the week.
     const routeLines = [

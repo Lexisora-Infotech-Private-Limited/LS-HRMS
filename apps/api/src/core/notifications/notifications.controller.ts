@@ -1,5 +1,7 @@
-import { Controller, Get, HttpCode, Param, Post } from '@nestjs/common';
-import { formatDayMonth, istDateKey } from '@lexisora/shared';
+import { Controller, Get, HttpCode, Param, Post, Query } from '@nestjs/common';
+import type { z } from 'zod';
+import { alertsQuery, formatDayMonth, istDateKey, type AlertPage } from '@lexisora/shared';
+import { ZodPipe } from '../http/zod.pipe';
 import { requireContext } from '../context/request-context';
 import { RequirePerm } from '../auth/decorators';
 import { NotificationsService } from './notifications.service';
@@ -17,10 +19,14 @@ function whenLabel(d: Date): string {
 export class NotificationsController {
   constructor(private readonly notifications: NotificationsService) {}
 
+  /** Cursor paged: `?before=<nextCursor>&limit=50` → { items, nextCursor }. */
   @Get()
-  async list() {
-    const rows = await this.notifications.list(requireContext().userId!);
-    return rows.map((n) => ({ ...n, when: whenLabel(n.createdAt) }));
+  async list(@Query(new ZodPipe(alertsQuery)) q: z.infer<typeof alertsQuery>): Promise<AlertPage> {
+    const page = await this.notifications.list(requireContext().userId!, q);
+    return {
+      items: page.items.map((n) => ({ ...n, readAt: n.readAt?.toISOString() ?? null, createdAt: n.createdAt.toISOString(), when: whenLabel(n.createdAt) })),
+      nextCursor: page.nextCursor,
+    };
   }
 
   @Get('count')

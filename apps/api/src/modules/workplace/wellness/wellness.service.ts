@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import type { GameSession, Prisma } from '@prisma/client';
 import {
   GAME_KEYS,
+  GAME_MAX_HINTS,
   GAME_REVEAL_AFTER_SEC,
   generateLadder,
   generateQueens,
@@ -13,10 +14,15 @@ import {
   validateLadder,
   validateQueens,
   validateSudoku,
+  type GameAnswer,
+  type GameHint,
   type GameKey,
   type GameResult,
   type GameStart,
+  type LadderPuzzle,
   type LeaderboardResponse,
+  type QueensPuzzle,
+  type SudokuPuzzle,
   type WellnessToday,
 } from '@lexisora/shared';
 import { PrismaService } from '../../../core/prisma/prisma.service';
@@ -29,6 +35,7 @@ import {
   DEFAULT_WELLNESS,
   elapsedFor,
   gameTile,
+  hintFor,
   leaderboardTile,
   nextUnlockLabel,
   peopleBoard,
@@ -49,6 +56,7 @@ const SETTINGS_KEY = 'wellness.settings';
 @Injectable()
 export class WellnessService {
   private boardCache = new Map<string, { at: number; data: LeaderboardResponse }>();
+  private puzzleCache = new Map<string, { queens?: QueensPuzzle; sudoku?: SudokuPuzzle; ladder?: LadderPuzzle }>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -80,11 +88,33 @@ export class WellnessService {
     return next;
   }
 
-  private puzzle(game: GameKey, date: string) {
+  /** Full puzzle incl. its solution — server-side only (memoised: the generators are deterministic per tenant/date). */
+  private puzzle(game: GameKey, date: string): { queens?: QueensPuzzle; sudoku?: SudokuPuzzle; ladder?: LadderPuzzle } {
     const t = currentTenantId();
-    if (game === 'queens') return { queens: generateQueens(t, date) };
-    if (game === 'sudoku6') return { sudoku: generateSudoku(t, date) };
-    return { ladder: generateLadder(t, date) };
+    const key = `${t}:${game}:${date}`;
+    const hit = this.puzzleCache.get(key);
+    if (hit) return hit;
+    const p = game === 'queens' ? { queens: generateQueens(t, date) } : game === 'sudoku6' ? { sudoku: generateSudoku(t, date) } : { ladder: generateLadder(t, date) };
+    if (this.puzzleCache.size > 500) this.puzzleCache.clear();
+    this.puzzleCache.set(key, p);
+    return p;
+  }
+
+  /** What the player's browser gets: the board without the solution / example ladder. */
+  private boardView(game: GameKey, date: string): Pick<GameStart, 'queens' | 'sudoku' | 'ladder'> {
+    const p = this.puzzle(game, date);
+    if (p.queens) return { queens: { n: p.queens.n, regions: p.queens.regions, unique: p.queens.unique } };
+    if (p.sudoku) return { sudoku: { size: p.sudoku.size, givens: p.sudoku.givens } };
+    return { ladder: { start: p.ladder!.start, target: p.ladder!.target, par: p.ladder!.par } };
+  }
+
+  /** The answer, only once the game is over (solved or revealed). */
+  private answerFor(s: GameSession): GameAnswer | null {
+    if (!s.completedAt) return null;
+    const p = this.puzzle(s.gameKey as GameKey, keyOf(s.puzzleDate));
+    if (p.queens) return { queens: p.queens.solution };
+    if (p.sudoku) return { sudoku: p.sudoku.solution };
+    return { ladder: p.ladder!.example };
   }
 
   private async rankOf(s: GameSession): Promise<{ rank: number; players: number }> {
@@ -134,10 +164,35 @@ export class WellnessService {
         .create({ data: { tenantId: currentTenantId(), employeeId, gameKey: game, puzzleDate: dateOnly(date), startToken: randomBytes(18).toString('base64url') } })
         .catch(async () => (await this.prisma.gameSession.findFirst({ where: { employeeId, gameKey: game, puzzleDate: dateOnly(date) } }))!);
     }
-    return { game, puzzleDate: date, startToken: s.startToken, startedAt: s.startedAt.toISOString(), serverNow: new Date().toISOString(), ...this.puzzle(game, date), result: await this.result(s) };
+    return {
+      game,
+      puzzleDate: date,
+      startToken: s.startToken,
+      startedAt: s.startedAt.toISOString(),
+      serverNow: new Date().toISOString(),
+      ...this.boardView(game, date),
+      hintsUsed: s.hintsUsed,
+      result: await this.result(s),
+      answer: this.answerFor(s),
+    };
   }
 
-  async complete(game: GameKey, dto: { startToken: string; solution?: unknown; hintsUsed: number; moves?: number; revealed: boolean }): Promise<GameResult> {
+  /** One hint, computed from the server-held solution and counted on the session (max GAME_MAX_HINTS). */
+  async hint(game: GameKey, dto: { startToken: string; state?: unknown; selected?: [number, number] }): Promise<GameHint> {
+    const { employeeId } = this.me();
+    const s = await this.prisma.gameSession.findFirst({ where: { startToken: dto.startToken, employeeId, gameKey: game } });
+    if (!s) throw notFound('Game');
+    if (s.completedAt) throw new AppError(409, 'WELLNESS_GAME_OVER', 'This puzzle is already finished');
+    if (s.hintsUsed >= GAME_MAX_HINTS) throw new AppError(409, 'WELLNESS_NO_HINTS', 'No hints left for today');
+    const h = hintFor(this.puzzle(game, keyOf(s.puzzleDate)), dto.state, dto.selected);
+    if (!h) throw new AppError(409, 'WELLNESS_NOTHING_TO_HINT', 'Nothing left to hint — your board already matches the solution');
+    // Conditional increment so two racing hint calls cannot exceed the cap.
+    const bumped = await this.prisma.gameSession.updateMany({ where: { id: s.id, completedAt: null, hintsUsed: { lt: GAME_MAX_HINTS } }, data: { hintsUsed: { increment: 1 } } });
+    if (!bumped.count) throw new AppError(409, 'WELLNESS_NO_HINTS', 'No hints left for today');
+    return { game, ...h, hintsUsed: s.hintsUsed + 1 } as GameHint;
+  }
+
+  async complete(game: GameKey, dto: { startToken: string; solution?: unknown; moves?: number; revealed: boolean }): Promise<GameResult> {
     const { employeeId } = this.me();
     const s = await this.prisma.gameSession.findFirst({ where: { startToken: dto.startToken, employeeId, gameKey: game } });
     if (!s) throw notFound('Game');
@@ -158,10 +213,12 @@ export class WellnessService {
         par = p.ladder.par;
       }
     }
-    const points = scoreGame(game, { elapsedSec, hintsUsed: dto.hintsUsed, revealed: dto.revealed, steps, par });
+    // Hints are counted server-side (POST /hint); the client's own count is not trusted.
+    const hintsUsed = s.hintsUsed;
+    const points = scoreGame(game, { elapsedSec, hintsUsed, revealed: dto.revealed, steps, par });
     const updated = await this.prisma.gameSession.update({
       where: { id: s.id },
-      data: { completedAt: now, elapsedSec, hintsUsed: dto.hintsUsed, revealed: dto.revealed, moves: dto.moves ?? steps ?? null, points, solution: (dto.solution ?? null) as Prisma.InputJsonValue },
+      data: { completedAt: now, elapsedSec, hintsUsed, revealed: dto.revealed, moves: dto.moves ?? steps ?? null, points, solution: (dto.solution ?? null) as Prisma.InputJsonValue },
     });
     this.boardCache.clear();
     return (await this.result(updated))!;

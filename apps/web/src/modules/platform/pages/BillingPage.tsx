@@ -37,7 +37,7 @@ const INVOICE_LABEL: Record<string, string> = { PAID: 'Paid', ISSUED: 'Due', OVE
 const PLAN_ICON: Record<PlanCardCode, IconName> = { FREE: 'leaf', GROWTH: 'rocket', ENTERPRISE: 'building' };
 
 /** White panel with an icon tile, kicker and title (replaces the plain Card on this page). */
-function Panel({ icon, kicker, title, actions, children, className }: { icon: IconName; kicker: ReactNode; title: ReactNode; actions?: ReactNode; children?: ReactNode; className?: string }) {
+export function Panel({ icon, kicker, title, actions, children, className }: { icon: IconName; kicker: ReactNode; title: ReactNode; actions?: ReactNode; children?: ReactNode; className?: string }) {
   return (
     <section className={`sb-panel${className ? ` ${className}` : ''}`}>
       <header className="sb-panel-head">
