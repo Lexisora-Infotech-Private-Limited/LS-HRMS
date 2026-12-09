@@ -231,6 +231,11 @@ model LeaveRequest {
   approverEmployeeId  String?
   /// RM | FALLBACK | HR_ON_BEHALF | ESCALATED
   approverSource      String             @default("RM")
+  /// Two-level approval (Leave settings → hrApprovalRequired): MANAGER = waiting for the approver,
+  /// HR = the manager approved (or no manager step applies), waiting for HR. Status stays PENDING until final.
+  approvalStage         String           @default("MANAGER")
+  managerApprovedAt     DateTime?
+  managerApprovedByName String?
   notifyEmployeeIds   String[]
   appliedByUserId     String?
   decidedAt           DateTime?

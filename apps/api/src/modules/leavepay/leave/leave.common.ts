@@ -12,7 +12,17 @@ export const DEFAULT_LEAVE_SETTINGS: LeaveSettings = {
   compOffRequestWindowDays: 30,
   teamOverlapWarnPct: 30,
   latePenaltyLeaveCode: 'CL',
+  hrApprovalRequired: false,
+  autoApproveDesignationIds: [],
 };
+
+/** approverSource of a request approved on submit because of the applicant's designation. */
+export const AUTO_APPROVE_SOURCE = 'AUTO';
+
+/** Leave settings → auto-approve:this designation's (CEO, MD…) own time off is approved on submit. */
+export function isAutoApproveDesignation(settings: Pick<LeaveSettings, 'autoApproveDesignationIds'>, designationId: string | null | undefined): boolean {
+  return !!designationId && (settings.autoApproveDesignationIds ?? []).includes(designationId);
+}
 
 /** autoReason of the half-day leave attendance books for a late arrival. */
 export const LATE_ARRIVAL = 'LATE_ARRIVAL';
@@ -50,11 +60,37 @@ export type RequestWithRefs = {
   decisionNote: string | null;
   autoReason?: string | null;
   attachmentFileId?: string | null;
+  approvalStage?: string | null;
+  managerApprovedByName?: string | null;
   employee: { fullName: string; empCode: string; department: { name: string } | null };
   leaveType: { code: string; name: string };
 };
 
-export type Viewer = { employeeId: string | null; isHr: boolean; today: string };
+/**
+ * isAdmin: Admin / CEO (approves at any step, final). twoLevel: Leave settings → hrApprovalRequired
+ * (Reporting Manager approves first, then HR).
+ */
+export type Viewer = { employeeId: string | null; isHr: boolean; isAdmin?: boolean; twoLevel?: boolean; today: string };
+
+/**
+ * Who may approve a PENDING request right now.
+ *  - Single-level (default): its approver, or HR / Admin.
+ *  - Two-level: at the MANAGER step its approver (or Admin); at the HR step HR (or Admin).
+ * Nobody approves their own request.
+ */
+export function canApproveNow(viewer: Pick<Viewer, 'employeeId' | 'isHr' | 'isAdmin' | 'twoLevel'>, r: { employeeId: string; approverEmployeeId: string | null; approvalStage?: string | null }): boolean {
+  if (viewer.employeeId && viewer.employeeId === r.employeeId) return false;
+  if (viewer.isAdmin) return true;
+  const isApprover = !!viewer.employeeId && viewer.employeeId === r.approverEmployeeId;
+  if (!viewer.twoLevel) return isApprover || viewer.isHr;
+  return r.approvalStage === 'HR' ? viewer.isHr : isApprover;
+}
+
+/** "Pending RM" / "Pending HR" (two-level), else the status label. */
+export function requestStatusLabel(status: LeaveRequestStatusKey, stage: string | null | undefined): string {
+  if (status === 'PENDING' && stage === 'HR') return 'Pending HR';
+  return LEAVE_STATUS_LABEL[status] ?? status;
+}
 
 /**
  * Who may open a leave request's supporting document (often a medical certificate): the employee,
@@ -85,6 +121,7 @@ export function toRequestRow(r: RequestWithRefs, approverName: string | null, vi
   const own = viewer.employeeId === r.employeeId;
   const isApprover = !!viewer.employeeId && viewer.employeeId === r.approverEmployeeId && !own;
   const canDecide = (isApprover || (viewer.isHr && !own));
+  const canApprove = status === 'PENDING' && canApproveNow(viewer, r);
   const from = dk(r.fromDate);
   // A late-arrival half day is undone by excusing the late mark (or by HR), not by the employee.
   const ownCanChange = own && !r.autoReason;
@@ -106,7 +143,7 @@ export function toRequestRow(r: RequestWithRefs, approverName: string | null, vi
     lopDays: r.lopDays,
     reason: r.reason,
     status,
-    statusLabel: LEAVE_STATUS_LABEL[status] ?? status,
+    statusLabel: requestStatusLabel(status, r.approvalStage),
     approverId: r.approverEmployeeId,
     approverName,
     appliedOn: r.createdAt.toISOString(),
@@ -116,12 +153,15 @@ export function toRequestRow(r: RequestWithRefs, approverName: string | null, vi
     hasAttachment: !!r.attachmentFileId,
     attachmentFileId: r.attachmentFileId && canViewLeaveAttachment({ employeeId: viewer.employeeId, canManage: viewer.isHr }, r) ? r.attachmentFileId : null,
     payrollClosed,
+    approvalStage: r.approvalStage === 'HR' ? 'HR' : 'MANAGER',
+    managerApprovedByName: r.managerApprovedByName ?? null,
     can: {
       withdraw: ownCanChange && status === 'PENDING',
       cancel: cancellable && ((ownCanChange && from > viewer.today) || (viewer.isHr && !own)),
       requestCancel: cancellable && ownCanChange && from <= viewer.today,
-      approve: canDecide && status === 'PENDING',
-      reject: canDecide && status === 'PENDING',
+      approve: canApprove,
+      // HR can still turn a request down at either step; the approver only at their own step.
+      reject: status === 'PENDING' && !own && (canApprove || viewer.isHr),
       decideCancellation: canDecide && status === 'CANCELLATION_PENDING',
     },
   };

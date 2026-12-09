@@ -39,7 +39,10 @@ import {
   payrollClosedLabel,
   requestDatesLabel,
   requestInclude,
+  requestStatusLabel,
   toRequestRow,
+  isAutoApproveDesignation,
+  AUTO_APPROVE_SOURCE,
   type BreakdownDay,
   type Viewer,
 } from './leave.common';
@@ -48,6 +51,11 @@ export type ApplyCore = Omit<LeaveApplyInput, 'notifyEmployeeIds'> & { notifyEmp
 
 /** Permissions that let someone decide a time-off request routed to them. */
 export const LEAVE_DECIDER_PERMS = ['leave.approve', 'leave.manage'] as const;
+
+/** Admin / CEO (all permissions): approves time off at any step of two-level approval, final. */
+export function isAdminCtx(ctx: ReturnType<typeof requireContext>): boolean {
+  return ctx.permissions.has('*') || ctx.roleKey === 'admin';
+}
 
 /** `?status=` (already checked by leaveListQuery): ALL / empty → no filter, else the listed statuses. */
 export function statusFilter(status: string | undefined): LeaveRequestStatus[] | null {
@@ -89,9 +97,15 @@ export class LeaveRequestsService {
 
   // ── helpers ────────────────────────────────────────────────────────────
 
-  private viewer(): Viewer {
+  private async viewer(): Promise<Viewer> {
     const ctx = requireContext();
-    return { employeeId: ctx.employeeId ?? null, isHr: hasPerm(ctx, 'leave.manage'), today: todayKey() };
+    const twoLevel = await this.twoLevel();
+    return { employeeId: ctx.employeeId ?? null, isHr: hasPerm(ctx, 'leave.manage'), isAdmin: isAdminCtx(ctx), twoLevel, today: todayKey() };
+  }
+
+  /** Leave settings → "Require HR approval after the manager". */
+  private async twoLevel(): Promise<boolean> {
+    return !!(await this.leaveSettings()).hrApprovalRequired;
   }
 
   leaveSettings(): Promise<LeaveSettings> {
@@ -106,8 +120,7 @@ export class LeaveRequestsService {
   }
 
   private async rows(reqs: Prisma.LeaveRequestGetPayload<{ include: typeof requestInclude }>[]): Promise<LeaveRequestRow[]> {
-    const [names, closed] = await Promise.all([this.names(reqs.map((r) => r.approverEmployeeId)), this.payrollClosed(reqs)]);
-    const v = this.viewer();
+    const [names, closed, v] = await Promise.all([this.names(reqs.map((r) => r.approverEmployeeId)), this.payrollClosed(reqs), this.viewer()]);
     return reqs.map((r) => toRequestRow(r, r.approverEmployeeId ? (names.get(r.approverEmployeeId) ?? null) : null, v, closed.get(r.id) ?? null));
   }
 
@@ -156,6 +169,14 @@ export class LeaveRequestsService {
    * leave (source RM when it's the direct manager, UPLINE when a manager without leave.approve, such
    * as a Team Lead, was skipped), else the first HR/admin employee (FALLBACK).
    */
+  /** The approver my requests route to right now (same rule as apply / preview). */
+  async myApprover(employeeId: string): Promise<{ approver: { id: string; name: string; source: string } | null; autoApprove: boolean }> {
+    const emp = await this.prisma.employee.findFirst({ where: { id: employeeId }, select: { id: true, managerId: true, designationId: true } });
+    if (!emp) return { approver: null, autoApprove: false };
+    if (isAutoApproveDesignation(await this.leaveSettings(), emp.designationId)) return { approver: null, autoApprove: true };
+    return { approver: await this.resolveApprover(emp), autoApprove: false };
+  }
+
   async resolveApprover(emp: { id: string; managerId: string | null }): Promise<{ id: string; name: string; source: string } | null> {
     const up = await this.org.approverUpChain(emp.id, emp.managerId, LEAVE_DECIDER_PERMS);
     if (up) return { id: up.id, name: up.name, source: up.delegatedFrom ? 'DELEGATED' : up.direct ? 'RM' : 'UPLINE' };
@@ -175,7 +196,8 @@ export class LeaveRequestsService {
    */
   async rerouteStuck(): Promise<number> {
     const open = await this.prisma.leaveRequest.findMany({
-      where: { status: { in: ['PENDING', 'CANCELLATION_PENDING'] }, approverEmployeeId: { not: null }, autoReason: null },
+      // A request already at the HR step (two-level approval) waits on HR, not on its approver.
+      where: { OR: [{ status: 'CANCELLATION_PENDING' }, { status: 'PENDING', approvalStage: 'MANAGER' }], approverEmployeeId: { not: null }, autoReason: null } as any,
       select: { id: true, requestNo: true, employeeId: true, approverEmployeeId: true, employee: { select: { fullName: true, managerId: true } }, leaveType: { select: { name: true } } },
     });
     const canAct = new Map<string, boolean>();
@@ -204,7 +226,7 @@ export class LeaveRequestsService {
   async remindOverdue(today = todayKey()): Promise<number> {
     const pending = await this.prisma.leaveRequest.findMany({
       where: { status: 'PENDING', fromDate: { lt: dd(today) }, autoReason: null },
-      select: { id: true, requestNo: true, employeeId: true, approverEmployeeId: true, fromDate: true, toDate: true, halfDay: true, employee: { select: { fullName: true, userId: true } }, leaveType: { select: { name: true } } },
+      select: { id: true, requestNo: true, employeeId: true, approverEmployeeId: true, approvalStage: true, fromDate: true, toDate: true, halfDay: true, employee: { select: { fullName: true, userId: true } }, leaveType: { select: { name: true } } },
       orderBy: { fromDate: 'asc' },
     });
     if (!pending.length) return 0;
@@ -218,12 +240,14 @@ export class LeaveRequestsService {
       const link = `/leave?tab=team&request=${r.id}`;
       const what = `${r.leaveType.name} · ${requestDatesLabel(r.fromDate, r.toDate, r.halfDay)} (${r.requestNo})`;
       const fresh = (type: string, users: string[]) => users.filter((u) => u !== r.employee.userId && !done.has(`${type}|${u}|${link}`));
-      const approverUsers = fresh('leave.overdue', r.approverEmployeeId ? await this.notifications.usersForEmployees([r.approverEmployeeId]) : []);
+      // At the HR step (two-level approval) the manager already approved: only HR is reminded.
+      const atHr = (r as { approvalStage?: string }).approvalStage === 'HR';
+      const approverUsers = fresh('leave.overdue', r.approverEmployeeId && !atHr ? await this.notifications.usersForEmployees([r.approverEmployeeId]) : []);
       if (approverUsers.length) {
         await this.notifications.notify({ userIds: approverUsers, type: 'leave.overdue', title: `${r.employee.fullName}'s time off started ${due.daysPast === 1 ? 'yesterday' : `${due.daysPast} days ago`} and is still waiting for you`, body: `${what} · approve or reject it so attendance and payroll are right`, link, from: 'Time off' });
       }
       let hrUsers: string[] = [];
-      if (due.notifyHr || !r.approverEmployeeId) {
+      if (due.notifyHr || !r.approverEmployeeId || atHr) {
         hr ??= await this.notifications.usersWithPermission('leave.manage');
         hrUsers = fresh('leave.overdue.hr', hr);
         if (hrUsers.length) await this.notifications.notify({ userIds: hrUsers, type: 'leave.overdue.hr', title: `Time-off request pending ${due.daysPast} ${due.daysPast === 1 ? 'day' : 'days'} past its start: ${r.employee.fullName}`, body: `${what}${r.approverEmployeeId ? '' : ' · no approver is set'}`, link, from: 'Time off' });
@@ -345,7 +369,7 @@ export class LeaveRequestsService {
     }
     const reqs = await this.prisma.leaveRequest.findMany({ where: { employeeId, status: { in: ['PENDING', 'APPROVED', 'CANCELLATION_PENDING'] }, toDate: { gte: dd(today) } }, include: { leaveType: true }, orderBy: { fromDate: 'asc' }, take: 6 });
     for (const r of reqs) {
-      items.push({ kind: 'LEAVE', label: `Your ${r.leaveType.name.toLowerCase()}`, dates: requestDatesLabel(r.fromDate, r.toDate, r.halfDay), date: dk(r.fromDate), status: r.status === 'PENDING' ? 'Pending RM' : r.status === 'APPROVED' ? 'Approved' : 'Cancellation pending' });
+      items.push({ kind: 'LEAVE', label: `Your ${r.leaveType.name.toLowerCase()}`, dates: requestDatesLabel(r.fromDate, r.toDate, r.halfDay), date: dk(r.fromDate), status: r.status === 'PENDING' ? requestStatusLabel('PENDING', (r as { approvalStage?: string }).approvalStage) : r.status === 'APPROVED' ? 'Approved' : 'Cancellation pending' });
     }
     return items.sort((a, b) => (a.date < b.date ? -1 : 1)).slice(0, 8);
   }
@@ -354,8 +378,11 @@ export class LeaveRequestsService {
 
   private async compute(employeeId: string, input: ApplyCore, opts: { onBehalf: boolean; excludeRequestId?: string; system?: boolean }): Promise<Computed> {
     const today = todayKey();
-    const emp = await this.prisma.employee.findUnique({ where: { id: employeeId }, select: { id: true, fullName: true, managerId: true, userId: true, employmentType: true, status: true, exitDate: true } });
+    const emp = await this.prisma.employee.findUnique({ where: { id: employeeId }, select: { id: true, fullName: true, managerId: true, userId: true, employmentType: true, status: true, exitDate: true, designationId: true } });
     if (!emp) throw notFound('Employee');
+    const settings = await this.leaveSettings();
+    // Own requests of an auto-approve designation (CEO, MD…) need no approver.
+    const autoApprove = !opts.system && !opts.onBehalf && isAutoApproveDesignation(settings, emp.designationId);
     const type = await this.prisma.leaveType.findUnique({ where: { id: input.leaveTypeId } });
     if (!type || !type.active) throw badRequest('Choose a valid leave type', 'LEAVE_TYPE_INVALID');
     const blocks: string[] = [];
@@ -417,7 +444,6 @@ export class LeaveRequestsService {
 
     // Balance per leave year (cycle): each day is charged to its own year's balance. Days in the next
     // cycle (e.g. January leave applied in December) are checked against what that cycle will hold.
-    const settings = await this.leaveSettings();
     const thisYear = yearOf(today);
     const paidByYear = new Map<number, number>();
     let paid = 0;
@@ -471,9 +497,9 @@ export class LeaveRequestsService {
       }
     }
 
-    const approver = await this.resolveApprover(emp);
-    // System-booked requests are approved at once and need no approver.
-    if (!approver && !opts.system) blocks.push('No approver is configured; ask HR to set your Reporting Manager');
+    const approver = autoApprove ? null : await this.resolveApprover(emp);
+    // System-booked and auto-approved requests are approved at once and need no approver.
+    if (!approver && !opts.system && !autoApprove) blocks.push('No approver is configured; ask HR to set your Reporting Manager');
 
     const balanceAfter = round2(available - paid);
     const parts = [`${fmtDays(ex.totalDays)} ${ex.totalDays === 1 ? 'day' : 'days'}`];
@@ -495,6 +521,7 @@ export class LeaveRequestsService {
         warnings,
         blocks: [...new Set(blocks)],
         approver: approver ? { id: approver.id, name: approver.name } : null,
+        autoApprove,
         documentRequired,
       },
       days,
@@ -547,8 +574,12 @@ export class LeaveRequestsService {
     const requestNo = await this.seq.next('leave.request', { prefix: `LV-${year}-`, pad: 5, period: String(year) });
     const single = input.fromDate === input.toDate;
     const approver = c.preview.approver;
-    const approverRow = await this.resolveApprover(c.emp);
+    const auto = !!c.preview.autoApprove;
+    const approverRow = auto ? null : await this.resolveApprover(c.emp);
     const notify = [...new Set((input.notifyEmployeeIds ?? []).filter((x) => x !== approver?.id && x !== employeeId))];
+    // Two-level approval: the manager step is skipped when there is no real manager to ask (the
+    // request fell back to HR) or the approver is HR themselves; then one HR approval is enough.
+    const hrFirst = !auto && !opts.system && !opts.onBehalf && (await this.twoLevel()) && (!approver || approverRow?.source === 'FALLBACK' || (await this.org.canAct(approver.id, ['leave.manage'])));
     const req = await this.prisma.leaveRequest.create({
       data: {
         requestNo,
@@ -568,8 +599,9 @@ export class LeaveRequestsService {
         attachmentFileId: input.attachmentFileId ?? null,
         status: 'PENDING',
         approverEmployeeId: approver?.id ?? null,
-        approverSource: opts.system ? 'SYSTEM' : opts.onBehalf ? 'HR_ON_BEHALF' : (approverRow?.source ?? 'RM'),
+        approverSource: opts.system ? 'SYSTEM' : opts.onBehalf ? 'HR_ON_BEHALF' : auto ? AUTO_APPROVE_SOURCE : (approverRow?.source ?? 'RM'),
         autoReason: opts.system?.autoReason ?? null,
+        approvalStage: hrFirst ? 'HR' : 'MANAGER',
         notifyEmployeeIds: notify,
         appliedByUserId: ctx.userId ?? null,
       } as any,
@@ -579,12 +611,21 @@ export class LeaveRequestsService {
     await this.audit.record({ action: opts.onBehalf ? 'leave.request.applied_on_behalf' : 'leave.request.submitted', entity: 'LeaveRequest', entityId: req.id, meta: { requestNo, days: req.days, type: c.type.code, from: input.fromDate, to: input.toDate } });
     const label = `${c.type.name} · ${requestDatesLabel(req.fromDate, req.toDate, req.halfDay)} (${fmtDays(req.days)} ${req.days === 1 ? 'day' : 'days'})`;
     if (!opts.onBehalf && approver) {
-      const approverUsers = await this.notifications.usersForEmployees([approver.id]);
-      await this.notifications.notify({ userIds: approverUsers, type: 'leave.request', title: `Time-off request from ${c.emp.fullName}`, body: `${label}${req.reason ? ` · ${req.reason}` : ''}`, link: '/leave?tab=team', from: c.emp.fullName, email: true });
+      // At the HR step straight away: every HR user is asked, not just the fallback approver.
+      const approverUsers = hrFirst ? await this.hrUsersExcept(employeeId) : await this.notifications.usersForEmployees([approver.id]);
+      await this.notifications.notify({ userIds: approverUsers, type: 'leave.request', title: `Time-off request from ${c.emp.fullName}${hrFirst ? ' needs HR approval' : ''}`, body: `${label}${req.reason ? ` · ${req.reason}` : ''}`, link: '/leave?tab=team', from: c.emp.fullName, email: true });
       const ccUsers = await this.notifications.usersForEmployees(notify);
       await this.notifications.notify({ userIds: ccUsers, type: 'leave.cc', title: `${c.emp.fullName} will be on time off`, body: label, link: '/leave', from: c.emp.fullName });
     }
-    this.events.emit('leave.requested', { requestId: req.id, employeeId });
+    // Auto-approved leave waits for nobody: no "waiting for approval" message to integrations.
+    if (!auto) this.events.emit('leave.requested', { requestId: req.id, employeeId });
+    if (auto) {
+      // CEO / MD…: approved straight away, no approver and no alert to anyone below them. Only the
+      // people they chose in Notify hear about it.
+      const fyi = await this.notifications.usersForEmployees(notify);
+      if (fyi.length) await this.notifications.notify({ userIds: fyi, type: 'leave.cc', title: `${c.emp.fullName} will be on time off`, body: label, link: '/leave', from: c.emp.fullName });
+      return this.approve(req.id, undefined, { onBehalf: true, auto: true });
+    }
     return (await this.rows([req]))[0]!;
   }
 
@@ -618,6 +659,8 @@ export class LeaveRequestsService {
     const [row] = await this.rows([r as any]);
     const names = await this.names(r.notifyEmployeeIds);
     const timeline: { at: string; text: string }[] = [{ at: r.createdAt.toISOString(), text: `Applied for ${fmtDays(r.days)} ${r.days === 1 ? 'day' : 'days'}` }];
+    const mgr = r as { managerApprovedAt?: Date | null; managerApprovedByName?: string | null };
+    if (mgr.managerApprovedAt) timeline.push({ at: mgr.managerApprovedAt.toISOString(), text: `Approved by ${mgr.managerApprovedByName ?? 'the Reporting Manager'} (Reporting Manager)${r.status === 'PENDING' ? ' · waiting for HR' : ''}` });
     if (r.decidedAt) timeline.push({ at: r.decidedAt.toISOString(), text: `${row!.statusLabel} by ${r.decidedByName ?? 'approver'}${r.decisionNote ? ` · “${r.decisionNote}”` : ''}` });
     if (r.cancelRequestedAt) timeline.push({ at: r.cancelRequestedAt.toISOString(), text: `Cancellation requested${r.cancelReason ? ` · ${r.cancelReason}` : ''}` });
     if (r.cancelledAt) timeline.push({ at: r.cancelledAt.toISOString(), text: 'Cancelled' });
@@ -687,10 +730,59 @@ export class LeaveRequestsService {
     }
   }
 
-  async approve(id: string, comment?: string, opts?: { onBehalf?: boolean; system?: { by: string } }): Promise<LeaveRequestRow> {
+  /** HR users (leave.manage) to ask at the HR step — never the applicant themselves. */
+  private async hrUsersExcept(employeeId: string): Promise<string[]> {
+    const [hr, own] = await Promise.all([this.notifications.usersWithPermission('leave.manage'), this.notifications.usersForEmployees([employeeId])]);
+    return hr.filter((u) => !own.includes(u));
+  }
+
+  /**
+   * Two-level approval, manager step: the Reporting Manager approved; the request stays PENDING and
+   * moves to HR. Nothing is booked yet (balance, attendance, payroll happen at the final approval).
+   */
+  private async approveManagerStep(r: Awaited<ReturnType<LeaveRequestsService['load']>>, comment?: string): Promise<LeaveRequestRow> {
+    const ctx = requireContext();
+    const by = ctx.userName ?? 'Reporting Manager';
+    const upd = await this.prisma.leaveRequest.updateMany({
+      where: { id: r.id, version: r.version, status: 'PENDING', approvalStage: 'MANAGER' } as any,
+      data: { approvalStage: 'HR', managerApprovedAt: new Date(), managerApprovedByName: by, version: { increment: 1 } } as any,
+    });
+    if (!upd.count) throw new AppError(409, 'CONFLICT', 'This request was changed by someone else; refresh and try again');
+    await this.audit.record({ action: 'leave.request.manager_approved', entity: 'LeaveRequest', entityId: r.id, meta: { from: 'MANAGER', to: 'HR', comment: comment || null } });
+    const what = `${r.leaveType.name} · ${requestDatesLabel(r.fromDate, r.toDate, r.halfDay)} (${fmtDays(r.days)} ${r.days === 1 ? 'day' : 'days'})`;
+    const hrUsers = await this.hrUsersExcept(r.employeeId);
+    await this.notifications.notify({ userIds: hrUsers, type: 'leave.request', title: `Time-off request from ${r.employee.fullName} needs HR approval`, body: `${what} · approved by ${by}${comment ? ` · “${comment}”` : ''}`, link: '/leave?tab=team', from: by, email: true });
+    const own = await this.notifications.usersForEmployees([r.employeeId]);
+    await this.notifications.notify({ userIds: own, type: 'leave.decided', title: `Your ${r.leaveType.name.toLowerCase()} (${requestDatesLabel(r.fromDate, r.toDate, r.halfDay)}) was approved by ${by}`, body: `Waiting for HR approval${comment ? `\n“${comment}”` : ''}`, link: '/leave', from: by });
+    return (await this.rows([await this.prisma.leaveRequest.findUniqueOrThrow({ where: { id: r.id }, include: requestInclude })]))[0]!;
+  }
+
+  async approve(id: string, comment?: string, opts?: { onBehalf?: boolean; system?: { by: string }; auto?: boolean }): Promise<LeaveRequestRow> {
     const r = await this.load(id);
     if (r.status !== 'PENDING') throw new AppError(409, 'LEAVE_STATE', 'This request is no longer pending');
-    this.assertDecider(r, opts);
+    // Two-level approval (HR bookings on behalf and system bookings are final straight away).
+    let checked = false;
+    if (!opts?.onBehalf && (await this.twoLevel())) {
+      const ctx = requireContext();
+      const me = ctx.employeeId ?? null;
+      if (me && r.employeeId === me) throw forbidden("You can't approve your own request");
+      const stage = (r as { approvalStage?: string }).approvalStage === 'HR' ? 'HR' : 'MANAGER';
+      const admin = isAdminCtx(ctx);
+      if (!admin) {
+        if (stage === 'MANAGER') {
+          if (!me || r.approverEmployeeId !== me || !hasPerm(ctx, 'leave.approve')) {
+            throw forbidden(hasPerm(ctx, 'leave.manage') ? 'Waiting for the Reporting Manager to approve first' : 'Only the approver can act on this request');
+          }
+          // An approver who is also HR gives both approvals at once; anyone else hands over to HR.
+          if (!hasPerm(ctx, 'leave.manage')) return this.approveManagerStep(r, comment);
+        } else if (!hasPerm(ctx, 'leave.manage')) {
+          throw forbidden('Waiting for HR to approve');
+        }
+      }
+      // Admin at any step, HR at the HR step (or an HR approver): final approval below.
+      checked = true;
+    }
+    if (!checked) this.assertDecider(r, opts);
     const ctx = requireContext();
     const days = ((r.dayBreakdown as BreakdownDay[]) ?? []).filter((d) => d.units > 0);
     // The period may have been locked after the request was raised.
@@ -703,7 +795,7 @@ export class LeaveRequestsService {
       if (res.shortfall > 0) throw new AppError(422, 'LEAVE_BLOCKED', 'Not enough comp-off balance left for this request');
       consumed = res.consumed;
     }
-    const upd = await this.prisma.leaveRequest.updateMany({ where: { id, version: r.version, status: 'PENDING' }, data: { status: 'APPROVED', decidedAt: new Date(), decidedByName: opts?.system?.by ?? ctx.userName ?? 'HR', decisionNote: comment || null, version: { increment: 1 } } });
+    const upd = await this.prisma.leaveRequest.updateMany({ where: { id, version: r.version, status: 'PENDING' }, data: { status: 'APPROVED', decidedAt: new Date(), decidedByName: opts?.system?.by ?? (opts?.auto ? 'Auto-approved' : null) ?? ctx.userName ?? 'HR', decisionNote: comment || null, version: { increment: 1 } } });
     if (!upd.count) throw new AppError(409, 'CONFLICT', 'This request was changed by someone else; refresh and try again');
     await this.prisma.leaveRequestDay.createMany({
       data: days.map((d) => ({ requestId: r.id, employeeId: r.employeeId, leaveTypeId: r.leaveTypeId, date: dd(d.date), session: d.session, dayKind: d.kind, units: d.units, isSandwich: d.isSandwich, isPaid: d.isPaid, leaveYear: yearOf(d.date), active: true })) as any,
@@ -721,9 +813,9 @@ export class LeaveRequestsService {
     }
     await this.recomputeYears(r.employeeId, r.leaveTypeId, days);
     await this.markPayrollStale(r.employeeId, days.map((d) => d.date));
-    await this.audit.record({ action: opts?.system ? 'leave.request.system_booked' : opts?.onBehalf ? 'leave.request.approved_on_behalf' : 'leave.request.approved', entity: 'LeaveRequest', entityId: r.id, meta: { from: 'PENDING', to: 'APPROVED', days: r.days } });
-    // System bookings send their own, specific notification.
-    if (!opts?.system) {
+    await this.audit.record({ action: opts?.system ? 'leave.request.system_booked' : opts?.auto ? 'leave.request.auto_approved' : opts?.onBehalf ? 'leave.request.approved_on_behalf' : 'leave.request.approved', entity: 'LeaveRequest', entityId: r.id, meta: { from: 'PENDING', to: 'APPROVED', days: r.days } });
+    // System bookings send their own, specific notification; auto-approved ones need none (the applicant just saw it).
+    if (!opts?.system && !opts?.auto) {
       const users = await this.notifications.usersForEmployees([r.employeeId]);
       await this.notifications.notify({ userIds: users, type: 'leave.decided', title: `Your ${r.leaveType.name.toLowerCase()} (${requestDatesLabel(r.fromDate, r.toDate, r.halfDay)}) was approved`, body: comment || undefined, link: '/leave', from: ctx.userName ?? 'Reporting Manager', email: true });
     }
@@ -736,6 +828,8 @@ export class LeaveRequestsService {
     if (r.status !== 'PENDING') throw new AppError(409, 'LEAVE_STATE', 'This request is no longer pending');
     this.assertDecider(r);
     const ctx = requireContext();
+    // Two-level approval: once the manager has approved, only HR / Admin can still turn it down.
+    if ((r as { approvalStage?: string }).approvalStage === 'HR' && !hasPerm(ctx, 'leave.manage') && (await this.twoLevel())) throw forbidden('This request is already with HR');
     const upd = await this.prisma.leaveRequest.updateMany({ where: { id, version: r.version, status: 'PENDING' }, data: { status: 'REJECTED', decidedAt: new Date(), decidedByName: ctx.userName ?? 'Approver', decisionNote: comment, version: { increment: 1 } } });
     if (!upd.count) throw new AppError(409, 'CONFLICT', 'This request was changed by someone else; refresh and try again');
     await this.recomputeYears(r.employeeId, r.leaveTypeId, (r.dayBreakdown as BreakdownDay[]) ?? []);
@@ -777,7 +871,8 @@ export class LeaveRequestsService {
     if (r.status === 'PENDING' && own) return this.withdraw(id);
     if (r.status !== 'APPROVED') throw new AppError(409, 'LEAVE_STATE', 'Only approved requests can be cancelled');
     await this.assertPayrollOpen(r);
-    if (hrForOther || dk(r.fromDate) > todayKey()) return this.doCancel(r, reason);
+    // Auto-approved leave (CEO / MD…) has no approver to ask: cancelled straight away.
+    if (hrForOther || dk(r.fromDate) > todayKey() || r.approverSource === AUTO_APPROVE_SOURCE) return this.doCancel(r, reason);
     await this.assertPeriodOpen((r.dayBreakdown as BreakdownDay[]) ?? [], 'cancelled');
     const upd = await this.prisma.leaveRequest.updateMany({ where: { id, status: 'APPROVED' }, data: { status: 'CANCELLATION_PENDING', cancelReason: reason || null, cancelRequestedAt: new Date(), version: { increment: 1 } } });
     if (!upd.count) throw new AppError(409, 'LEAVE_STATE', 'Only approved requests can be cancelled');
@@ -869,10 +964,16 @@ export class LeaveRequestsService {
     const ctx = requireContext();
     if (!hasPerm(ctx, 'leave.approve') && !hasPerm(ctx, 'leave.manage')) throw forbidden();
     const scope = await this.teamWhere();
+    // Two-level approval: for a manager (not HR), a request they already sent on to HR is no longer
+    // waiting for them; it shows under history as "Pending HR" until HR decides.
+    const withHr = !hasPerm(ctx, 'leave.manage') && (await this.twoLevel());
+    const waiting: Prisma.LeaveRequestWhereInput = withHr
+      ? ({ OR: [{ status: 'CANCELLATION_PENDING' }, { status: 'PENDING', approvalStage: 'MANAGER' }] } as any)
+      : { status: { in: ['PENDING', 'CANCELLATION_PENDING'] } };
     const where: Prisma.LeaveRequestWhereInput =
       tab === 'PENDING'
-        ? { AND: [scope, { status: { in: ['PENDING', 'CANCELLATION_PENDING'] } }] }
-        : { AND: [scope, { status: { notIn: ['PENDING', 'CANCELLATION_PENDING'] } }, { fromDate: { gte: dd(addDays(todayKey(), -90)) } }] };
+        ? { AND: [scope, waiting] }
+        : { AND: [scope, { NOT: waiting }, { fromDate: { gte: dd(addDays(todayKey(), -90)) } }] };
     const reqs = await this.prisma.leaveRequest.findMany({ where, include: { ...requestInclude, leaveType: true }, orderBy: tab === 'PENDING' ? { createdAt: 'asc' } : { fromDate: 'desc' }, take: 100 });
     const rows = await this.rows(reqs as any);
     const out: TeamRequestRow[] = [];
@@ -914,6 +1015,8 @@ export class LeaveRequestsService {
           hasAttachment: false,
           attachmentFileId: null,
           payrollClosed: null,
+          approvalStage: 'MANAGER',
+          managerApprovedByName: null,
           can: { withdraw: false, cancel: false, requestCancel: false, approve: true, reject: true, decideCancellation: false },
           kind: 'COMP_OFF',
           balanceAfter: null,
@@ -926,9 +1029,22 @@ export class LeaveRequestsService {
   }
 
   /** When the longest-waiting request routed to this approver arrived (inbox ageing). */
-  async pendingOldestFor(employeeId: string): Promise<Date | null> {
-    const r = await this.prisma.leaveRequest.findFirst({ where: { approverEmployeeId: employeeId, status: { in: ['PENDING', 'CANCELLATION_PENDING'] }, employeeId: { not: employeeId } }, orderBy: { createdAt: 'asc' }, select: { createdAt: true } });
+  async pendingOldestFor(employeeId: string, hr = false): Promise<Date | null> {
+    const r = await this.prisma.leaveRequest.findFirst({ where: await this.waitingOnWhere(employeeId, hr), orderBy: { createdAt: 'asc' }, select: { createdAt: true } });
     return r?.createdAt ?? null;
+  }
+
+  /**
+   * Requests waiting on this person: routed to them (at the manager step, with two-level approval),
+   * plus — for HR with two-level approval — every request at the HR step (never their own).
+   */
+  private async waitingOnWhere(employeeId: string, hr: boolean): Promise<Prisma.LeaveRequestWhereInput> {
+    const twoLevel = await this.twoLevel();
+    const mine: Prisma.LeaveRequestWhereInput = twoLevel
+      ? ({ approverEmployeeId: employeeId, OR: [{ status: 'CANCELLATION_PENDING' }, { status: 'PENDING', approvalStage: 'MANAGER' }] } as any)
+      : { approverEmployeeId: employeeId, status: { in: ['PENDING', 'CANCELLATION_PENDING'] } };
+    const hrStep = { status: 'PENDING', approvalStage: 'HR' } as any;
+    return { employeeId: { not: employeeId }, ...(twoLevel && hr ? { OR: [mine, hrStep] } : mine) };
   }
 
   /** Delegation started: requests waiting on `fromId` go to `toId` (if `toId` may decide leave; never their own). */
@@ -959,9 +1075,9 @@ export class LeaveRequestsService {
     return moved;
   }
 
-  async pendingCountFor(employeeId: string): Promise<number> {
+  async pendingCountFor(employeeId: string, hr = false): Promise<number> {
     const [a, b] = await Promise.all([
-      this.prisma.leaveRequest.count({ where: { approverEmployeeId: employeeId, status: { in: ['PENDING', 'CANCELLATION_PENDING'] }, employeeId: { not: employeeId } } }),
+      this.prisma.leaveRequest.count({ where: await this.waitingOnWhere(employeeId, hr) }),
       this.prisma.compOffGrant.count({ where: { approverEmployeeId: employeeId, status: 'PENDING' } }),
     ]);
     return a + b;

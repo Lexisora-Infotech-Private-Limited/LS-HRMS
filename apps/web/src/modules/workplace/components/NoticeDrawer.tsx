@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { NoticeDetail } from '@lexisora/shared';
 import { fileUrl, HttpError } from '@/lib/api';
@@ -75,7 +76,8 @@ export function NoticeDrawer({ id, onClose, onEdit }: { id: string; onClose: () 
   const live = !!n && LIVE.includes(n.status);
   const draft = !!n && (n.status === 'DRAFT' || n.status === 'SCHEDULED');
 
-  return (
+  // Portalled to <body> so the app's sticky top bar cannot cover the drawer's header.
+  return createPortal(
     // A click on the dimmed area beside the panel closes it, like Escape; not while a confirm dialog is up.
     <div className="wp-drawer-backdrop" onMouseDown={(e) => e.target === e.currentTarget && !confirm && onClose()}>
       <aside className="wp-drawer nd" role="dialog" aria-modal aria-label="Notice" onMouseDown={(e) => e.stopPropagation()} data-screen-label="Notice detail">
@@ -249,7 +251,8 @@ export function NoticeDrawer({ id, onClose, onEdit }: { id: string; onClose: () 
           }}
         />
       )}
-    </div>
+    </div>,
+    document.body,
   );
 }
 
