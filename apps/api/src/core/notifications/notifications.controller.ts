@@ -1,6 +1,6 @@
 import { Controller, Get, HttpCode, Param, Post, Query } from '@nestjs/common';
 import type { z } from 'zod';
-import { alertsQuery, formatDayMonth, istDateKey, type AlertPage } from '@lexisora/shared';
+import { alertsQuery, formatDayMonth, istDateKey, type AlertCounts, type AlertPage } from '@lexisora/shared';
 import { ZodPipe } from '../http/zod.pipe';
 import { requireContext } from '../context/request-context';
 import { RequirePerm } from '../auth/decorators';
@@ -32,6 +32,12 @@ export class NotificationsController {
   @Get('count')
   async count() {
     return { unread: await this.notifications.unreadCount(requireContext().userId!) };
+  }
+
+  /** Alerts page tab chips: totals over all alerts, not just the loaded page. */
+  @Get('tab-counts')
+  tabCounts(): Promise<AlertCounts> {
+    return this.notifications.tabCounts(requireContext().userId!);
   }
 
   @Post('read-all')

@@ -57,10 +57,11 @@ export type WebIdleLike = { idleMinutes: number; breakMinutes: number };
 
 /**
  * Seconds the live punch clock subtracts so it shows worked time as `computeDay` counts it: the
- * tracker's break + deducted idle, or (no tracker data) the web idle spans except "Meeting".
+ * tracker's break + idle (deducted, and "I was working" claims not approved yet), or (no tracker
+ * data) the web idle spans except "Meeting".
  */
 export function clockDeductedSeconds(tracker: TrackerDayLike | null, webIdle: { startedAt: Date; endedAt: Date; reason: string }[], untrackedBreakSec = 0): number {
-  if (tracker) return Math.max(0, Math.round(tracker.breakSec + (tracker.idleDeductedSec ?? tracker.idleSec) + untrackedBreakSec));
+  if (tracker) return Math.max(0, Math.round(tracker.breakSec + tracker.idleSec + untrackedBreakSec));
   const sec = webIdle.filter((s) => s.reason !== 'MEETING').reduce((t, s) => t + Math.max(0, s.endedAt.getTime() - s.startedAt.getTime()) / 1000, 0);
   return Math.round(sec);
 }
@@ -274,7 +275,10 @@ export function computeDay(input: DayInput): DayResult {
   if (input.tracker) {
     const tBreak = Math.round(input.tracker.breakSec / 60);
     idle = Math.round(input.tracker.idleSec / 60);
-    deductedIdle = Math.round((input.tracker.idleDeductedSec ?? input.tracker.idleSec) / 60);
+    // All idle shown as Idle is off worked time, including "I was working" claims still waiting for
+    // approval (an approved claim leaves idleSec and the day is recomputed). Counting a pending claim
+    // in both Active and Idle made the month's tiles add the same minutes twice.
+    deductedIdle = idle;
     const away = Math.max(0, Math.round(input.untrackedBreakMinutes ?? 0));
     breakMinutes = tBreak + gapBreak + away;
     presence = Math.max(0, gross - tBreak - away);

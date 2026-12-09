@@ -909,6 +909,33 @@ export class EmployeesService {
   }
 
   /**
+   * Catch-up for the 00:05 run (also at start-up and every 15 minutes): a joiner whose joining date has
+   * come but who is still ONBOARDING — added during the day with today's date, or the server was down at
+   * 00:05 — becomes ACTIVE now, so they can punch in on their first day. Same rules as the daily run
+   * (a UK joiner without a valid right to work check stays held; HR hears about open onboarding once).
+   */
+  async activateDueJoiners(): Promise<number> {
+    const due = await this.prisma.employee.findMany({ where: { status: 'ONBOARDING', deletedAt: null, joiningDate: { lte: toDbDate(todayKey()) } }, select: { id: true } });
+    if (!due.length) return 0;
+    const hr = await this.notify.usersWithPermission('onboarding.manage');
+    let started = 0;
+    for (const { id } of due) {
+      if (!(await this.activateIfDue(id))) continue;
+      started++;
+      await this.onboardingIncompleteNotice(id, hr);
+    }
+    return started;
+  }
+
+  private async onboardingIncompleteNotice(employeeId: string, hr: string[]) {
+    const ob = await this.prisma.onboarding.findUnique({ where: { employeeId } });
+    if (!ob || ob.status === 'COMPLETED' || ob.status === 'SUBMITTED') return;
+    const e = await this.prisma.employee.findUnique({ where: { id: employeeId }, select: { fullName: true, empCode: true } });
+    if (!e) return;
+    await this.notify.notify({ userIds: hr, type: 'people.onboardingIncomplete', title: `Onboarding incomplete for ${e.fullName}`, body: `${e.empCode} joined today with onboarding still open.`, link: `/onboarding?employee=${employeeId}`, from: 'System', email: true });
+  }
+
+  /**
    * Daily 00:05 local time: joiners become ACTIVE on their joining date; HR is told if onboarding is incomplete.
    * UK joiners without a valid right to work check stay ONBOARDING (it must be done before they
    * start work) and HR is alerted every day until it is recorded.
@@ -935,10 +962,7 @@ export class EmployeesService {
         continue;
       }
       await this.setStatus(e.id, 'ONBOARDING', 'ACTIVE');
-      const ob = await this.prisma.onboarding.findUnique({ where: { employeeId: e.id } });
-      if (ob && ob.status !== 'COMPLETED' && ob.status !== 'SUBMITTED') {
-        await this.notify.notify({ userIds: hr, type: 'people.onboardingIncomplete', title: `Onboarding incomplete for ${e.fullName}`, body: `${e.empCode} joined today with onboarding still open.`, link: `/onboarding?employee=${e.id}`, from: 'System', email: true });
-      }
+      await this.onboardingIncompleteNotice(e.id, hr);
     }
     const overdueExits = await this.prisma.exitCase.findMany({ where: { status: 'OPEN', lastWorkingDay: { lt: today } } });
     if (overdueExits.length) {

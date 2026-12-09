@@ -2,12 +2,14 @@ import { regionText } from '@lexisora/shared';
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { AttendanceToday, LatePrompt, PunchResult } from '@lexisora/shared';
+import { Link } from 'react-router-dom';
 import { Modal } from '@/components/ui';
 import { Icon, IconTile, type IconName } from '@/components/icons';
 import { HttpError, api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { onRealtime } from '@/lib/socket';
 import { isInstalledApp } from '@/lib/pwa';
+import { handTrackerToMe } from '@/lib/tracker-handover';
 import { useToast } from '@/lib/toast';
 import { dur, hhmmss, tk, useToday } from './api';
 import { requestIdlePermission } from './idle';
@@ -90,10 +92,27 @@ function useElapsed(today: AttendanceToday | undefined): number {
       t = window.setTimeout(tick, 1000 - into + 5);
     };
     tick();
-    return () => window.clearTimeout(t);
+    // Browsers slow timers down in background tabs: catch up the moment the tab is seen again.
+    const wake = () => {
+      if (document.visibilityState !== 'visible') return;
+      window.clearTimeout(t);
+      tick();
+    };
+    document.addEventListener('visibilitychange', wake);
+    window.addEventListener('focus', wake);
+    return () => {
+      window.clearTimeout(t);
+      document.removeEventListener('visibilitychange', wake);
+      window.removeEventListener('focus', wake);
+    };
   }, [ticking, open, offset]);
   if (!today) return 0;
-  const end = breakSince ? Math.min(now + offset, Date.parse(breakSince)) : now + offset;
+  // On a break the clock stops at breakSince. `now` may be stale (a throttled background tab, or the
+  // last tick before a break that just ended — the ticker restarts only after this render), so never
+  // read it as earlier than the server time of this response: no one-frame dip when a break ends.
+  const serverAt = serverNow ? Date.parse(serverNow) : 0;
+  const at = Math.max(now + offset, serverAt);
+  const end = breakSince ? Math.min(at, Date.parse(breakSince)) : at;
   const openSec = open ? Math.max(0, Math.floor((end - Date.parse(open)) / 1000)) : 0;
   return Math.max(0, today.workedSecondsClosed + openSec - (today.deductedSeconds ?? 0));
 }
@@ -130,7 +149,14 @@ export function usePunch() {
       void qc.invalidateQueries({ queryKey: ['time', 'month'] });
       void qc.invalidateQueries({ queryKey: ['time', 'timeline'] });
     };
-    const offs = [onRealtime('attendance.state', refreshDays), onRealtime('attendance.day.updated', refreshDays), onRealtime('policy.updated', refreshToday)];
+    // Pairing / unpairing the tracker turns web punch-in on / off when the policy requires a tracker.
+    const offs = [
+      onRealtime('attendance.state', refreshDays),
+      onRealtime('attendance.day.updated', refreshDays),
+      onRealtime('policy.updated', refreshToday),
+      onRealtime('device.paired', refreshToday),
+      onRealtime('device.unpaired', refreshToday),
+    ];
     return () => offs.forEach((o) => o());
   }, [enabled, qc]);
 
@@ -201,6 +227,8 @@ export function usePunch() {
       void qc.invalidateQueries({ queryKey: ['time', 'timeline'] });
       if (res.today.late.lateHalfDay && direction === 'IN') void qc.invalidateQueries({ queryKey: ['leavepay'] });
       toast(res.message);
+      // Punched in on the web: the desktop tracker on this PC follows this person (asks there if someone else is signed in).
+      if (direction === 'IN') void handTrackerToMe();
       return true;
     } catch (e) {
       toastError(e);
@@ -325,6 +353,29 @@ export function PunchedInSignOutDialog({ onClose, onSignOut }: { onClose: () => 
   );
 }
 
+/** Why the punch button isn't shown; "Pair the tracker" links to Profile → Devices when that is the reason. */
+function BlockNote({ t, outElsewhere }: { t: AttendanceToday; outElsewhere: boolean }) {
+  return (
+    <div className="db-today-block">
+      {regionText(t.blockReason ?? (outElsewhere ? 'Punch out where you punched in.' : 'Web punch is not allowed for you right now.'))}
+      {t.trackerNotPaired && !outElsewhere && (
+        <>
+          {' '}
+          <Link to="/me?tab=devices" style={{ color: 'inherit', fontWeight: 600, textDecoration: 'underline' }}>
+            Pair the tracker →
+          </Link>
+          {/* The tracker on this PC is already paired by someone else: it switches to me (no new pairing). */}
+          <div style={{ marginTop: 10 }}>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => void handTrackerToMe()}>
+              Tracker on this PC signed in as someone else? Switch it to me
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 /** Dashboard "Today" card: state, live timer, shift + mode note, punch button. */
 export function PunchCard({ showSource = false, compact = false }: { showSource?: boolean; compact?: boolean } = {}) {
   const p = usePunch();
@@ -341,7 +392,7 @@ export function PunchCard({ showSource = false, compact = false }: { showSource?
             Couldn't load today's attendance. <button className="btn btn-ghost btn-sm" style={{ color: '#fff' }} onClick={p.retry}>Retry</button>
           </div>
         ) : t && (p.blocked || p.outElsewhere) ? (
-          <div className="db-today-block">{regionText(t.blockReason ?? (p.outElsewhere ? 'Punch out where you punched in.' : 'Web punch is not allowed for you right now.'))}</div>
+          <BlockNote t={t} outElsewhere={p.outElsewhere} />
         ) : (
           <button type="button" className={`db-punch${p.punchedIn ? ' out' : ''}`} onClick={() => void p.toggle()} disabled={!t || p.busy}>
             <span>
@@ -383,7 +434,7 @@ export function PunchCard({ showSource = false, compact = false }: { showSource?
             Couldn't load today's attendance. <button className="btn btn-ghost btn-sm" style={{ color: '#fff' }} onClick={p.retry}>Retry</button>
           </div>
         ) : t && (p.blocked || p.outElsewhere) ? (
-          <div className="db-today-block">{regionText(t.blockReason ?? (p.outElsewhere ? 'Punch out where you punched in.' : 'Web punch is not allowed for you right now.'))}</div>
+          <BlockNote t={t} outElsewhere={p.outElsewhere} />
         ) : (
           <button type="button" className={`db-punch${p.punchedIn ? ' out' : ''}`} onClick={() => void p.toggle()} disabled={!t || p.busy}>
             <span>

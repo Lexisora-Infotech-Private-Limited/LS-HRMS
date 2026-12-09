@@ -76,7 +76,8 @@ export function NoticeDrawer({ id, onClose, onEdit }: { id: string; onClose: () 
   const draft = !!n && (n.status === 'DRAFT' || n.status === 'SCHEDULED');
 
   return (
-    <div className="wp-drawer-backdrop">
+    // A click on the dimmed area beside the panel closes it, like Escape; not while a confirm dialog is up.
+    <div className="wp-drawer-backdrop" onMouseDown={(e) => e.target === e.currentTarget && !confirm && onClose()}>
       <aside className="wp-drawer nd" role="dialog" aria-modal aria-label="Notice" onMouseDown={(e) => e.stopPropagation()} data-screen-label="Notice detail">
         {isLoading && <Loading />}
         {error && <ErrorBlock error={error} retry={() => void refetch()} />}

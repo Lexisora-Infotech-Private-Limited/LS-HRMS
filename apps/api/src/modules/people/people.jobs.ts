@@ -135,6 +135,17 @@ export class PeopleJobs implements OnModuleInit {
     this.events.on('employee.updated', async (p: Record<string, unknown>) => this.careers.onEmployeeUpdated(p as never));
     this.jobs.register('people.idcards.generate', async (d: Record<string, unknown>) => this.idcards.generate({ cardIds: d.cardIds as string[] | undefined }));
     void this.access;
+    // Joiners the 00:05 run missed (server was down then) start as soon as the API is back up.
+    setTimeout(() => void this.joinersCatchUp(), 20_000).unref?.();
+  }
+
+  /** Every 15 min: a joiner added during the day with today's joining date can punch in on day one. */
+  @Cron('*/15 * * * *', { timeZone: 'Asia/Kolkata' })
+  async joinersCatchUp() {
+    await this.forEachTenant('joiners-catch-up', async () => {
+      const n = await this.employees.activateDueJoiners();
+      if (n) this.log.log(`${n} joiner(s) started (joining date reached)`);
+    });
   }
 
   private async forEachTenant(name: string, fn: () => Promise<unknown>) {

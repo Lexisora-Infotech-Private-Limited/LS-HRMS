@@ -50,7 +50,7 @@ import { AWAY_PREFIX, freePart, idleSpanLabel, isOpenAway, splitByIdle, uncovere
 import { monthTimesheetStatus, NOT_EMPTY_DRAFT, requiredWeeks } from '../lib/timesheet-calc';
 import { KeyedLock } from '../lib/keyed-lock';
 import { monthLockState } from '../lib/compliance';
-import { effectiveAudience, evaluatePunch, modeNote, trackerMode, webPunchAllowed, type GeoInput } from '../lib/policy';
+import { TRACKER_NOT_PAIRED_MESSAGE, effectiveAudience, evaluatePunch, modeNote, trackerMode, webPunchAllowed, webPunchNeedsTracker, type GeoInput } from '../lib/policy';
 import { addDays, dateOf, dayLabel, daysBetween, fmtMinute, istHm, istInstant, istKeyOf, keyOf, monthOf, monthRange, prevMonth, shortDur } from '../lib/time-utils';
 import { PeriodLockService } from './period-lock.service';
 import { EMP_SELECT, PolicyService, toLocationRules, toShiftLike, type EmployeeLite } from './policy.service';
@@ -80,6 +80,12 @@ export type PunchInput = {
 export type PunchOutcome = { ok: true; direction: 'IN' | 'OUT'; day: AttendanceDay | null; session: WorkSession; punchId: string; duplicate?: boolean };
 
 const ACTIVE_STATUSES = ['ACTIVE', 'NOTICE_PERIOD'];
+/** Why someone who isn't an active employee can't punch (web card and tracker). */
+function inactiveMessage(status: string): string {
+  if (status === 'ONBOARDING') return "You're still in onboarding, so you can't punch in yet. You become active on your joining date — if that has passed, ask HR to mark you active (People → Employees).";
+  if (status === 'EXITED') return 'Your employment has ended, so you cannot punch in.';
+  return 'Your employee record is not active. Ask HR to check your status (People → Employees).';
+}
 /** Sources where a person is at the screen and can be asked why they are late. */
 const INTERACTIVE_SOURCES: PunchSource[] = ['WEB', 'MOBILE'];
 
@@ -133,7 +139,7 @@ export class AttendanceService {
   private async punchNow(input: PunchInput): Promise<PunchOutcome> {
     const emp = await this.policies.employee(input.employeeId);
     if (!emp) throw notFound('Employee');
-    if (!ACTIVE_STATUSES.includes(emp.status)) throw new AppError(403, 'EMPLOYEE_INACTIVE', 'Your employee record is not active');
+    if (!ACTIVE_STATUSES.includes(emp.status)) throw new AppError(403, 'EMPLOYEE_INACTIVE', inactiveMessage(emp.status));
     const at = input.at ?? new Date();
     const ctx = getContext();
 
@@ -210,6 +216,10 @@ export class AttendanceService {
     const r = await this.resolve(emp, date, input.source === 'BIOMETRIC' ? { biometricToday: true } : {});
     const decision = evaluatePunch({ source: input.source, direction, audience: r.audience, policy: r.policy, location: toLocationRules(r.location), openSessionSource: open?.source ?? null, geo: input.geo });
     if (!decision.allowed) await reject(decision.code, decision.message, 403, decision.geo);
+    // Web and the installed (mobile) app alike — today() blocks both buttons the same way.
+    if ((input.source === 'WEB' || input.source === 'MOBILE') && direction === 'IN' && webPunchNeedsTracker(r.audience, r.policy.trackerRequired) && !(await this.cross.activeTrackerDevices([emp.id]))) {
+      await reject('TRACKER_NOT_PAIRED', TRACKER_NOT_PAIRED_MESSAGE, 403);
+    }
     const geo = decision.geo;
 
     if (direction === 'IN' && open) await reject('STATE_CONFLICT', 'You are already punched in', 409);
@@ -635,12 +645,16 @@ export class AttendanceService {
     const offDay = isWeeklyOff(date, r.shift) || !!this.policies.holidayName(holidays, date, this.holidayLocation(emp, r));
     const { expectedStart } = shiftWindow(date, r.shift);
     const lateStart = leaveDay?.plannedFirstHalf && leaveDay.fraction < 1 ? secondHalfStart(expectedStart, r.shift) : expectedStart;
-    const webAllowed = webPunchAllowed(r.policy, loc) && ACTIVE_STATUSES.includes(emp.status) && !onLeave;
+    // Punch-in only: an open session can always be punched out here.
+    const noTracker = !open && webPunchNeedsTracker(r.audience, r.policy.trackerRequired) && !(await this.cross.activeTrackerDevices([emp.id]));
+    const webAllowed = webPunchAllowed(r.policy, loc) && ACTIVE_STATUSES.includes(emp.status) && !onLeave && !noTracker;
     const canPunchOut = !!open && (open.source === 'WEB' || open.source === 'DESKTOP' || open.source === 'MOBILE');
     let blockReason: string | null = null;
     if (!webAllowed) {
-      if (onLeave) blockReason = "You're on approved leave today.";
+      if (!ACTIVE_STATUSES.includes(emp.status)) blockReason = inactiveMessage(emp.status);
+      else if (onLeave) blockReason = "You're on approved leave today.";
       else if (r.audience === 'OFFICE' || loc?.punchMode === 'BIOMETRIC_ONLY') blockReason = 'Web punch disabled. Use the fingerprint sensor at the office entrance.';
+      else if (noTracker && webPunchAllowed(r.policy, loc)) blockReason = TRACKER_NOT_PAIRED_MESSAGE;
       else if (r.policy.allowDesktopPunch) blockReason = 'Punch from the desktop tracker.';
       else blockReason = 'Web punch is disabled by HR policy.';
     }
@@ -660,6 +674,7 @@ export class AttendanceService {
       webPunchAllowed: webAllowed,
       canPunchOut,
       blockReason,
+      trackerNotPaired: blockReason === TRACKER_NOT_PAIRED_MESSAGE,
       modeNote: modeNote(r.audience, r.policy, loc),
       modeChip: `${r.audience === 'OFFICE' ? 'Office' : 'Remote / WFH'} · ${r.location?.name ?? '—'}`,
       trackerRequired: r.audience === 'REMOTE' && r.policy.trackerRequired,
@@ -705,14 +720,19 @@ export class AttendanceService {
         )
       : null;
     const away = open ? idleSpans.find((s) => isOpenAway(s) && s.startedAt >= open.startedAt) : undefined;
-    const untracked = trackerDay ? await this.untrackedBreakSec(employeeId, date, idleSpans, lastDay) : 0;
     const breakAt = [away?.startedAt, trackerBreak].filter((d): d is Date => !!d).sort((a, b) => a.getTime() - b.getTime())[0] ?? null;
+    // The clock stands still from breakAt, so break time recorded after it must not be taken off again:
+    // e.g. on break, switched account (the tracker closed that break segment) and signed out — that
+    // segment and the sign-out span both lie after the frozen break start.
+    const beforeFreeze = breakAt ? idleSpans.map((s) => (s.endedAt > breakAt ? { ...s, endedAt: new Date(Math.max(s.startedAt.getTime(), breakAt.getTime())) } : s)) : idleSpans;
+    const untracked = trackerDay ? await this.untrackedBreakSec(employeeId, date, beforeFreeze, lastDay) : 0;
+    const afterFreezeSec = trackerDay && breakAt ? await this.trackerBreakSecAfter(employeeId, date, lastDay, breakAt) : 0;
     const lastBreakEnd = open
       ? idleSpans.filter((s) => s.reason === 'BREAK' && s.endedAt > s.startedAt && s.startedAt >= open.startedAt).reduce<Date | null>((m, s) => (!m || s.endedAt > m ? s.endedAt : m), null)
       : null;
     return {
       workedSecondsClosed: Math.round(closedSec),
-      deductedSeconds: clockDeductedSeconds(trackerDay, idleSpans, untracked),
+      deductedSeconds: Math.max(0, clockDeductedSeconds(trackerDay, idleSpans, untracked) - Math.round(afterFreezeSec)),
       openSessionStart: open?.startedAt.toISOString() ?? null,
       breakSince: breakAt?.toISOString() ?? null,
       serverNow: now.toISOString(),
@@ -723,7 +743,9 @@ export class AttendanceService {
   /** The clock for the desktop tracker (TrackerToday.clock): exactly the numbers today() gives the web. */
   async attendanceClock(employeeId: string): Promise<TrackerAttendanceClock> {
     const now = new Date();
-    const open = await this.openSession(employeeId);
+    let open = await this.openSession(employeeId);
+    // A session forgotten open from an earlier day is closed first, as today() does (else the tracker counts on).
+    if (open) open = await this.closeIfStale(open, now);
     // Same day rule as today(): the open shift's day, else the calendar day.
     const date = open ? keyOf(open.attendanceDate) : istKeyOf(now);
     const sessions = await this.prisma.workSession.findMany({ where: { employeeId, attendanceDate: dateOf(date) } });
@@ -755,6 +777,13 @@ export class AttendanceService {
     return uncoveredMs(breaks, segs.map((s) => ({ start: s.startAt.getTime(), end: s.endAt.getTime() }))) / 1000;
   }
 
+  /** Seconds of tracker break segments lying after `from` (the part of each that does). */
+  private async trackerBreakSecAfter(employeeId: string, date: string, lastDay: string, from: Date): Promise<number> {
+    const segs = await this.cross.segments(employeeId, date, lastDay);
+    const t = from.getTime();
+    return segs.filter((s) => s.kind === 'BREAK').reduce((sum, s) => sum + Math.max(0, s.endAt.getTime() - Math.max(s.startAt.getTime(), t)), 0) / 1000;
+  }
+
   // ── signed out while punched in = on break ("away break") ──────────────────
   private async openAway(employeeId: string) {
     const rows = await this.prisma.attendanceIdleSpan.findMany({ where: { employeeId, clientId: { startsWith: AWAY_PREFIX } }, orderBy: { startedAt: 'desc' }, take: 5 });
@@ -762,8 +791,10 @@ export class AttendanceService {
   }
 
   /**
-   * End a running sign-out break at `at` (clipped to its session's end). Shorter than a minute: dropped.
-   * Does not recompute the day (callers do). Returns the minutes kept, or null when none was running.
+   * End a running sign-out break at `at` (clipped to its session's end). Kept however short: the clock
+   * is exact to the second, so even 20 s away (a quick account switch) must not count as work. Only an
+   * empty one (ended where it started) is dropped. Does not recompute the day (callers do).
+   * Returns the minutes kept, or null when none was running.
    */
   private async closeAway(employeeId: string, at: Date): Promise<number | null> {
     const away = await this.openAway(employeeId);
@@ -771,7 +802,7 @@ export class AttendanceService {
     const session = away.sessionId ? await this.prisma.workSession.findUnique({ where: { id: away.sessionId }, select: { endedAt: true } }) : null;
     let end = at;
     if (session?.endedAt && session.endedAt < end) end = session.endedAt;
-    if (end.getTime() - away.startedAt.getTime() < 60_000) {
+    if (end.getTime() - away.startedAt.getTime() < 1_000) {
       await this.prisma.attendanceIdleSpan.deleteMany({ where: { id: away.id } });
       return 0;
     }
@@ -810,13 +841,25 @@ export class AttendanceService {
     return { ok: true, onBreak: true, breakSince: at.toISOString(), minutes: 0 };
   }
 
-  /** Back (signed in again, or the tracker is working / ended its break): the sign-out break ends now. */
-  async endAwayBreak(employeeId: string, at = new Date(), opts: { minAgeMs?: number } = {}): Promise<AwayBreakResult> {
+  /**
+   * Back (signed in again, or the tracker is working / ended its break): the sign-out break ends now.
+   * `keepIfTrackerBreak` (web sign-in, tracker heartbeat): if they were on a tracker break when they left
+   * (took a break, then signed out / switched account), they are still on that break: it goes on until
+   * they end it in the tracker (its BREAK_END ends this at that exact second), so the clock carries on
+   * from where it stopped, not from the sign-in.
+   */
+  async endAwayBreak(employeeId: string, at = new Date(), opts: { minAgeMs?: number; keepIfTrackerBreak?: boolean } = {}): Promise<AwayBreakResult> {
     const away = await this.openAway(employeeId);
     if (!away) return { ok: true, onBreak: false, breakSince: null, minutes: 0 };
+    const still: AwayBreakResult = { ok: true, onBreak: true, breakSince: away.startedAt.toISOString(), minutes: 0 };
     // A signal from before the sign-out (e.g. an offline tracker event synced late), or one sent while
     // the tracker was still switching to its break, doesn't end it.
-    if (at.getTime() - away.startedAt.getTime() < (opts.minAgeMs ?? 0)) return { ok: true, onBreak: true, breakSince: away.startedAt.toISOString(), minutes: 0 };
+    if (at.getTime() - away.startedAt.getTime() < (opts.minAgeMs ?? 0)) return still;
+    if (opts.keepIfTrackerBreak) {
+      const session = away.sessionId ? await this.prisma.workSession.findUnique({ where: { id: away.sessionId }, select: { startedAt: true, endedAt: true } }) : null;
+      const trackerBreak = session && !session.endedAt ? await this.cross.breakRunningSince(employeeId, session.startedAt) : null;
+      if (trackerBreak && trackerBreak <= away.startedAt) return { ...still, breakSince: trackerBreak.toISOString() };
+    }
     const minutes = (await this.closeAway(employeeId, at)) ?? 0;
     await this.recomputeDay(employeeId, keyOf(away.attendanceDate));
     await this.audit.record({ action: 'attendance.away.ended', entity: 'AttendanceIdleSpan', entityId: away.id, meta: { minutes } });
@@ -1005,17 +1048,24 @@ export class AttendanceService {
     let source: AttendanceTimeline['source'] = 'none';
     if (segs.length) {
       source = 'tracker';
-      const [tasks, sessions, webBreaks] = await Promise.all([
+      const [tasks, sessions, webBreaks, claims] = await Promise.all([
         this.cross.taskMap(segs.map((s) => s.taskId).filter((x): x is string => !!x)),
         this.prisma.workSession.findMany({ where: { employeeId, attendanceDate: dateOf(date) }, orderBy: { startedAt: 'asc' } }),
         this.prisma.attendanceIdleSpan.findMany({ where: { employeeId, attendanceDate: dateOf(date), reason: 'BREAK' } }),
+        this.cross.idleClaims(employeeId, date, date),
       ]);
+      const claimOf = new Map(claims.filter((c) => c.segmentId).map((c) => [c.segmentId!, c.status]));
       segments = segs.map((s) => {
+        // "I was working" on idle time (IDLE_WORK, or the older IDLE + CLAIMED_WORK) is work only once the
+        // claim is approved; until then it counts as idle in the day's totals, so draw it in the idle colour.
+        const claimed = s.kind === 'IDLE_WORK' || (s.kind === 'IDLE' && s.idleResolution === 'CLAIMED_WORK');
+        const claim = claimed ? (claimOf.get(s.id) ?? 'PENDING') : null;
         const kind: TimelineSegment['kind'] =
-          s.kind === 'WORK' || s.kind === 'IDLE_WORK' || (s.kind === 'IDLE' && s.idleResolution === 'CLAIMED_WORK') ? 'active' : s.kind === 'BREAK' || (s.kind === 'IDLE' && s.idleResolution === 'AS_BREAK') ? 'break' : 'idle';
+          s.kind === 'WORK' || claim === 'APPROVED' ? 'active' : s.kind === 'BREAK' || (s.kind === 'IDLE' && s.idleResolution === 'AS_BREAK') ? 'break' : 'idle';
         const name = kind === 'active' ? 'Active' : kind === 'break' ? 'Break' : 'Auto-idle';
         const task = s.taskId ? tasks.get(s.taskId)?.key : null;
-        return { kind, start: s.startAt.toISOString(), end: s.endAt.toISOString(), label: `${name} ${istHm(s.startAt)}–${istHm(s.endAt)}${task ? ` · ${task}` : ''}` };
+        const note = claim === 'APPROVED' ? ' · idle approved as work' : claim === 'REJECTED' ? ' · "I was working" rejected' : claim ? ' · you said you were working · waiting for approval' : '';
+        return { kind, start: s.startAt.toISOString(), end: s.endAt.toISOString(), label: `${name} ${istHm(s.startAt)}–${istHm(s.endAt)}${task ? ` · ${task}` : ''}${note}` };
       });
       // Punched out and back in: the gap counts in the day's Breaks (gap breaks), so draw it as a break too.
       let prev: Date | null = null;

@@ -8,6 +8,7 @@ export function LoginScreen({ s }: { s: ViewState }) {
   const [workspace, setWorkspace] = useState(s.login.workspace);
   const [email, setEmail] = useState(s.login.email);
   const [password, setPassword] = useState('');
+  const [showPw, setShowPw] = useState(false);
   const [serverOpen, setServerOpen] = useState(false);
   const [server, setServer] = useState(s.serverUrl);
   const busy = s.login.busy;
@@ -17,7 +18,10 @@ export function LoginScreen({ s }: { s: ViewState }) {
     e.preventDefault();
     if (!canSubmit) return;
     const r = await run({ type: 'login', workspace: workspace.trim(), email: email.trim(), password }, { silent: true });
-    if (r.ok) setPassword('');
+    if (r.ok) {
+      setPassword('');
+      setShowPw(false);
+    }
   };
 
   const saveServer = async () => {
@@ -52,16 +56,30 @@ export function LoginScreen({ s }: { s: ViewState }) {
       </div>
       <div className="field">
         <label htmlFor="tw-pw">Password</label>
-        <input
-          id="tw-pw"
-          className="input"
-          type="password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          autoComplete="current-password"
-          autoFocus={!!email}
-          aria-invalid={inlineError ? true : undefined}
-        />
+        <div className="tw-pw">
+          <input
+            id="tw-pw"
+            className="input"
+            type={showPw ? 'text' : 'password'}
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            autoComplete="current-password"
+            autoFocus={!!email}
+            spellCheck={false}
+            aria-invalid={inlineError ? true : undefined}
+          />
+          <button
+            type="button"
+            className="tw-pw-toggle"
+            onClick={() => setShowPw((v) => !v)}
+            aria-label={showPw ? 'Hide password' : 'Show password'}
+            aria-pressed={showPw}
+            aria-controls="tw-pw"
+            title={showPw ? 'Hide password' : 'Show password'}
+          >
+            <EyeIcon off={showPw} />
+          </button>
+        </div>
       </div>
       <div className="field">
         <label htmlFor="tw-ws">
@@ -127,6 +145,17 @@ export function LoginScreen({ s }: { s: ViewState }) {
   );
 }
 
+/** Eye (show password) / eye with a slash (hide password). */
+function EyeIcon({ off }: { off: boolean }) {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" />
+      <circle cx="12" cy="12" r="3" />
+      {off && <path d="M4 4l16 16" />}
+    </svg>
+  );
+}
+
 const STATUS_COPY: Partial<Record<ViewState['pair']['status'], string>> = {
   AWAITING_HR: 'Waiting for HR approval · this screen continues on its own once HR approves.',
   APPROVED: 'Approved · finishing pairing…',
@@ -160,6 +189,11 @@ export function PairScreen({ s }: { s: ViewState }) {
       <div className="tw-pair-status" role="status">
         {p.busy && !p.code.some(Boolean) && <span className="tw-muted-12">Requesting a pairing code…</span>}
         {p.status === 'PENDING' && p.expiresIn && <span className="tw-muted-12">Code expires in {p.expiresIn}</span>}
+        {p.status === 'PENDING' && p.code.every(Boolean) && (
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => void run({ type: 'pair.copyCode' })}>
+            Copy code
+          </button>
+        )}
         {STATUS_COPY[p.status] && <span className="tw-note">{STATUS_COPY[p.status]}</span>}
         {p.status === 'EXPIRED' && <span className="field-error">This code has expired.</span>}
         {(p.status === 'REJECTED' || p.status === 'ERROR') && p.error && <span className="field-error">{p.error}</span>}

@@ -4,8 +4,7 @@ import { BOARD_COLUMNS, DONE_WINDOW_DAYS, TASK_STATUS_LABELS, sortBoardCards, ty
 import { PrismaService } from '../../../core/prisma/prisma.service';
 import { AuditService } from '../../../core/audit/audit.service';
 import { NotificationsService } from '../../../core/notifications/notifications.service';
-import { currentTenantId, requireContext } from '../../../core/context/request-context';
-import { hasPerm } from '../../../core/auth/decorators';
+import { currentTenantId } from '../../../core/context/request-context';
 import { AppError, badRequest, conflict, forbidden, notFound } from '../../../core/http/errors';
 import { WorkAccessService } from '../work-access.service';
 import { WorkEvents } from '../work-events.service';
@@ -68,7 +67,10 @@ export class BoardsService {
     ]);
     const taskIds = tasks.map((t) => t.id);
     const [allocated, spent, running] = await Promise.all([
-      this.prisma.boardMember.findMany({ where: { projectId, departmentId } }),
+      // Internal boards have no allocation: the department's people are its members.
+      project.isSystem
+        ? this.prisma.employee.findMany({ where: { departmentId, status: { not: 'EXITED' } }, orderBy: { fullName: 'asc' }, select: { id: true } }).then((r) => r.map((e) => ({ employeeId: e.id })))
+        : this.prisma.boardMember.findMany({ where: { projectId, departmentId } }),
       this.metrics.spentSecondsByTask(taskIds),
       this.timer.running(taskIds, now),
     ]);
@@ -82,9 +84,7 @@ export class BoardsService {
       ...(dept.leadEmployeeId ? [{ employeeId: dept.leadEmployeeId, name: names.get(dept.leadEmployeeId) ?? '—', isLead: true }] : []),
       ...allocated.filter((m) => m.employeeId !== dept.leadEmployeeId).map((m) => ({ employeeId: m.employeeId, name: names.get(m.employeeId) ?? '—', isLead: false })),
     ];
-    const boardPeople = project.isSystem
-      ? new Set((await this.prisma.projectMember.findMany({ where: { projectId }, select: { employeeId: true } })).map((m) => m.employeeId))
-      : new Set(members.map((m) => m.employeeId));
+    const boardPeople = new Set(members.map((m) => m.employeeId));
     const locked = ['ARCHIVED', 'COMPLETED', 'CANCELLED'].includes(project.status);
     const cards = tasks.map((t) =>
       toCard(t, names, rights, v.employeeId, {
@@ -112,7 +112,8 @@ export class BoardsService {
       members,
       serverNow: now.toISOString(),
       viewer: { employeeId: v.employeeId, name: v.name, canManage: rights.canManage },
-      canCreate: hasPerm(requireContext(), 'tasks.manage') && rights.canView && !locked,
+      // Everyone on a board may add a task (to themselves or unassigned); assigning others stays with the lead.
+      canCreate: rights.canView && !locked,
       olderDoneCount,
     };
   }

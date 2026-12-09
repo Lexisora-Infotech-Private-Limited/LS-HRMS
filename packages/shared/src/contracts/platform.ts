@@ -294,9 +294,17 @@ export type AlertDto = {
   createdAt: string;
   when?: string;
 };
-/** GET /notifications?before=<cursor>&limit= — newest first; pass `nextCursor` back as `before` for the next page. */
-export const alertsQuery = z.object({ before: z.string().max(100).optional(), limit: z.coerce.number().int().min(1).max(100).default(50) });
+/** GET /notifications?tab=&before=<cursor>&limit= — newest first; pass `nextCursor` back as `before` for the next page. The server filters by tab, so every tab pages through all of the user's alerts, not just the loaded ones. */
+export const alertsQuery = z.object({
+  tab: z.enum(ALERT_TABS).default('all'),
+  before: z.string().max(100).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+});
 export type AlertPage = { items: AlertDto[]; nextCursor: string | null };
+/** GET /notifications/tab-counts — totals over all of the user's alerts (same numbers as the header badge), one per tab. */
+export type AlertCounts = Record<AlertTab, number>;
+/** The category a tab shows; `all` / `unread` are not category filters. */
+export const ALERT_TAB_CATEGORY: Partial<Record<AlertTab, AlertCategory>> = { approvals: 'approval', reminders: 'reminder', other: 'info' };
 
 // ── Global search (core /search, rendered by the platform header component) ──
 

@@ -18,7 +18,7 @@ type AttendanceLike = {
   attendanceClock(employeeId: string): Promise<TrackerAttendanceClock>;
   workEndToday(employeeId: string): Promise<string | null>;
   startAwayBreak(employeeId: string, from: 'WEB' | 'DESKTOP'): Promise<AwayBreakResult>;
-  endAwayBreak(employeeId: string, at?: Date, opts?: { minAgeMs?: number }): Promise<AwayBreakResult>;
+  endAwayBreak(employeeId: string, at?: Date, opts?: { minAgeMs?: number; keepIfTrackerBreak?: boolean }): Promise<AwayBreakResult>;
 };
 
 /**
@@ -88,7 +88,7 @@ export class TimePort {
   }
 
   /** The tracker is working again / ended its break: a sign-out break ends. */
-  async endAwayBreak(employeeId: string, at?: Date, opts?: { minAgeMs?: number }): Promise<void> {
+  async endAwayBreak(employeeId: string, at?: Date, opts?: { minAgeMs?: number; keepIfTrackerBreak?: boolean }): Promise<void> {
     const svc = this.resolve();
     if (svc?.endAwayBreak) await svc.endAwayBreak(employeeId, at, opts).catch((e) => this.log.warn(`away end: ${(e as Error).message}`));
   }

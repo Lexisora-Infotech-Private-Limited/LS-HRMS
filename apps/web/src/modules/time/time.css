@@ -37,7 +37,7 @@
 .time-grid .hd, .time-grid .rw { display: grid; gap: 6px; padding: 8px; border-bottom: 1px solid var(--color-divider); align-items: center; min-width: 640px; }
 .time-grid .hd { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--color-neutral-600); }
 .time-grid .rw { font-size: 13.5px; font-feature-settings: 'tnum'; }
-.time-grid.att .hd, .time-grid.att .rw { grid-template-columns: 1.2fr 1fr 1fr 1fr 1fr 1fr 1.2fr; }
+.time-grid.att .hd, .time-grid.att .rw { grid-template-columns: 1.2fr 1fr 1fr 1fr 1fr 1fr 1fr 1.2fr; }
 .time-grid.sheet .hd, .time-grid.sheet .rw { grid-template-columns: 2.4fr repeat(7, minmax(54px, 1fr)) 1fr; min-width: 760px; }
 .time-grid.sheet .rw.idle { color: var(--color-neutral-700); font-size: 13px; border-bottom: 0; }
 .time-grid.sheet .rw.tot { font-weight: 600; border-bottom: 0; }
@@ -206,6 +206,15 @@
 .att-tl .time-legend { gap: 8px; }
 .att-tl .time-legend > span { padding: 4px 10px; border-radius: 999px; background: var(--color-neutral-100); border: 1px solid var(--color-neutral-200); }
 .att-tl .time-legend i { width: 10px; height: 10px; border-radius: 50%; }
+.time-legend .time-legend-act { cursor: pointer; user-select: none; transition: background 0.15s, border-color 0.15s, color 0.15s; }
+.time-legend .time-legend-act { position: relative; }
+/* "Active today · 3h 20m" pop-up above the chip (same look as the bar tooltip). */
+.time-legend .time-legend-tip {
+  position: absolute; bottom: calc(100% + 6px); left: 0; z-index: 5; width: max-content; max-width: 260px;
+  padding: 5px 9px; border-radius: var(--radius-md); font-size: 12.5px; line-height: 1.35; font-weight: 600; font-feature-settings: 'tnum';
+  background: var(--color-neutral-900); color: var(--color-neutral-100); box-shadow: var(--shadow-md); pointer-events: none;
+  border: 0;
+}
 .att-tl .time-legend i.a { background: var(--color-accent-500); }
 .att-tl .time-legend i.b { background: #94a3b8; }
 .att-tl .time-legend i.i { background: #ef4444; }
@@ -345,6 +354,7 @@
 }
 .att-band::after { content: ''; position: absolute; right: -24px; bottom: -40px; width: 110px; height: 110px; border-radius: 50%; border: 1.5px solid rgba(255, 255, 255, 0.18); }
 .att-band h3 { margin: 0; font-size: 21px; color: #fff; letter-spacing: -0.01em; }
+.att-band-sub { margin-left: auto; font-size: 12.5px; font-weight: 600; padding: 4px 10px; border-radius: 999px; background: rgba(255, 255, 255, 0.18); border: 1px solid rgba(255, 255, 255, 0.3); position: relative; z-index: 1; }
 .att-band-ic { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; flex: none; background: rgba(255, 255, 255, 0.18); border: 1px solid rgba(255, 255, 255, 0.3); }
 .att-body { flex: 1; display: flex; flex-direction: column; gap: 14px; padding: 16px; }
 /* Month stat tiles: icon left, big number, label */

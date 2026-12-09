@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/lib/auth';
 import { HttpError, post } from '@/lib/api';
+import { handTrackerToMe } from '@/lib/tracker-handover';
 import { PasswordInput } from '@/components/form';
 import { savedWorkspace, useLoginBranding } from '@/lib/login-branding';
 import { LoginFrame } from './AuthShell';
@@ -38,6 +39,8 @@ export function LoginPage() {
     try {
       await login({ workspace: override?.workspace ?? workspace, email: override?.email ?? email, password: override?.password ?? password });
       nav(loc.state?.from ?? '/dashboard', { replace: true });
+      // The desktop tracker on this PC follows this sign-in (asks there first if someone else is signed in).
+      void handTrackerToMe();
     } catch (err) {
       setError((err as Error).message);
     } finally {

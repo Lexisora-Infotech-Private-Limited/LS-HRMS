@@ -14,6 +14,8 @@ import {
   trackerHeartbeatSchema,
   trackerLoginSchema,
   trackerPunchSchema,
+  trackerSwitchSchema,
+  trackerHandoverSchema,
   type DaySummariesQuery,
   type IdleClaimDecideInput,
   type IdleClaimsQuery,
@@ -24,6 +26,8 @@ import {
   type TrackerHeartbeatInput,
   type TrackerLoginInput,
   type TrackerPunchInput,
+  type TrackerSwitchInput,
+  type TrackerHandoverInput,
 } from '@lexisora/shared';
 import { Public, RequirePerm } from '../../core/auth/decorators';
 import { requireContext } from '../../core/context/request-context';
@@ -146,6 +150,22 @@ export class TrackerDeviceController {
   unpair(@Req() req: Request, @Body() body?: { awayBreak?: unknown }) {
     // awayBreak: signed out while punched in → on break until back (the session stays open).
     return this.devices.unpairCurrent(deviceIdOf(req)!, { awayBreak: body?.awayBreak === true });
+  }
+
+  /** "Switch account": another employee takes this paired device over with their own password (no pairing code). */
+  @UseGuards(DeviceOnlyGuard)
+  @Post('device/switch')
+  @HttpCode(200)
+  switchAccount(@Body(new ZodPipe(trackerSwitchSchema)) dto: TrackerSwitchInput, @Req() req: Request) {
+    return this.devices.switchAccount(deviceIdOf(req)!, dto, req.ip);
+  }
+
+  /** The web hand-over: follow whoever signed in on the web on this PC (one-time code, no password). */
+  @UseGuards(DeviceOnlyGuard)
+  @Post('device/handover')
+  @HttpCode(200)
+  handover(@Body(new ZodPipe(trackerHandoverSchema)) dto: TrackerHandoverInput, @Req() req: Request) {
+    return this.devices.handover(deviceIdOf(req)!, dto, req.ip);
   }
 }
 

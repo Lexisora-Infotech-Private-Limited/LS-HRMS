@@ -3,7 +3,7 @@ import type { ViewState } from '@tracker-shared/ipc';
 import { dismissToast, run, useToasts, useViewState } from './bridge';
 import { LoginScreen, PairScreen } from './screens/Auth';
 import { DevPanel } from './screens/DevPanel';
-import { IdleDialog, StartPromptDialog } from './screens/Dialogs';
+import { HandoverDialog, IdleDialog, StartPromptDialog } from './screens/Dialogs';
 import { Home } from './screens/Home';
 
 /** Main window (wireframe "Tracker window", 400×620): title bar, offline banner, the current view and overlays. */
@@ -16,7 +16,8 @@ export function MainApp() {
       {s && s.view === 'home' && !s.online && <OfflineBanner queued={s.queued} />}
       {!s || s.view === 'boot' ? <Boot /> : <View s={s} />}
       {s && s.view === 'home' && s.idle && <IdleDialog key={`${s.idle.cause}-${s.idle.since}`} idle={s.idle} />}
-      {s && s.view === 'home' && !s.idle && s.startPrompt && <StartPromptDialog prompt={s.startPrompt} />}
+      {s && s.view === 'home' && !s.idle && !s.handover && s.startPrompt && <StartPromptDialog prompt={s.startPrompt} />}
+      {s && s.view === 'home' && !s.idle && s.handover && <HandoverDialog h={s.handover} />}
       {s?.isDev && devOpen && <DevPanel s={s} onClose={() => setDevOpen(false)} />}
       <Toasts />
     </div>

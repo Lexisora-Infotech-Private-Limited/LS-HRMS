@@ -377,14 +377,15 @@ export function canMoveTask(input: { canManage: boolean; canView: boolean; assig
 
 /**
  * Who may cancel a card: board managers (department lead, project lead, manager/admin), or the person who
- * raised it while it is still Open (a card added by mistake). The assignee alone cannot: they ask the lead.
- * Standing tasks and already-cancelled cards have nothing to cancel. The drawer's button and the server
- * check both use this, so the button only shows when the click will work.
+ * raised it while it is still Open, or Allotted to themselves and not started (a card added by mistake).
+ * The assignee alone cannot: they ask the lead. Standing tasks and already-cancelled cards have nothing to
+ * cancel. The drawer's button and the server check both use this, so the button only shows when the click will work.
  */
-export function canCancelTask(input: { canManage: boolean; me: string | null; reporterEmployeeId: string | null; status: TaskStatus; isStanding: boolean }): boolean {
+export function canCancelTask(input: { canManage: boolean; me: string | null; reporterEmployeeId: string | null; assigneeEmployeeId?: string | null; status: TaskStatus; isStanding: boolean }): boolean {
   if (input.isStanding || input.status === 'CANCELLED') return false;
   if (input.canManage) return true;
-  return !!input.me && input.reporterEmployeeId === input.me && input.status === 'OPEN';
+  if (!input.me || input.reporterEmployeeId !== input.me) return false;
+  return input.status === 'OPEN' || (input.status === 'ALLOTTED' && input.assigneeEmployeeId === input.me);
 }
 
 // ── Formatting helpers ─────────────────────────────────────────────────────

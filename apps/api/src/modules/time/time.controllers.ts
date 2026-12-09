@@ -151,7 +151,7 @@ export class AttendanceController {
   @RequirePerm('attendance.self')
   awayBreak(@Body(new ZodPipe(awayBreakSchema)) body: AwayBreakInput): Promise<AwayBreakResult> {
     const employeeId = this.org.myEmployeeId();
-    return body.action === 'START' ? this.attendance.startAwayBreak(employeeId, 'WEB') : this.attendance.endAwayBreak(employeeId);
+    return body.action === 'START' ? this.attendance.startAwayBreak(employeeId, 'WEB') : this.attendance.endAwayBreak(employeeId, new Date(), { keepIfTrackerBreak: true });
   }
 
   @Get('me/month')

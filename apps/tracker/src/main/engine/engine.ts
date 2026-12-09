@@ -254,17 +254,28 @@ export class TrackerEngine {
     return out;
   }
 
+  /**
+   * Where the open work segment really ends: `now`, or — while the PC is locked / asleep — the moment it
+   * went away (as punchOut does), so a remote break / task switch never turns locked time into work.
+   */
+  private workEndAt(now: number): number {
+    const st = this.idle.state;
+    return st.phase === 'AWAY' ? Math.min(now, Math.max(this.s.open?.startedAt ?? st.since, st.since)) : now;
+  }
+
   startBreak(now: number): EngineOutput {
     if (this.s.status === 'OUT') throw new EngineError('NOT_PUNCHED_IN', 'Punch in first');
     if (this.s.status === 'BREAK') throw new EngineError('ON_BREAK', 'You are already on a break');
     if (this.idle.prompting) throw new EngineError('IDLE_UNRESOLVED', 'Choose how to count your idle time first');
     const out = emptyOutput();
+    // Started while away (web sign-out / catch-up break on a locked PC): the break covers the away time.
+    const at = this.workEndAt(now);
     this.idle.reset();
-    if (this.s.open) this.push(out, this.seg.close(this.s.open, now));
-    this.s.open = this.seg.open('BREAK', null, now);
+    if (this.s.open) this.push(out, this.seg.close(this.s.open, at));
+    this.s.open = this.seg.open('BREAK', null, at);
     this.s.status = 'BREAK';
-    this.s.breakStartedAt = now;
-    out.events.push(this.ev({ type: 'BREAK_START', at: now, taskId: this.s.activeTaskId }));
+    this.s.breakStartedAt = at;
+    out.events.push(this.ev({ type: 'BREAK_START', at, taskId: this.s.activeTaskId }));
     return out;
   }
 
@@ -299,7 +310,8 @@ export class TrackerEngine {
     if (this.idle.prompting) throw new EngineError('IDLE_UNRESOLVED', 'Choose how to count your idle time first');
     this.s.activeTaskId = taskId;
     if (this.s.status === 'WORKING' && this.s.open) {
-      const { closed, next } = this.seg.split(this.s.open, now, taskId);
+      // While away the old task ends where the PC went away; the away span stays for the come-back prompt.
+      const { closed, next } = this.seg.split(this.s.open, this.workEndAt(now), taskId);
       this.push(out, closed);
       this.s.open = next;
     }

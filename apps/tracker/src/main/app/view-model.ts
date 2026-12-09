@@ -125,6 +125,55 @@ export function attendanceClockSeconds(
   return Math.max(0, c.workedSecondsClosed - c.deductedSeconds + Math.max(0, Math.floor((end - open) / 1000)));
 }
 
+/** This device's view of the session for `deviceClockSeconds` (local ms). */
+export type DeviceClockState = {
+  status: 'OUT' | 'WORKING' | 'BREAK';
+  /** Break + idle seconds in segments the server's numbers don't have yet (queued, or synced after the last refresh). */
+  unsyncedDeductedSec: number;
+  /** Latest end of such a local break segment (it ended here; the server may still say "on break"). */
+  localBreakEndAt: number | null;
+  /** Start of the break running here now. */
+  openBreakAt: number | null;
+  /** The unsynced break / idle segments themselves (local ms); without them all of it is taken to lie inside the break that ended here. */
+  unsyncedSpans?: readonly { from: number; to: number }[];
+};
+
+/**
+ * The web's clock (attendanceClockSeconds) as this device shows it, always while the server has an open
+ * session, so web and tracker show the same number: the server's numbers plus what only this device
+ * knows yet — a break it started or ended (paused / resumed at once), break and idle not synced yet.
+ * Once those sync, the web shows exactly the same.
+ */
+export function deviceClockSeconds(
+  c: { workedSecondsClosed: number; deductedSeconds: number; openSessionStart: string | null; breakSince: string | null },
+  now: number,
+  offsetMs: number,
+  d: DeviceClockState,
+): number | null {
+  if (d.status === 'OUT') return attendanceClockSeconds(c, now, offsetMs);
+  const iso = (localMs: number) => new Date(localMs + offsetMs).toISOString();
+  const serverBreak = c.breakSince ? Date.parse(c.breakSince) : NaN;
+  const unsynced = Math.max(0, d.unsyncedDeductedSec);
+  if (d.status === 'BREAK') {
+    const breakSince = c.breakSince ?? iso(d.openBreakAt ?? now);
+    return attendanceClockSeconds({ ...c, deductedSeconds: c.deductedSeconds + Math.round(unsynced), breakSince }, now, offsetMs);
+  }
+  if (Number.isFinite(serverBreak) && d.localBreakEndAt !== null && d.localBreakEndAt + offsetMs > serverBreak) {
+    // Break ended here; the server still has it running (its numbers stop at its start and leave out
+    // everything after — this break, and a sign-out / account switch in the middle of it). The whole
+    // span from its start to this end is break: resume from the frozen second, not from the server's
+    // older deduction (which would jump ahead by that span until the next refresh).
+    const fromLocal = serverBreak - offsetMs;
+    const toLocal = d.localBreakEndAt;
+    const inside = d.unsyncedSpans
+      ? d.unsyncedSpans.reduce((t, s) => t + Math.max(0, Math.min(s.to, toLocal) - Math.max(s.from, fromLocal)), 0) / 1000
+      : Math.min(unsynced, (toLocal - fromLocal) / 1000);
+    const deducted = c.deductedSeconds + unsynced - inside + (toLocal - fromLocal) / 1000;
+    return attendanceClockSeconds({ ...c, deductedSeconds: Math.round(deducted), breakSince: null }, now, offsetMs);
+  }
+  return attendanceClockSeconds({ ...c, deductedSeconds: c.deductedSeconds + Math.round(unsynced), breakSince: Number.isFinite(serverBreak) ? c.breakSince : null }, now, offsetMs);
+}
+
 /** Server − local clock from a reply's server time and when it was requested / received (half the round trip). */
 export function serverOffsetMs(serverNowIso: string, requestedAt: number, receivedAt: number): number {
   const s = Date.parse(serverNowIso);

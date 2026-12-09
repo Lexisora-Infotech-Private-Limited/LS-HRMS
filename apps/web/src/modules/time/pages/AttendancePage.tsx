@@ -213,11 +213,17 @@ function penaltyRule(s: AttendanceMonthSummary): string {
 function MonthCard({ employeeId, month }: { employeeId: string | null; month: string }) {
   const q = useMonth(employeeId, month);
   const s = q.data?.summary;
+  // The tiles add up every day of the month so far (not today, not this week): say so on the card.
+  const today = istToday();
+  const isCurrent = month === today.slice(0, 7);
+  const monthShort = new Date(`${month}-01T00:00:00Z`).toLocaleDateString('en-IN', { month: 'short', timeZone: 'UTC' });
+  const range = isCurrent ? `1–${Number(today.slice(8, 10))} ${monthShort}` : 'whole month';
   return (
     <section className="att-card c-blue att-month">
       <header className="att-band">
         <span className="att-band-ic" aria-hidden="true"><Icon name="calendar" size={18} /></span>
-        <h3>{month === istToday().slice(0, 7) ? 'This month' : monthLabel(month)}</h3>
+        <h3>{isCurrent ? 'This month' : monthLabel(month)}</h3>
+        <span className="att-band-sub" title="These figures add up every day of the month, not just today">Totals · {range}</span>
       </header>
       <div className="att-body">
       {!s ? (
@@ -225,7 +231,7 @@ function MonthCard({ employeeId, month }: { employeeId: string | null; month: st
       ) : (
         <>
           <div className="att-stats">
-            <div className="att-stat s-present">
+            <div className="att-stat s-present" title="Days present this month (a half day counts 0.5)">
               <span className="att-stat-ic" aria-hidden="true"><Icon name="checkCircle" size={16} /></span>
               <div className="n">{s.presentDays}</div>
               <div className="l">Present days</div>
@@ -258,12 +264,12 @@ function MonthCard({ employeeId, month }: { employeeId: string | null; month: st
                 </div>
               )}
             </div>
-            <div className="att-stat s-active">
+            <div className="att-stat s-active" title="Worked time added up over every day this month (see the Worked column below)">
               <span className="att-stat-ic" aria-hidden="true"><Icon name="clock" size={16} /></span>
               <div className="n">{dur(s.activeMinutes)}</div>
               <div className="l">Active hours</div>
             </div>
-            <div className="att-stat s-idle">
+            <div className="att-stat s-idle" title="Idle time added up over every day this month">
               <span className="att-stat-ic" aria-hidden="true"><Icon name="hourglass" size={16} /></span>
               <div className="n">{dur(s.idleMinutes)}</div>
               <div className="l">Idle (auto)</div>
@@ -352,6 +358,10 @@ export function TimelineStrip({ tl, live }: { tl: AttendanceTimeline; live?: Pen
   };
   const tip = hover ? parts[hover.i]?.label : null;
   const has = (k: StripPart['kind']) => parts.some((p) => p.kind === k);
+  // Hover (or tap, on touch screens) "Active" in the legend: the day's active time, as drawn in blue.
+  const [showActive, setShowActive] = useState(false);
+  const activeMin = Math.round(parts.filter((p) => p.kind === 'active').reduce((m, p) => m + (p.end - p.start), 0) / 60_000);
+  const activeText = `${tl.date === istToday() ? 'Active today' : 'Active'} · ${dur(activeMin)}`;
   return (
     <>
       <div className="time-strip" onMouseLeave={() => setHover(null)}>
@@ -379,7 +389,27 @@ export function TimelineStrip({ tl, live }: { tl: AttendanceTimeline; live?: Pen
         ))}
       </div>
       <div className="time-legend">
-        <span><i className="a" />Active</span>
+        {/* The chip always reads "Active"; the day's active time shows only in a pop-up while hovered / focused / tapped. */}
+        <span
+          className="time-legend-act"
+          role="button"
+          tabIndex={0}
+          aria-label={activeText}
+          aria-describedby={showActive ? 'time-legend-act-tip' : undefined}
+          onMouseEnter={() => setShowActive(true)}
+          onMouseLeave={() => setShowActive(false)}
+          onFocus={() => setShowActive(true)}
+          onBlur={() => setShowActive(false)}
+          onClick={() => setShowActive(true)}
+        >
+          <i className="a" />
+          Active
+          {showActive && (
+            <span id="time-legend-act-tip" className="time-legend-tip" role="tooltip">
+              {activeText}
+            </span>
+          )}
+        </span>
         <span><i className="b" />Break</span>
         <span><i className="i" />Idle (no input &gt; {tl.idleThresholdMinutes} min)</span>
         {has('late') && <span><i className="l" />{regionText('Not punched in (late)')}</span>}
@@ -456,7 +486,7 @@ function DaysTable({
         <ErrorBlock error={q.error} retry={() => void q.refetch()} />
       ) : (
         <div className="time-grid att">
-          <div className="hd"><span>Date</span><span>In</span><span>Out</span><span>Source</span><span>Breaks</span><span>Idle</span><span>Status</span></div>
+          <div className="hd"><span>Date</span><span>In</span><span>Out</span><span>Worked</span><span>Source</span><span>Breaks</span><span>Idle</span><span>Status</span></div>
           {rows.length === 0 && (
             <div className="empty">
               <Icon name="calendar" size={22} />
@@ -479,6 +509,7 @@ function DaysTable({
                 <span className="att-time out" title={r.openSince ? `Punched in at ${r.openSince} and never punched out` : undefined}>
                   {r.status === 'MISSED_PUNCH' && r.openSince ? <span className="time-late-note">No punch-out</span> : r.out ? <><Icon name="logout" size={13} />{r.out}</> : '—'}
                 </span>
+                <span title="Worked = time punched in − breaks − idle">{r.workedMinutes ? dur(r.workedMinutes) : '—'}</span>
                 <span>{r.source ? <span className="att-src">{r.source}</span> : '—'}</span>
                 <span>{r.breakMinutes ? dur(r.breakMinutes) : '—'}</span>
                 <span>{r.idleMinutes ? dur(r.idleMinutes) : '—'}</span>

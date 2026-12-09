@@ -1,6 +1,6 @@
-import { useEffect, useState, type ReactNode } from 'react';
-import type { IdleDialogView, StartPromptView } from '@tracker-shared/ipc';
-import { run } from '../bridge';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import type { IdleDialogView, StartPromptView, ViewState } from '@tracker-shared/ipc';
+import { CONFIRM_CODES, run } from '../bridge';
 
 /** Modal over the window below the title bar (wireframe: inset 34px 0 0 0, neutral-900 45 %). */
 function Overlay({ children, labelledBy, onEscape }: { children: ReactNode; labelledBy: string; onEscape?: () => void }) {
@@ -149,6 +149,154 @@ export function ConfirmDialog(props: {
           {props.confirmLabel}
         </button>
       </div>
+    </Overlay>
+  );
+}
+
+/** Someone else signed in on the web portal on this PC: switch the tracker to them? (lexisora-tracker://handover) */
+export function HandoverDialog({ h }: { h: NonNullable<ViewState['handover']> }) {
+  const answer = (accept: boolean) => void run({ type: 'handover.answer', accept }, { silent: true });
+  const consequence = !h.punchedIn
+    ? `${h.current} will be signed out of this tracker.`
+    : h.monitorOnly
+      ? `${h.current} is punched in with biometric. Tracking stops for them on this PC and they will be signed out of this tracker.`
+      : `${h.current} is punched in. They will be signed out of this tracker and put on break; their time so far is saved first.`;
+  return (
+    <Overlay labelledBy="tw-handover-title" onEscape={h.busy ? undefined : () => answer(false)}>
+      <div className="dialog-title" id="tw-handover-title">
+        {h.punchedIn ? `${h.current} is still working on this tracker` : 'Someone is already signed in'}
+      </div>
+      <div className="dialog-body">
+        <b>{h.next}</b> signed in on the web portal on this PC, but the tracker is signed in as <b>{h.current}</b>. Do you want to switch the tracker to{' '}
+        <b>{h.next}</b>? {consequence}
+      </div>
+      {h.error && (
+        <div className="field-error" role="alert">
+          {h.error}
+        </div>
+      )}
+      <div className="dialog-actions">
+        {/* Cancel has the focus: this dialog pops up on its own (a link), so Enter must never switch the account. */}
+        <button type="button" className="btn btn-secondary" autoFocus disabled={h.busy} onClick={() => answer(false)}>
+          Cancel
+        </button>
+        <button type="button" className="btn btn-primary" disabled={h.busy} onClick={() => answer(true)}>
+          {h.busy ? 'Switching…' : 'OK, switch account'}
+        </button>
+      </div>
+    </Overlay>
+  );
+}
+
+type SwitchConfirm ={ current: string; next: string; punchedIn: boolean; monitorOnly: boolean };
+
+/**
+ * "Switch account" (a shared or borrowed PC): sign in with another account on this paired tracker.
+ * Step 1 checks the email + password; step 2 warns who is signed in now and asks to switch.
+ * No pairing code: this PC is already a paired company device.
+ */
+export function SwitchAccountDialog({ current, onClose }: { current: string; onClose: () => void }) {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [workspace, setWorkspace] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState<SwitchConfirm | null>(null);
+  const cmd = { type: 'account.switch' as const, workspace: workspace.trim(), email: email.trim(), password };
+
+  const check = async (e: FormEvent) => {
+    e.preventDefault();
+    if (busy || !email.trim() || !password) return;
+    setBusy(true);
+    setError(null);
+    const r = await run(cmd, { silent: true });
+    setBusy(false);
+    if (r.ok) return onClose();
+    if (r.code === CONFIRM_CODES.switchAccount) setConfirm(r.meta as SwitchConfirm);
+    else setError(r.error);
+  };
+
+  const doSwitch = async () => {
+    setBusy(true);
+    setError(null);
+    const r = await run({ ...cmd, confirmed: true }, { silent: true });
+    setBusy(false);
+    if (r.ok) return onClose();
+    setConfirm(null);
+    setError(r.error);
+  };
+
+  if (confirm) {
+    const consequence = !confirm.punchedIn
+      ? `${confirm.current} will be signed out of this tracker.`
+      : confirm.monitorOnly
+        ? `${confirm.current} is punched in with biometric. Tracking stops for them on this PC and they will be signed out of this tracker.`
+        : `${confirm.current} is punched in. They will be signed out of this tracker and put on break; their time so far is saved first.`;
+    return (
+      <Overlay labelledBy="tw-switch-title" onEscape={busy ? undefined : () => setConfirm(null)}>
+        <div className="dialog-title" id="tw-switch-title">
+          Someone is already signed in
+        </div>
+        <div className="dialog-body">
+          <b>{confirm.current}</b> is already signed in on this tracker. Do you want to switch to <b>{confirm.next}</b>? {consequence}
+        </div>
+        <div className="dialog-actions">
+          <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setConfirm(null)}>
+            Cancel
+          </button>
+          <button type="button" className="btn btn-primary" autoFocus disabled={busy} onClick={() => void doSwitch()}>
+            {busy ? 'Switching…' : 'OK, switch account'}
+          </button>
+        </div>
+      </Overlay>
+    );
+  }
+
+  return (
+    <Overlay labelledBy="tw-switch-title" onEscape={busy ? undefined : onClose}>
+      <form className="tw-stack" onSubmit={check} noValidate>
+        <div className="dialog-title" id="tw-switch-title">
+          Switch account
+        </div>
+        <div className="dialog-body">
+          Signed in now: <b>{current}</b>. Sign in with your own HRMS account to use this tracker. No pairing code is needed on this PC.
+        </div>
+        <div className="field">
+          <label htmlFor="tw-sw-email">Official email</label>
+          <input id="tw-sw-email" className="input" type="email" value={email} autoFocus spellCheck={false} autoComplete="off" onChange={(e) => setEmail(e.target.value)} />
+        </div>
+        <div className="field">
+          <label htmlFor="tw-sw-pw">Password</label>
+          <input
+            id="tw-sw-pw"
+            className="input"
+            type="password"
+            value={password}
+            autoComplete="off"
+            aria-invalid={error ? true : undefined}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="tw-sw-ws">
+            Workspace <span className="tw-muted-11">(optional)</span>
+          </label>
+          <input id="tw-sw-ws" className="input" value={workspace} spellCheck={false} placeholder="yourcompany.hrms.app" onChange={(e) => setWorkspace(e.target.value)} />
+        </div>
+        {error && (
+          <div className="field-error" role="alert">
+            {error}
+          </div>
+        )}
+        <div className="dialog-actions">
+          <button type="button" className="btn btn-secondary" disabled={busy} onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" className="btn btn-primary" disabled={busy || !email.trim() || !password}>
+            {busy ? 'Checking…' : 'Continue'}
+          </button>
+        </div>
+      </form>
     </Overlay>
   );
 }

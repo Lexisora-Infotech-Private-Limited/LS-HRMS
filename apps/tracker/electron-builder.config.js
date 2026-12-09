@@ -23,6 +23,8 @@ const config = {
   asar: true,
   npmRebuild: false,
   extraMetadata: { main: 'out/main/index.js' },
+  // lexisora-tracker://handover?t=… — the web portal on this PC hands the tracker to whoever signed in there.
+  protocols: [{ name: 'Lexisora Tracker', schemes: ['lexisora-tracker'] }],
   // Hardening (spec T7): no ELECTRON_RUN_AS_NODE / NODE_OPTIONS / --inspect, asar integrity, load only from app.asar.
   electronFuses: {
     runAsNode: false,

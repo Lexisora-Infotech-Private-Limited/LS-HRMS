@@ -23,7 +23,7 @@ export class TasksController {
   constructor(private readonly svc: TasksService) {}
 
   @Post()
-  @RequirePerm('tasks.manage')
+  @RequirePerm('tasks.board', 'tasks.manage')
   create(@Body(new ZodPipe(taskCreateInput)) body: TaskCreateInput) {
     return this.svc.create(body);
   }
