@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { formatDate, formatINR, formatMonthYear, zonedDateKey, type ExpenseCategory, type ExpensePolicy, type ExpenseRow, type ExpenseStatus } from '@lexisora/shared';
-import { useCan } from '@/lib/auth';
+import { useCan, useIsEmployee } from '@/lib/auth';
 import { useAction } from '@/lib/query';
 import { fileUrl } from '@/lib/api';
 import { FormModal } from '@/components/form';
@@ -56,7 +56,7 @@ export default function ExpensesPage() {
 }
 
 function Mine() {
-  const q = useQuery({ queryKey: expenseKeys.mine, queryFn: expenseApi.mine });
+  const q = useQuery({ queryKey: expenseKeys.mine, queryFn: expenseApi.mine, enabled: useIsEmployee() });
   const [cancelling, setCancelling] = useState<ExpenseRow | null>(null);
   const [open, setOpen] = useState<ExpenseRow | null>(null);
   const cancel = useAction((id: string) => expenseApi.cancel(id), { success: 'Claim cancelled', invalidate: [expenseKeys.all], onSuccess: () => setCancelling(null) });

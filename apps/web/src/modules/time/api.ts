@@ -28,6 +28,7 @@ import type {
   TimesheetWeek,
 } from '@lexisora/shared';
 import { get } from '@/lib/api';
+import { useIsEmployee } from '@/lib/auth';
 
 /** Query keys (all under 'time' so a single invalidate refreshes the domain). */
 export const tk = {
@@ -77,27 +78,35 @@ export const useToday = (enabled = true) =>
     refetchOnWindowFocus: true,
   });
 
-export const useMonth = (employeeId: string | null, month: string) =>
-  useQuery({
+export const useMonth = (employeeId: string | null, month: string) => {
+  const isEmp = useIsEmployee();
+  return useQuery({
     queryKey: tk.month(employeeId ?? 'me', month),
     queryFn: () => get<AttendanceMonth>(employeeId ? `/attendance/employees/${employeeId}/month` : '/attendance/me/month', { month }),
+    enabled: !!employeeId || isEmp,
   });
+};
 
 /** `live`: refetch every minute (today's strip keeps growing while someone is punched in). */
-export const useTimeline = (employeeId: string | null, date: string, live = false) =>
-  useQuery({
+export const useTimeline = (employeeId: string | null, date: string, live = false) => {
+  const isEmp = useIsEmployee();
+  return useQuery({
     queryKey: tk.timeline(employeeId ?? 'me', date),
     queryFn: () => get<AttendanceTimeline>(employeeId ? `/attendance/employees/${employeeId}/timeline` : '/attendance/me/timeline', { date }),
     refetchInterval: live ? 60_000 : false,
+    enabled: !!employeeId || isEmp,
   });
+};
 
-export const useMyIdCheck = () => useQuery({ queryKey: tk.idMine, queryFn: () => get<MyIdCheckCard>('/attendance/me/id-check') });
+export const useMyIdCheck = () => useQuery({ queryKey: tk.idMine, queryFn: () => get<MyIdCheckCard>('/attendance/me/id-check'), enabled: useIsEmployee() });
 export const useTeam = (date: string, enabled: boolean) => useQuery({ queryKey: tk.team(date), queryFn: () => get<TeamToday>('/attendance/team', { date }), enabled });
-export const useMyRegs = () => useQuery({ queryKey: tk.regsMine, queryFn: () => get<RegularizationRow[]>('/regularizations/mine') });
+export const useMyRegs = () => useQuery({ queryKey: tk.regsMine, queryFn: () => get<RegularizationRow[]>('/regularizations/mine'), enabled: useIsEmployee() });
 export const useRegs = (status: string, enabled = true) => useQuery({ queryKey: tk.regs(status), queryFn: () => get<RegularizationRow[]>('/regularizations', { status }), enabled });
 
-export const useWeek = (weekStart: string | null) =>
-  useQuery({ queryKey: tk.week(weekStart ?? 'default'), queryFn: () => get<TimesheetWeek>('/timesheets/me/week', weekStart ? { weekStart } : undefined) });
+export const useWeek = (weekStart: string | null) => {
+  const isEmp = useIsEmployee();
+  return useQuery({ queryKey: tk.week(weekStart ?? 'default'), queryFn: () => get<TimesheetWeek>('/timesheets/me/week', weekStart ? { weekStart } : undefined), enabled: isEmp });
+};
 export const useTsOptions = () => useQuery({ queryKey: tk.options, queryFn: () => get<TimesheetOptions>('/timesheets/options'), staleTime: 60_000 });
 
 export const useApprovals = (level: number, status: string, enabled = true) =>

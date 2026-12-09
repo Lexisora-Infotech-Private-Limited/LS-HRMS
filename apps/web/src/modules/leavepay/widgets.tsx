@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import type { LeaveBalanceView } from '@lexisora/shared';
-import { useCan } from '@/lib/auth';
+import { useCan, useIsEmployee } from '@/lib/auth';
 import { Icon, IconTile, type IconName } from '@/components/icons';
 import { fmtDays, lpApi, lpKeys } from './api';
 
@@ -13,7 +13,8 @@ import { fmtDays, lpApi, lpKeys } from './api';
 
 export function useLeaveBalances() {
   const can = useCan();
-  return useQuery<LeaveBalanceView[]>({ queryKey: lpKeys.balances, queryFn: lpApi.balances, enabled: can('leave.self') });
+  const isEmp = useIsEmployee();
+  return useQuery<LeaveBalanceView[]>({ queryKey: lpKeys.balances, queryFn: lpApi.balances, enabled: can('leave.self') && isEmp });
 }
 
 export function LeaveBalanceCard() {
@@ -79,8 +80,9 @@ const HIST_STYLE: Record<string, { cls: string; icon: IconName }> = {
 
 export function LeaveHistoryList({ limit = 4, heading = true }: { limit?: number; heading?: boolean }) {
   const can = useCan();
+  const isEmp = useIsEmployee();
   const nav = useNavigate();
-  const { data } = useQuery({ queryKey: [...lpKeys.myRequests, 'widget'], queryFn: () => lpApi.myRequests({ pageSize: limit }), enabled: can('leave.self') });
+  const { data } = useQuery({ queryKey: [...lpKeys.myRequests, 'widget'], queryFn: () => lpApi.myRequests({ pageSize: limit }), enabled: can('leave.self') && isEmp });
   const rows = data?.items ?? [];
   return (
     <section className="db-card">

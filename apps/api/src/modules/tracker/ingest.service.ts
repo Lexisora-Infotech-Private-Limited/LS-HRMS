@@ -693,6 +693,18 @@ export class IngestService {
     return due.length;
   }
 
+  /** Remove specific screenshots now (file + thumbnail deleted, row kept and marked purged). Returns how many were removed. */
+  async purgeScreenshotIds(ids: string[], now = new Date()): Promise<number> {
+    if (!ids.length) return 0;
+    const rows = await this.prisma.screenshot.findMany({ where: { id: { in: ids }, purgedAt: null } });
+    for (const s of rows) {
+      await this.storage.remove(s.fileId).catch(() => undefined);
+      if (s.thumbFileId) await this.storage.remove(s.thumbFileId).catch(() => undefined);
+      await this.prisma.screenshot.update({ where: { id: s.id }, data: { purgedAt: now, thumbFileId: null } });
+    }
+    return rows.length;
+  }
+
   /** Nightly: SCREENSHOT_MISSING when ≥ 3 expected shots are missing for the day. */
   async screenshotMissingCheck(dateKey: string) {
     const rows = await this.prisma.trackerDaySummary.findMany({ where: { workDate: dbDate(dateKey), workedSec: { gt: 0 } } });

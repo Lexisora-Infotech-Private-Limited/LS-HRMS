@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Param, Patch, Post, Query, Req, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query, Req, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Request } from 'express';
 import { memoryStorage } from 'multer';
@@ -9,6 +9,7 @@ import {
   idleClaimsQuery,
   pairStartSchema,
   screenshotIntervalUpdateSchema,
+  screenshotsDeleteSchema,
   screenshotsQuery,
   trackerBatchSchema,
   trackerHeartbeatSchema,
@@ -21,6 +22,7 @@ import {
   type IdleClaimsQuery,
   type PairStartInput,
   type ScreenshotIntervalUpdateInput,
+  type ScreenshotsDeleteInput,
   type ScreenshotsQuery,
   type TrackerBatch,
   type TrackerHeartbeatInput,
@@ -193,6 +195,19 @@ export class TrackerReviewController {
   @Get('screenshots')
   screenshots(@Query(new ZodPipe(screenshotsQuery)) q: ScreenshotsQuery) {
     return this.review.listScreenshots(q);
+  }
+
+  // Delete is enforced to Admin/CEO + HR inside ReviewService (RM/lead can view but not delete).
+  @Delete('screenshots/:id')
+  @HttpCode(200)
+  deleteScreenshot(@Param('id') id: string) {
+    return this.review.deleteScreenshot(id);
+  }
+
+  @Post('screenshots/delete')
+  @HttpCode(200)
+  deleteScreenshots(@Body(new ZodPipe(screenshotsDeleteSchema)) dto: ScreenshotsDeleteInput) {
+    return this.review.deleteScreenshots(dto.ids);
   }
 
   @Get('employees/:id/screenshot-interval')

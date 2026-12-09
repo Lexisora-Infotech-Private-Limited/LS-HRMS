@@ -534,6 +534,12 @@ export const screenshotsQuery = z.object({
 });
 export type ScreenshotsQuery = z.infer<typeof screenshotsQuery>;
 
+/** Delete specific screenshots (Admin/CEO + HR only). Operates on the exact ids shown. */
+export const screenshotsDeleteSchema = z.object({
+  ids: z.array(z.string().min(1)).min(1).max(500),
+});
+export type ScreenshotsDeleteInput = z.infer<typeof screenshotsDeleteSchema>;
+
 export const screenshotIntervalUpdateSchema = z.object({
   // null clears the override and falls back to the tenant's AttendancePolicy default.
   minutes: z.number().int().min(1).max(60).nullable(),

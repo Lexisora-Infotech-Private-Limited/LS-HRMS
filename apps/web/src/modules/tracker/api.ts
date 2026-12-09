@@ -15,7 +15,7 @@ import type {
   ScreenshotRow,
   ScreenshotsQuery,
 } from '@lexisora/shared';
-import { get, patch, post } from '@/lib/api';
+import { del, get, patch, post } from '@/lib/api';
 
 /** GET /tracker/releases/:platform/latest — the published installer for that platform (deploy\publish-tracker.ps1 -Platform ...). */
 export type TrackerRelease = {
@@ -47,6 +47,8 @@ export const trackerApi = {
   decideClaim: (id: string, input: IdleClaimDecideInput) => post<IdleClaimRow>(`/tracker/idle-claims/${id}/decide`, input),
   screenshots: (q: Partial<ScreenshotsQuery>) =>
     get<{ items: ScreenshotRow[]; total: number; intervalMin: number | null }>('/tracker/screenshots', q as Record<string, unknown>),
+  deleteScreenshot: (id: string) => del<{ ok: true }>(`/tracker/screenshots/${id}`),
+  deleteScreenshots: (ids: string[]) => post<{ ok: true; count: number }>('/tracker/screenshots/delete', { ids }),
   daySummaries: (q: { employeeId?: string; from: string; to: string }) => get<DaySummaryRow[]>('/tracker/day-summaries', q),
   integrity: (employeeId: string, week?: string) => get<IntegrityEventRow[]>('/tracker/integrity', { employeeId, week }),
   acknowledge: (id: string, comment?: string) => post<{ ok: true }>(`/tracker/integrity/${id}/ack`, { comment }),

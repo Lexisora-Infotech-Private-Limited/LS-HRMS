@@ -13,7 +13,7 @@ import {
   type WorkingTimeDto,
   type WorkingTimeSettings,
 } from '@lexisora/shared';
-import { useCan } from '@/lib/auth';
+import { useCan, useIsEmployee } from '@/lib/auth';
 import { get, post, put } from '@/lib/api';
 import { useAction } from '@/lib/query';
 import { FormModal } from '@/components/form';
@@ -89,8 +89,10 @@ function otColumns(team: boolean, onOpen: (r: OvertimeRow) => void): Column<Over
 }
 
 function MyOvertime() {
-  const q = useQuery({ queryKey: wk.mine, queryFn: () => get<OvertimeListDto>('/workforce/overtime/mine') });
+  const isEmp = useIsEmployee();
+  const q = useQuery({ queryKey: wk.mine, queryFn: () => get<OvertimeListDto>('/workforce/overtime/mine'), enabled: isEmp });
   const [open, setOpen] = useState<OvertimeRow | null>(null);
+  if (!isEmp) return <div className="note">This account has no employee profile, so there is no personal overtime to show. Use “Overtime to approve” to review your team’s overtime.</div>;
   if (q.isLoading) return <Loading />;
   if (q.error || !q.data) return <ErrorBlock error={q.error} retry={() => void q.refetch()} />;
   const d = q.data;

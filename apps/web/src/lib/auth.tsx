@@ -161,3 +161,12 @@ export function useMe(): SessionUser {
 export function useCan() {
   return useAuth().can;
 }
+
+/**
+ * True when the signed-in account is linked to an employee record. Self-service calls
+ * (`/…/me/…`, `/…/mine`) need one; a pure Admin / CEO login without an employee profile
+ * must not fire them, or the API answers 400 NO_EMPLOYEE. Guard such queries with this.
+ */
+export function useIsEmployee(): boolean {
+  return !!useAuth().user?.employeeId;
+}
