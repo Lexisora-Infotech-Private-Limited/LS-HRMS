@@ -3,7 +3,9 @@ import { useQuery } from '@tanstack/react-query';
 import { formatTime, type IdleClaimRow } from '@lexisora/shared';
 import { fileUrl } from '@/lib/api';
 import { useAction } from '@/lib/query';
-import { Empty, ErrorBlock, Loading, Pills, StatusTag } from '@/components/ui';
+import { useCan } from '@/lib/auth';
+import { Icon } from '@/components/icons';
+import { ConfirmDialog, Empty, ErrorBlock, Loading, Pills, StatusTag } from '@/components/ui';
 import { trackerApi, trackerKeys } from './api';
 import './tracker.css';
 
@@ -42,6 +44,39 @@ export function ScreenshotGrid({ employeeId, week, limit = 200 }: { employeeId: 
     .filter((s) => !idleOnly || s.inIdle)
     .slice(0, limit);
 
+  // Deleting monitoring screenshots is limited to Admin/CEO and HR (employees.manage).
+  const canDelete = useCan()('employees.manage');
+  const [confirm, setConfirm] = useState<{ kind: 'one'; id: string } | { kind: 'all' } | { kind: 'selected' } | null>(null);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const shownIds = shown.map((s) => s.id);
+  const pickedCount = shownIds.filter((id) => selected.has(id)).length; // selected among currently shown
+  const allShownPicked = shown.length > 0 && pickedCount === shown.length;
+  const togglePick = (id: string) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  const exitSelect = () => {
+    setSelectMode(false);
+    setSelected(new Set());
+  };
+  const delOne = useAction((id: string) => trackerApi.deleteScreenshot(id), {
+    success: 'Screenshot deleted',
+    invalidate: [trackerKeys.screenshots],
+    onSuccess: () => setConfirm(null),
+  });
+  const delAll = useAction((ids: string[]) => trackerApi.deleteScreenshots(ids), {
+    success: (r) => `${r.count} screenshot${r.count === 1 ? '' : 's'} deleted`,
+    invalidate: [trackerKeys.screenshots],
+    onSuccess: () => {
+      setConfirm(null);
+      exitSelect();
+    },
+  });
+
   return (
     <div className="stack">
       <div style={{ fontSize: 11, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--color-neutral-600)' }}>
@@ -65,6 +100,43 @@ export function ScreenshotGrid({ employeeId, week, limit = 200 }: { employeeId: 
           <label className="row" style={{ fontSize: 12.5, gap: 6 }}>
             <input type="checkbox" checked={idleOnly} onChange={(e) => setIdleOnly(e.target.checked)} /> Only during idle
           </label>
+          {canDelete && shown.length > 0 && !selectMode && (
+            <>
+              <button className="btn btn-secondary btn-sm" onClick={() => setSelectMode(true)}>
+                <Icon name="check" size={14} /> Select
+              </button>
+              <button className="btn btn-danger btn-sm" onClick={() => setConfirm({ kind: 'all' })}>
+                <Icon name="trash" size={14} /> Delete all shown ({shown.length})
+              </button>
+            </>
+          )}
+          {canDelete && selectMode && (
+            <>
+              <button
+                className="btn btn-secondary btn-sm"
+                onClick={() =>
+                  setSelected((prev) => {
+                    const next = new Set(prev);
+                    if (allShownPicked) shownIds.forEach((id) => next.delete(id));
+                    else shownIds.forEach((id) => next.add(id));
+                    return next;
+                  })
+                }
+              >
+                {allShownPicked ? 'Clear all' : 'Select all shown'}
+              </button>
+              <button
+                className="btn btn-danger btn-sm"
+                disabled={pickedCount === 0}
+                onClick={() => setConfirm({ kind: 'selected' })}
+              >
+                <Icon name="trash" size={14} /> Delete selected ({pickedCount})
+              </button>
+              <button className="btn btn-ghost btn-sm" onClick={exitSelect}>
+                Cancel
+              </button>
+            </>
+          )}
         </div>
       </div>
       {q.isLoading ? (
@@ -76,10 +148,34 @@ export function ScreenshotGrid({ employeeId, week, limit = 200 }: { employeeId: 
       ) : (
         <div className="trk-shots">
           {shown.map((s) => (
-            <div key={s.id} className={`trk-shot${s.inIdle ? ' idle' : ''}`}>
-              <a href={fileUrl(s.fileId)} target="_blank" rel="noreferrer" title={s.blurred ? 'Blurred by policy' : 'Open full size'}>
-                <img src={fileUrl(s.thumbFileId ?? s.fileId)} alt={`Screenshot ${formatTime(s.capturedAt)}`} loading="lazy" />
-              </a>
+            <div key={s.id} className={`trk-shot${s.inIdle ? ' idle' : ''}${selectMode && selected.has(s.id) ? ' picked' : ''}`}>
+              <div className="trk-shot-thumb">
+                {selectMode ? (
+                  <button
+                    type="button"
+                    className="trk-shot-pick"
+                    aria-pressed={selected.has(s.id)}
+                    title={selected.has(s.id) ? 'Deselect' : 'Select screenshot'}
+                    onClick={() => togglePick(s.id)}
+                  >
+                    <img src={fileUrl(s.thumbFileId ?? s.fileId)} alt={`Screenshot ${formatTime(s.capturedAt)}`} loading="lazy" />
+                    <span className={`trk-shot-check${selected.has(s.id) ? ' on' : ''}`} aria-hidden>
+                      {selected.has(s.id) ? <Icon name="check" size={14} /> : null}
+                    </span>
+                  </button>
+                ) : (
+                  <>
+                    <a href={fileUrl(s.fileId)} target="_blank" rel="noreferrer" title={s.blurred ? 'Blurred by policy' : 'Open full size'}>
+                      <img src={fileUrl(s.thumbFileId ?? s.fileId)} alt={`Screenshot ${formatTime(s.capturedAt)}`} loading="lazy" />
+                    </a>
+                    {canDelete && (
+                      <button type="button" className="trk-shot-del" title="Delete screenshot" aria-label="Delete screenshot" onClick={() => setConfirm({ kind: 'one', id: s.id })}>
+                        <Icon name="trash" size={14} />
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
               <span>
                 {formatTime(s.capturedAt)} · {s.task?.key ?? 'No task'}
                 {s.blurred ? ' · blurred' : ''}
@@ -93,6 +189,33 @@ export function ScreenshotGrid({ employeeId, week, limit = 200 }: { employeeId: 
         <div className="faint" style={{ fontSize: 12 }}>
           Showing {shown.length} of {q.data.total}. Pick a day to see all.
         </div>
+      )}
+      {confirm && (
+        <ConfirmDialog
+          title={
+            confirm.kind === 'all'
+              ? `Delete ${shown.length} screenshot${shown.length === 1 ? '' : 's'}?`
+              : confirm.kind === 'selected'
+                ? `Delete ${pickedCount} selected screenshot${pickedCount === 1 ? '' : 's'}?`
+                : 'Delete this screenshot?'
+          }
+          body={
+            confirm.kind === 'one'
+              ? 'This screenshot will be permanently removed for everyone. This cannot be undone.'
+              : 'The selected screenshots will be permanently removed for everyone. This cannot be undone.'
+          }
+          confirmLabel="Delete"
+          danger
+          busy={delOne.isPending || delAll.isPending}
+          onConfirm={() =>
+            confirm.kind === 'all'
+              ? delAll.mutate(shown.map((x) => x.id))
+              : confirm.kind === 'selected'
+                ? delAll.mutate(shownIds.filter((id) => selected.has(id)))
+                : delOne.mutate(confirm.id)
+          }
+          onClose={() => setConfirm(null)}
+        />
       )}
     </div>
   );

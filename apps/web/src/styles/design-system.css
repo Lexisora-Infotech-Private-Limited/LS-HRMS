@@ -89,6 +89,10 @@
 
 *, *::before, *::after { box-sizing: border-box; }
 html, body { margin: 0; }
+/* Reserve the vertical scrollbar gutter on the document scroll root so the layout
+   does not jump sideways ("shake") when a page's scrollbar appears/disappears —
+   e.g. when async lists finish loading and the content crosses the viewport height. */
+html { scrollbar-gutter: stable; }
 body {
   background: var(--color-bg);
   color: var(--color-text);

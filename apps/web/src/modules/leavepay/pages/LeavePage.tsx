@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { HALF_DAY_OPTIONS, LEAVE_ATTACHMENT_ACCEPT, LEAVE_ATTACHMENT_MAX_BYTES, LEAVE_STATUS_TONE, type CompOffRow, type LeaveApplyInput, type LeaveRequestRow, type TeamRequestRow, zoneOffsetMinutes } from '@lexisora/shared';
 import { uploadFile } from '@/lib/api';
-import { useCan } from '@/lib/auth';
+import { useCan, useIsEmployee } from '@/lib/auth';
 import { useAction } from '@/lib/query';
 import { FileDrop } from '@/components/form';
 import { useLookups, opts } from '@/components/lookups';
@@ -86,7 +86,8 @@ export default function LeavePage() {
 // ── My time off ──────────────────────────────────────────────────────────
 
 function MyTimeOff({ onOpen }: { onOpen: (id: string) => void }) {
-  const balances = useQuery({ queryKey: lpKeys.balances, queryFn: lpApi.balances });
+  const isEmp = useIsEmployee();
+  const balances = useQuery({ queryKey: lpKeys.balances, queryFn: lpApi.balances, enabled: isEmp });
   const [filter, setFilter] = useState<HistoryFilter>('all');
   const [page, setPage] = useState(1);
   const status = HISTORY_FILTERS.find((f) => f.value === filter)?.status;
@@ -94,9 +95,10 @@ function MyTimeOff({ onOpen }: { onOpen: (id: string) => void }) {
     queryKey: [...lpKeys.myRequests, 'page', filter, page],
     queryFn: () => lpApi.myRequests({ page, pageSize: HISTORY_PAGE, ...(status ? { status } : {}) }),
     placeholderData: (prev) => prev,
+    enabled: isEmp,
   });
   const total = history.data?.total ?? 0;
-  const upcoming = useQuery({ queryKey: lpKeys.upcoming, queryFn: lpApi.upcoming });
+  const upcoming = useQuery({ queryKey: lpKeys.upcoming, queryFn: lpApi.upcoming, enabled: isEmp });
   const cols: Column<LeaveRequestRow>[] = [
     {
       key: 't',
@@ -294,7 +296,7 @@ const shortDate = (key: string) => new Date(`${key}T00:00:00Z`).toLocaleDateStri
 
 /** Comp-off earned for work on weekly offs / holidays (auto-credited from approved timesheets, requests, HR credits). */
 function CompOffList() {
-  const q = useQuery({ queryKey: lpKeys.compOffs, queryFn: lpApi.myCompOffs });
+  const q = useQuery({ queryKey: lpKeys.compOffs, queryFn: lpApi.myCompOffs, enabled: useIsEmployee() });
   const rows = (q.data ?? []).filter((g) => g.status !== 'REJECTED' && g.status !== 'CANCELLED').slice(0, 8);
   if (!rows.length) return null;
   const state = (g: CompOffRow) =>
