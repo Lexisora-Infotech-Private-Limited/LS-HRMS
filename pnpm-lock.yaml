@@ -14,6 +14,9 @@ importers:
 
   apps/api:
     dependencies:
+      '@anthropic-ai/sdk':
+        specifier: ^1.17.0
+        version: 1.17.0(zod@3.25.76)
       '@lexisora/shared':
         specifier: workspace:*
         version: link:../../packages/shared
@@ -199,15 +202,36 @@ importers:
       '@fontsource/dancing-script':
         specifier: ^5.3.0
         version: 5.3.0
+      '@fontsource/dm-sans':
+        specifier: ^5.3.1
+        version: 5.3.1
+      '@fontsource/dm-serif-display':
+        specifier: ^5.3.1
+        version: 5.3.1
+      '@fontsource/eb-garamond':
+        specifier: ^5.3.1
+        version: 5.3.1
+      '@fontsource/ibm-plex-sans':
+        specifier: ^5.3.1
+        version: 5.3.1
+      '@fontsource/ibm-plex-serif':
+        specifier: ^5.3.1
+        version: 5.3.1
       '@fontsource/inter':
         specifier: ^5.3.0
         version: 5.3.0
       '@fontsource/lato':
         specifier: ^5.3.0
         version: 5.3.0
+      '@fontsource/libre-baskerville':
+        specifier: ^5.3.1
+        version: 5.3.1
       '@fontsource/lora':
         specifier: ^5.0.0
         version: 5.3.0
+      '@fontsource/manrope':
+        specifier: ^5.3.2
+        version: 5.3.2
       '@fontsource/merriweather':
         specifier: ^5.3.0
         version: 5.3.0
@@ -223,9 +247,15 @@ importers:
       '@fontsource/oswald':
         specifier: ^5.3.0
         version: 5.3.0
+      '@fontsource/outfit':
+        specifier: ^5.3.1
+        version: 5.3.1
       '@fontsource/playfair-display':
         specifier: ^5.3.0
         version: 5.3.0
+      '@fontsource/plus-jakarta-sans':
+        specifier: ^5.3.1
+        version: 5.3.1
       '@fontsource/poppins':
         specifier: ^5.3.0
         version: 5.3.0
@@ -235,6 +265,15 @@ importers:
       '@fontsource/roboto':
         specifier: ^5.3.0
         version: 5.3.0
+      '@fontsource/source-sans-3':
+        specifier: ^5.3.2
+        version: 5.3.2
+      '@fontsource/source-serif-4':
+        specifier: ^5.3.2
+        version: 5.3.2
+      '@fontsource/space-grotesk':
+        specifier: ^5.3.1
+        version: 5.3.1
       '@lexisora/shared':
         specifier: workspace:*
         version: link:../../packages/shared
@@ -340,6 +379,15 @@ packages:
     resolution: {integrity: sha512-/PZmyAlb2NGWPikRRuiWLdfHQd8Wrx6lX4HqvTcaDhlU43M3T0ud4PH2T3QDp7BzHYY92xtD8iPxX2asg67G1A==}
     engines: {node: ^18.19.1 || ^20.11.1 || >=22.0.0, npm: ^6.11.0 || ^7.5.6 || >=8.0.0, yarn: '>= 1.13.0'}
 
+  '@anthropic-ai/sdk@1.17.0':
+    resolution: {integrity: sha512-5rVmx+2NYKv1UBMyG0kmPsG3IBcxeynpXfQexIZYiWeZZRsE2fP0/S9LQy/yCJ97yVkyj4r3sAheQ0WQHd8NjQ==}
+    hasBin: true
+    peerDependencies:
+      zod: ^3.25.0 || ^4.0.0
+    peerDependenciesMeta:
+      zod:
+        optional: true
+
   '@babel/code-frame@7.29.7':
     resolution: {integrity: sha512-Aup7aUOfpbAUg2ROOJN6Iw5f9DMBlzu0mIkm/malLQFN/YQgO48wCj0Kxa3sEHJvPVFg7siR+qRInwXd2qhQKw==}
     engines: {node: '>=6.9.0'}
@@ -416,6 +464,10 @@ packages:
     engines: {node: '>=6.9.0'}
     peerDependencies:
       '@babel/core': ^7.0.0-0
+
+  '@babel/runtime@7.29.17':
+    resolution: {integrity: sha512-CvlZdpED5dsu21yK0DfpXksJWt1zeW09lY49hp7P9cA5Qedx/QkwEs1PfluSJjijH9i94oT9LmtgGWlPY8ISzw==}
+    engines: {node: '>=6.9.0'}
 
   '@babel/template@7.29.7':
     resolution: {integrity: sha512-puq+Gf35oI24FeN11LkoUQFqv9uwNeWpxXZi/Ji3rRIoKAzKnxRaZ+Gkj0vKS9ZCiTESfng1N9LyOyXvo+m+Gg==}
@@ -962,14 +1014,35 @@ packages:
   '@fontsource/dancing-script@5.3.0':
     resolution: {integrity: sha512-/FFbz4ZCNN+eG2a6phkZB41iKmyCC6rq2blA/kG9OFeI3/tpzLNazND1bBdEnogLhpfg7o4NfauTbEEYSpSUGg==}
 
+  '@fontsource/dm-sans@5.3.1':
+    resolution: {integrity: sha512-qe5M3z4+aqz7XsfqUCCNnLDnjb1K/NbejQMdgtEECgT2skQLzFpStZrJFPkNRUoNhZaejt6xba57uA+FRyEzJg==}
+
+  '@fontsource/dm-serif-display@5.3.1':
+    resolution: {integrity: sha512-+Vq8Hb+npY4D/b2kgYMCBFuaMYHM0zfZy/rAdZ032qbt/RHCuvXfEYVbyF7OgK3oq2WaO5ZPf6lnxZUahZnG0w==}
+
+  '@fontsource/eb-garamond@5.3.1':
+    resolution: {integrity: sha512-rKimc2/mIGE1pYiEr9AlORAUh53rpw1xFcbE98BDNnFo8b8J6mofOwxO+fdtTxmCQEX2Kj6JI5vRCMAhLZjdog==}
+
+  '@fontsource/ibm-plex-sans@5.3.1':
+    resolution: {integrity: sha512-hoPG0UApEs3Ih291ylTaf0nRsX8XJOC6xixDJrjyycEUtsNaEG7u4d2YSljBtxfeMtyBJYITGZXq2ssa1J4nQA==}
+
+  '@fontsource/ibm-plex-serif@5.3.1':
+    resolution: {integrity: sha512-UGev7zFbdSDtfmpi0AVDU4xFxPe1Z6UU5rwBqJzQ7LA5HyZmz7VAFez+AH0Vo7497cgzmXQlW4OCtHmhxyxJPA==}
+
   '@fontsource/inter@5.3.0':
     resolution: {integrity: sha512-RofMylZmjlJEfELXeNHFWBRcSs75rGU/6bV2S2jfnvv/3rPXPGe0LgUJTklcHZ9lM4OZmAVFhcJPnACfb91A3g==}
 
   '@fontsource/lato@5.3.0':
     resolution: {integrity: sha512-0WhF/4rhrw+ErIyneKvhHn2YAl+xf8GDtllgOgOzDmeaSlLQtjpChXaQOpWhG2BchQW0WJy2zLV12Hdg0ndOMw==}
 
+  '@fontsource/libre-baskerville@5.3.1':
+    resolution: {integrity: sha512-U+fZ5mF52rvVFLKxrijvwPV6PBgZ2h5eD1ULvzc16RXnv0d6zX935qkTx0b684VuF04dN/t20WQXGHdr4F4Onw==}
+
   '@fontsource/lora@5.3.0':
     resolution: {integrity: sha512-OK1g1z01rHVPqO5aw/FOIoDqc46KKYZdgL3NOLkxLWDk6QhDHhdr/h2BV1cke6gTvR1tzpDfdKyUkGsC+sQLeQ==}
+
+  '@fontsource/manrope@5.3.2':
+    resolution: {integrity: sha512-XoKwTV3pk08nYlKOwqAIbKeqVUvAy5pmnZU2QzV4L7Jg1V9oyhGeXK23/+OeW80BEdmssChwp+uw1Tl2FGtJDQ==}
 
   '@fontsource/merriweather@5.3.0':
     resolution: {integrity: sha512-9LpPsNTYzRALj468Uj1K9Usl5eXk991L/kKmcpdWbTF1na9NfMyAXMgUABlMReViU1MYBz9kJ8jEzEOtX9qGDg==}
@@ -986,8 +1059,14 @@ packages:
   '@fontsource/oswald@5.3.0':
     resolution: {integrity: sha512-16r2aHActe0pH+9FLdk/74/YxXM7HpGak05kAzx3RvSToiJwGvyhv6GvckPz+YuZmvL1nxWbEop2jAXRcXYPRg==}
 
+  '@fontsource/outfit@5.3.1':
+    resolution: {integrity: sha512-lawNhYEgHNDe6Bm99TPkCOa/rzVN19NAbU5NlM4wo04xpNBI1tguR2kdlRR0v8AldQbgBPyZN5Z9DequdfbVxA==}
+
   '@fontsource/playfair-display@5.3.0':
     resolution: {integrity: sha512-uJSABalvdWc10fEPppQjQocamT21LEyRfzzWfRfqbkPz+sRv+kKpYDKyluBUskvJREkJTos9epj1WjQROGu99Q==}
+
+  '@fontsource/plus-jakarta-sans@5.3.1':
+    resolution: {integrity: sha512-69CJHuzGRXTqjLASkPMomwWcv/DBC34jMnQulLyag+2hjfFtcCg8MwRcCgquIVRPx99AZq3rqvKBDOu8a/WCaQ==}
 
   '@fontsource/poppins@5.3.0':
     resolution: {integrity: sha512-cms1nM7U6SN8epIV1WMVOV8VsA645aSm3wHfzIQnkk188U341ThbJGSl2Sv54V29gnDbT2arMPfLzvVIIVCceQ==}
@@ -997,6 +1076,15 @@ packages:
 
   '@fontsource/roboto@5.3.0':
     resolution: {integrity: sha512-BapRJOWYP+LZ21zp+wBQjfpPYKRoxc4LspJ/RLuI+HSMBD5u/X4O+ESDrSvEqDSy0rAl7GwBJ+09mdc16cVQ1Q==}
+
+  '@fontsource/source-sans-3@5.3.2':
+    resolution: {integrity: sha512-outzgu8IAX3zQ/YI5IxjDQ1Ibg7ksY/2lsqF2IoLWcy7awDHm6SuPVJCoqpLak8RIQbWvzqJqcx0b9tY8PSQKg==}
+
+  '@fontsource/source-serif-4@5.3.2':
+    resolution: {integrity: sha512-HA1ODuOAOy/gNDqPIqzFA9R6d0zmqtpHVBnhZzDBfvWVodYSy57CD0V5hHdduZ+67YV6w10tZqJ2ngrUAwuWKQ==}
+
+  '@fontsource/space-grotesk@5.3.1':
+    resolution: {integrity: sha512-z5zh+8Ik923J2wJy51NxiDVcGEV5PAkYCXKJ4PMle6m6A6p4nIYKdTcN+MWxxRvsQG25/8Cg3FzY7gn0V9Xsnw==}
 
   '@img/colour@1.1.0':
     resolution: {integrity: sha512-Td76q7j57o/tLVdgS746cYARfSyxk8iEfRxewL9h4OMzYhbW4TAcppl0mT4eyqXddh6L/jwoM75mo7ixa/pCeQ==}
@@ -1601,6 +1689,10 @@ packages:
     resolution: {integrity: sha512-X5XaVWZIBCT7HHZGm5I7ZQXDwLG+bGXuSrMQAW+7Zvl87h1kmc1ZB1VSRJcpUfoUrGQp4Fkoxm5kZ+Ms+aW+eA==}
     engines: {node: '>= 20.19.0'}
 
+  '@opentelemetry/api@1.10.0':
+    resolution: {integrity: sha512-lMkyes8iHrG+mk6WH7X70MdCLI2RS0FwNBY1PyQ8UemaijE2m5mv5A0Niy3HtbYTFrgkUEQjFMXmSAk2hQDuPQ==}
+    engines: {node: '>=8.0.0'}
+
   '@paralleldrive/cuid2@2.3.1':
     resolution: {integrity: sha512-XO7cAxhnTZl0Yggq6jOgjiOHhbgcO4NqFqwSmQpjK3b6TEE6Uj/jfSk6wzYyemh3+I0sHirKSetjQwn5cZktFw==}
 
@@ -1818,6 +1910,9 @@ packages:
 
   '@socket.io/component-emitter@3.1.2':
     resolution: {integrity: sha512-9BCxFwvbGg/RsZK9tjXd8s4UcwR0MWeFQ1XEKIQVVvAGJyINdrqKMcTRyLoK8Rse1GjzLV9cwjWV1olXRWEXVA==}
+
+  '@stablelib/base64@1.0.1':
+    resolution: {integrity: sha512-1bnPQqSxSuc3Ii6MhBysoWCg58j97aUjuCSZrGSmDxNqtytIi0k8utUenAwTZN4V5mXXYGsVUI9zeBqy+jBOSQ==}
 
   '@standard-schema/spec@1.1.0':
     resolution: {integrity: sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==}
@@ -3206,6 +3301,9 @@ packages:
   fast-safe-stringify@2.1.1:
     resolution: {integrity: sha512-W+KJc2dmILlPplD/H4K9l9LcAHAfPtP6BY84uVLXQ6Evcz9Lcg33Y2z1IVblT6xdY54PXYVHEv+0Wpq8Io6zkA==}
 
+  fast-sha256@1.3.0:
+    resolution: {integrity: sha512-n11RGP/lrWEFI/bWdygLxhI+pVeo1ZYIVwvvPkW7azl/rOy+F3HYRZ2K5zeE9mmkhQppyv9sQFx0JM9UabnpPQ==}
+
   fast-uri@3.1.8:
     resolution: {integrity: sha512-GZMtZUTNRpOVIECoXwLNZS5xUGE+mVNbTB8h/7Rwh2TFWcBQiPzTgyZi05BF9UMZKkLJv8XBRJTlU7zg8+ZfMg==}
 
@@ -3699,6 +3797,10 @@ packages:
 
   json-parse-even-better-errors@2.3.1:
     resolution: {integrity: sha512-xyFwyhro/JEof6Ghe2iz2NcXoj2sloNsWr/XsERDK/oiPCfaNhl5ONfp+jQdAZRQQ0IJWNzH9zIZF7li91kh2w==}
+
+  json-schema-to-ts@3.1.1:
+    resolution: {integrity: sha512-+DWg8jCJG2TEnpy7kOm/7/AxaYoaRbjVB4LFZLySZlWn8exGs3A4OLJR966cVvU26N7X9TWxl+Jsw7dzAqKT6g==}
+    engines: {node: '>=16'}
 
   json-schema-traverse@0.4.1:
     resolution: {integrity: sha512-xbbCH5dCYU5T8LcEhhuh7HJ88HXuW3qsI3Y0zOZFKfZEHcpWiHU/Jxzk629Brsab/mMiHQti9wMP+845RPe3Vg==}
@@ -4729,6 +4831,9 @@ packages:
   standard-as-callback@2.1.0:
     resolution: {integrity: sha512-qoRRSyROncaz1z0mvYqIE4lCd9p2R90i6GxW3uZv5ucSu8tU7B5HXUP1gG8pVZsYNVaXjk8ClXHPttLyxAL48A==}
 
+  standardwebhooks@1.3.0:
+    resolution: {integrity: sha512-5W9skHjqAm2dlA9wWvglTP+oX47JX4lFXVk1aJV7+TG1snvTR4QXaVgPscEzvOw9GRreeavMwbqEeL+MGhZHCg==}
+
   stat-mode@1.0.0:
     resolution: {integrity: sha512-jH9EhtKIjuXZ2cWxmXS8ZP80XyC3iasQxMDV8jzhNJpfDb7VbQLVW4Wvsxz9QZvzV+G4YoSfBUVKDOyxLzi/sg==}
     engines: {node: '>= 6'}
@@ -4967,6 +5072,9 @@ packages:
 
   truncate-utf8-bytes@1.0.2:
     resolution: {integrity: sha512-95Pu1QXQvruGEhv62XCMO3Mm90GscOCClvrIUwCM0PYOXK3kaF3l3sIHxx71ThJfcbM2O5Au6SO3AWCSEfW4mQ==}
+
+  ts-algebra@2.0.0:
+    resolution: {integrity: sha512-FPAhNPFMrkwz76P7cdjdmiShwMynZYN6SgOujD1urY4oNm80Ou9oMdmbR45LotcKOXoy7wSmHkRFE6Mxbrhefw==}
 
   ts-interface-checker@0.1.13:
     resolution: {integrity: sha512-Y/arvbn+rrz3JCKl9C4kVNfTfSm2/mEp5FSz5EsZSANGPSlQrpRI5M4PKF+mJnE52jOO90PnPSc3Ur3bTQw0gA==}
@@ -5492,6 +5600,14 @@ snapshots:
     transitivePeerDependencies:
       - chokidar
 
+  '@anthropic-ai/sdk@1.17.0(zod@3.25.76)':
+    dependencies:
+      '@opentelemetry/api': 1.10.0
+      json-schema-to-ts: 3.1.1
+      standardwebhooks: 1.3.0
+    optionalDependencies:
+      zod: 3.25.76
+
   '@babel/code-frame@7.29.7':
     dependencies:
       '@babel/helper-validator-identifier': 7.29.7
@@ -5585,6 +5701,8 @@ snapshots:
     dependencies:
       '@babel/core': 7.29.7
       '@babel/helper-plugin-utils': 7.29.7
+
+  '@babel/runtime@7.29.17': {}
 
   '@babel/template@7.29.7':
     dependencies:
@@ -5971,11 +6089,25 @@ snapshots:
 
   '@fontsource/dancing-script@5.3.0': {}
 
+  '@fontsource/dm-sans@5.3.1': {}
+
+  '@fontsource/dm-serif-display@5.3.1': {}
+
+  '@fontsource/eb-garamond@5.3.1': {}
+
+  '@fontsource/ibm-plex-sans@5.3.1': {}
+
+  '@fontsource/ibm-plex-serif@5.3.1': {}
+
   '@fontsource/inter@5.3.0': {}
 
   '@fontsource/lato@5.3.0': {}
 
+  '@fontsource/libre-baskerville@5.3.1': {}
+
   '@fontsource/lora@5.3.0': {}
+
+  '@fontsource/manrope@5.3.2': {}
 
   '@fontsource/merriweather@5.3.0': {}
 
@@ -5987,13 +6119,23 @@ snapshots:
 
   '@fontsource/oswald@5.3.0': {}
 
+  '@fontsource/outfit@5.3.1': {}
+
   '@fontsource/playfair-display@5.3.0': {}
+
+  '@fontsource/plus-jakarta-sans@5.3.1': {}
 
   '@fontsource/poppins@5.3.0': {}
 
   '@fontsource/raleway@5.3.0': {}
 
   '@fontsource/roboto@5.3.0': {}
+
+  '@fontsource/source-sans-3@5.3.2': {}
+
+  '@fontsource/source-serif-4@5.3.2': {}
+
+  '@fontsource/space-grotesk@5.3.1': {}
 
   '@img/colour@1.1.0': {}
 
@@ -6515,6 +6657,8 @@ snapshots:
 
   '@noble/hashes@2.4.0': {}
 
+  '@opentelemetry/api@1.10.0': {}
+
   '@paralleldrive/cuid2@2.3.1':
     dependencies:
       '@noble/hashes': 1.8.0
@@ -6672,6 +6816,8 @@ snapshots:
   '@sindresorhus/is@5.6.0': {}
 
   '@socket.io/component-emitter@3.1.2': {}
+
+  '@stablelib/base64@1.0.1': {}
 
   '@standard-schema/spec@1.1.0': {}
 
@@ -8432,6 +8578,8 @@ snapshots:
 
   fast-safe-stringify@2.1.1: {}
 
+  fast-sha256@1.3.0: {}
+
   fast-uri@3.1.8: {}
 
   fd-slicer@1.1.0:
@@ -9000,6 +9148,11 @@ snapshots:
   json-buffer@3.0.1: {}
 
   json-parse-even-better-errors@2.3.1: {}
+
+  json-schema-to-ts@3.1.1:
+    dependencies:
+      '@babel/runtime': 7.29.17
+      ts-algebra: 2.0.0
 
   json-schema-traverse@0.4.1: {}
 
@@ -10103,6 +10256,11 @@ snapshots:
 
   standard-as-callback@2.1.0: {}
 
+  standardwebhooks@1.3.0:
+    dependencies:
+      '@stablelib/base64': 1.0.1
+      fast-sha256: 1.3.0
+
   stat-mode@1.0.0: {}
 
   statuses@2.0.2: {}
@@ -10362,6 +10520,8 @@ snapshots:
   truncate-utf8-bytes@1.0.2:
     dependencies:
       utf8-byte-length: 1.0.5
+
+  ts-algebra@2.0.0: {}
 
   ts-interface-checker@0.1.13: {}
 

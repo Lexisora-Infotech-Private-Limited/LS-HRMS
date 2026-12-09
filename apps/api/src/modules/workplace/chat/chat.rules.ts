@@ -19,10 +19,10 @@ export function channelSlug(name: string, suffix = ''): string {
   return /^[a-z0-9]/.test(slug) ? slug.slice(0, 60) : `c-${slug}`.slice(0, 60);
 }
 
-/** "# general" for channels, the other person's name for DMs. */
+/** The channel's name (shown beside its icon, no "#"), the other person's name for DMs. */
 export function channelLabel(kind: string, name: string | null, dmNames: string[] = []): string {
   if (kind === 'DM' || kind === 'GROUP_DM') return dmNames.length ? dmNames.join(', ') : 'Notes to self';
-  return `# ${name ?? 'channel'}`;
+  return name ?? 'channel';
 }
 
 export type MentionCandidate = { userId: string; name: string };

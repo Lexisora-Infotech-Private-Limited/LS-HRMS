@@ -13,6 +13,7 @@ import type {
   LeavePreview,
   LeaveRequestDetail,
   LeaveRequestRow,
+  LeaveSettings,
   LeaveTypeInput,
   LeaveTypeRow,
   ManualCreditInput,
@@ -52,6 +53,8 @@ import { del, download, get, patch, post, postBlob, put } from '@/lib/api';
 
 export const lpKeys = {
   balances: ['leavepay', 'balances'] as const,
+  myApprover: ['leavepay', 'my-approver'] as const,
+  settings: ['leavepay', 'settings'] as const,
   myRequests: ['leavepay', 'my-requests'] as const,
   upcoming: ['leavepay', 'upcoming'] as const,
   team: ['leavepay', 'team'] as const,
@@ -92,6 +95,10 @@ export type AdminRequests = Paginated<LeaveRequestRow> & { counts: Record<string
 export const lpApi = {
   // leave — self
   balances: () => get<LeaveBalanceView[]>('/leave/me/balances'),
+  myApprover: () => get<{ approver: { id: string; name: string; source: string } | null; autoApprove: boolean }>('/leave/me/approver'),
+  // Leave settings (HR): two-level approval, escalation, comp-off thresholds…
+  settings: () => get<LeaveSettings>('/leave/settings'),
+  saveSettings: (body: LeaveSettings) => put<LeaveSettings>('/leave/settings', body),
   myRequests: (q: { page?: number; pageSize?: number; year?: number; status?: string } = {}) => get<Paginated<LeaveRequestRow>>('/leave/me/requests', { pageSize: 50, ...q }),
   upcoming: () => get<UpcomingItem[]>('/leave/me/upcoming'),
   preview: (body: LeaveApplyInput) => post<LeavePreview>('/leave/requests/preview', body),

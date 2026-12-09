@@ -3,9 +3,9 @@ import { useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { HALF_DAY_OPTIONS, LEAVE_ATTACHMENT_ACCEPT, LEAVE_ATTACHMENT_MAX_BYTES, LEAVE_STATUS_TONE, type CompOffRow, type LeaveApplyInput, type LeaveRequestRow, type TeamRequestRow, zoneOffsetMinutes } from '@lexisora/shared';
 import { uploadFile } from '@/lib/api';
-import { useCan } from '@/lib/auth';
+import { useCan, useIsEmployee, useMe } from '@/lib/auth';
 import { useAction } from '@/lib/query';
-import { FileDrop } from '@/components/form';
+import { FileDrop, MultiSelect } from '@/components/form';
 import { useLookups, opts } from '@/components/lookups';
 import { DataTable, type Column } from '@/components/table';
 import { Check, Empty, ErrorBlock, Loading, Modal, Seg, Tabs, Tag, rt } from '@/components/ui';
@@ -86,7 +86,8 @@ export default function LeavePage() {
 // ── My time off ──────────────────────────────────────────────────────────
 
 function MyTimeOff({ onOpen }: { onOpen: (id: string) => void }) {
-  const balances = useQuery({ queryKey: lpKeys.balances, queryFn: lpApi.balances });
+  const isEmp = useIsEmployee();
+  const balances = useQuery({ queryKey: lpKeys.balances, queryFn: lpApi.balances, enabled: isEmp });
   const [filter, setFilter] = useState<HistoryFilter>('all');
   const [page, setPage] = useState(1);
   const status = HISTORY_FILTERS.find((f) => f.value === filter)?.status;
@@ -94,9 +95,10 @@ function MyTimeOff({ onOpen }: { onOpen: (id: string) => void }) {
     queryKey: [...lpKeys.myRequests, 'page', filter, page],
     queryFn: () => lpApi.myRequests({ page, pageSize: HISTORY_PAGE, ...(status ? { status } : {}) }),
     placeholderData: (prev) => prev,
+    enabled: isEmp,
   });
   const total = history.data?.total ?? 0;
-  const upcoming = useQuery({ queryKey: lpKeys.upcoming, queryFn: lpApi.upcoming });
+  const upcoming = useQuery({ queryKey: lpKeys.upcoming, queryFn: lpApi.upcoming, enabled: isEmp });
   const cols: Column<LeaveRequestRow>[] = [
     {
       key: 't',
@@ -294,7 +296,7 @@ const shortDate = (key: string) => new Date(`${key}T00:00:00Z`).toLocaleDateStri
 
 /** Comp-off earned for work on weekly offs / holidays (auto-credited from approved timesheets, requests, HR credits). */
 function CompOffList() {
-  const q = useQuery({ queryKey: lpKeys.compOffs, queryFn: lpApi.myCompOffs });
+  const q = useQuery({ queryKey: lpKeys.compOffs, queryFn: lpApi.myCompOffs, enabled: useIsEmployee() });
   const rows = (q.data ?? []).filter((g) => g.status !== 'REJECTED' && g.status !== 'CANCELLED').slice(0, 8);
   if (!rows.length) return null;
   const state = (g: CompOffRow) =>
@@ -385,7 +387,8 @@ function ApplyModal({ onClose }: { onClose: () => void }) {
   const balances = useQuery({ queryKey: lpKeys.balances, queryFn: lpApi.balances });
   // Only the types that apply to me (my balances list): an intern sees Sick leave, not Earned / Casual… (L20).
   const types = opts(look.data, 'leaveTypes').filter((t) => !balances.data || balances.data.some((b) => b.leaveTypeId === t.value));
-  const [v, setV] = useState({ leaveTypeId: '', fromDate: '', toDate: '', halfDay: 'NONE' as LeaveApplyInput['halfDay'], notify: '', reason: '', acceptLop: false });
+  const me = useMe();
+  const [v, setV] = useState({ leaveTypeId: '', fromDate: '', toDate: '', halfDay: 'NONE' as LeaveApplyInput['halfDay'], notify: [] as string[], reason: '', acceptLop: false });
   const set = (k: keyof typeof v, val: any) => setV((s) => ({ ...s, [k]: val }));
   const [doc, setDoc] = useState<PickedDoc | null>(null);
   const pickDoc = (file: File | null) => {
@@ -416,7 +419,7 @@ function ApplyModal({ onClose }: { onClose: () => void }) {
     if (!v.leaveTypeId || !v.fromDate) return null;
     const to = v.toDate || v.fromDate;
     if (to < v.fromDate) return null;
-    return { leaveTypeId: v.leaveTypeId, fromDate: v.fromDate, toDate: to, halfDay, fromSession: 'FULL', toSession: 'FULL', notifyEmployeeIds: v.notify ? [v.notify] : [], reason: v.reason.trim(), acceptLop: v.acceptLop, attachmentFileId: doc?.id ?? null };
+    return { leaveTypeId: v.leaveTypeId, fromDate: v.fromDate, toDate: to, halfDay, fromSession: 'FULL', toSession: 'FULL', notifyEmployeeIds: v.notify, reason: v.reason.trim(), acceptLop: v.acceptLop, attachmentFileId: doc?.id ?? null };
   }, [v, halfDay, doc?.id]);
   const preview = useQuery({
     queryKey: ['leavepay', 'preview', body && { ...body, reason: '' }],
@@ -426,14 +429,22 @@ function ApplyModal({ onClose }: { onClose: () => void }) {
     retry: false,
   });
   const p = body ? preview.data : undefined;
-  const approverName = p?.approver?.name ?? null;
+  // My approver is known before any dates are picked; the preview (once dates are in) has the final say.
+  const myApprover = useQuery({ queryKey: lpKeys.myApprover, queryFn: lpApi.myApprover });
+  const approver = p?.approver ?? myApprover.data?.approver ?? null;
+  const approverName = approver?.name ?? null;
+  // CEO / MD… (Leave setup → auto-approve designations): approved on submit, no approver.
+  const autoApprove = p?.autoApprove ?? myApprover.data?.autoApprove ?? false;
   const submit = useAction(() => lpApi.apply(body!), {
-    success: () => `Request sent to ${approverName ?? 'your Reporting Manager'}`,
+    success: () => (autoApprove ? 'Time off approved' : `Request sent to ${approverName ?? 'your Reporting Manager'}`),
     invalidate: [LEAVE_ALL, ['approvals']],
     onSuccess: onClose,
   });
   const bal = balances.data?.find((b) => b.leaveTypeId === v.leaveTypeId);
-  const people = opts(look.data, 'employees').filter((o) => o.value !== p?.approver?.id);
+  // FYI recipients: anyone but me and my approver (who is notified anyway). The API takes up to 10.
+  const approverId = approver?.id ?? null;
+  const people = opts(look.data, 'employees').filter((o) => o.value !== me.employeeId && o.value !== approverId);
+  const notifyIds = v.notify.filter((id) => id !== approverId);
   // The leave type decides when a document is needed (Leave setup → "Document required after N days").
   const docMissing = !!p?.documentRequired && !doc?.id;
   const blocked = !body || !p || p.blocks.length > 0 || (p.lopDays > 0 && !v.acceptLop) || preview.isFetching || !!doc?.uploading || docMissing;
@@ -452,7 +463,7 @@ function ApplyModal({ onClose }: { onClose: () => void }) {
           <button className="btn btn-secondary" onClick={onClose}>Cancel</button>
           <button className="btn btn-primary" disabled={blocked || submit.isPending} onClick={() => submit.mutate(undefined)}>
             {!submit.isPending && <Icon name="arrowRight" size={16} />}
-            {submit.isPending ? 'Sending…' : 'Submit request'}
+            {submit.isPending ? 'Sending…' : autoApprove ? 'Book time off' : 'Submit request'}
           </button>
         </>
       }
@@ -488,7 +499,7 @@ function ApplyModal({ onClose }: { onClose: () => void }) {
         </div>
         <div className="field">
           <label htmlFor="lv-to">To</label>
-          <input id="lv-to" type="date" className="input" min={v.fromDate || undefined} value={v.toDate} onChange={(e) => set('toDate', e.target.value)} />
+          <input id="lv-to" type="date" className="input" min={v.fromDate && v.fromDate > minFromDate ? v.fromDate : minFromDate} value={v.toDate} onChange={(e) => set('toDate', e.target.value)} />
         </div>
         <div className="field">
           <label htmlFor="lv-half">Half day</label>
@@ -500,13 +511,16 @@ function ApplyModal({ onClose }: { onClose: () => void }) {
           {!single && v.fromDate && <div className="field-hint">Half day applies to single-day requests</div>}
         </div>
         <div className="field">
-          <label htmlFor="lv-notify">Notify</label>
-          <select id="lv-notify" className="input" value={v.notify} onChange={(e) => set('notify', e.target.value)}>
-            <option value="">{approverName ? `${approverName} (approver)` : 'Reporting Manager'}</option>
-            {people.map((o) => (
-              <option key={o.value} value={o.value}>{approverName ? `${approverName} (approver) + ${o.label}` : o.label}</option>
-            ))}
-          </select>
+          <label>Notify</label>
+          <MultiSelect
+            options={people}
+            value={notifyIds}
+            onChange={(ids) => set('notify', ids.slice(0, 10))}
+            locked={approver ? [{ value: approver.id, label: `${approver.name} · Approver` }] : []}
+          />
+          <div className="field-hint">
+            {autoApprove ? 'Your time off is approved automatically; no one is notified unless you add them here.' : approver ? 'Your approver is always notified.' : 'No approver found · ask HR to set your Reporting Manager.'} Add anyone else who should know (up to 10); they only get an FYI.
+          </div>
         </div>
         <div className="field span-2">
           <label htmlFor="lv-reason">Reason</label>

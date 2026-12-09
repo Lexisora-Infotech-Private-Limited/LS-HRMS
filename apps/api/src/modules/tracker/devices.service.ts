@@ -16,6 +16,10 @@ import {
   type TrackerHeartbeatResult,
   type TrackerLoginInput,
   type TrackerLoginResponse,
+  type TrackerHandoverCreated,
+  type TrackerHandoverInput,
+  type TrackerSwitchInput,
+  type TrackerSwitchResponse,
 } from '@lexisora/shared';
 import type { Prisma, TrackerDevice } from '@prisma/client';
 import { PrismaService } from '../../core/prisma/prisma.service';
@@ -32,6 +36,7 @@ import { EventsService } from '../../core/registry/events.service';
 import { TrackerContextService } from './tracker-context.service';
 import { TrackerAlertsService } from './tracker-alerts.service';
 import { TimePort } from './time-port';
+import { rateLimiter } from '../workplace/common/http';
 import {
   compareVersions,
   isRateLimited,
@@ -42,7 +47,15 @@ import {
 } from './tracker.rules';
 
 const codeHash = (tenantId: string, userId: string, code: string) => sha256(`pair:${tenantId}:${userId}:${code}`);
+/** HR's "pairing awaiting approval" alert link: unique per device, so the alert can be withdrawn when the request closes. */
+const pairingAlertLink = (deviceId: string) => `/devices?tab=pending&device=${deviceId}`;
 const STALE_DAYS = 7;
+/** "Switch account" sign-in tries per device: 10 per 15 minutes. */
+const switchLimit = rateLimiter(10, 15 * 60_000);
+/** Life of a web → tracker hand-over code. */
+const HANDOVER_TTL_MS = 2 * 60_000;
+/** revokeReason prefix of a device entry ended by "Switch account" / web hand-over (reused on switching back). */
+const SWITCHED_REASON = 'Switched to';
 
 /**
  * Tracker sign-in, 6-digit pairing, device approval / revocation and heartbeat.
@@ -115,11 +128,11 @@ export class DevicesService {
     return { tenant, user };
   }
 
-  async login(input: TrackerLoginInput, ip?: string): Promise<TrackerLoginResponse> {
-    const { tenant, user } = await this.findLoginUser(input);
+  /** The signed-in account may use the tracker: active, linked to an employee who has not exited. */
+  private trackerEmployee(user: Awaited<ReturnType<DevicesService['findLoginUser']>>['user']) {
     if (user.status === 'DISABLED') throw new AppError(403, 'ACCOUNT_DISABLED', 'Your account is disabled');
     const e = user.employee;
-    if (!e) {
+    if (!e || e.deletedAt) {
       throw new AppError(
         403,
         'TRACKER_NOT_ELIGIBLE',
@@ -127,6 +140,16 @@ export class DevicesService {
       );
     }
     if (e.status === 'EXITED') throw new AppError(403, 'ACCOUNT_EXITED', 'Your employment has ended');
+    return e;
+  }
+
+  private loginUser(tenant: { name: string; brandName: string | null }, user: { email: string }, e: { fullName: string; empCode: string; workMode: TrackerLoginResponse['user']['workMode'] }): TrackerLoginResponse['user'] {
+    return { name: e.fullName, initials: initialsOf(e.fullName), email: user.email, empCode: e.empCode, workMode: e.workMode, tenantName: tenant.brandName ?? tenant.name };
+  }
+
+  async login(input: TrackerLoginInput, ip?: string): Promise<TrackerLoginResponse> {
+    const { tenant, user } = await this.findLoginUser(input);
+    const e = this.trackerEmployee(user);
 
     return runAsTenant(tenant.id, async () => {
       const emp = await this.tctx.employee(e.id);
@@ -143,14 +166,155 @@ export class DevicesService {
         workspace: tenant.domain ?? tenant.slug,
         mode,
         modeMessage: message,
-        user: {
-          name: e.fullName,
-          initials: initialsOf(e.fullName),
-          email: user.email,
-          empCode: e.empCode,
-          workMode: e.workMode,
-          tenantName: tenant.brandName ?? tenant.name,
-        },
+        user: this.loginUser(tenant, user, e),
+      };
+    });
+  }
+
+  /**
+   * "Switch account" on a paired tracker (a shared or borrowed PC): another employee of the same
+   * workspace signs in with their own password and takes this device over with no pairing code —
+   * the PC is already a paired company device (the caller's ACTIVE device token proves it).
+   * The current user is signed out of this device exactly like "Sign out & unpair" (on break when
+   * punched in, manager alerted); the new user gets their own device row and credential.
+   */
+  async switchAccount(deviceId: string, input: TrackerSwitchInput, ip?: string): Promise<TrackerSwitchResponse> {
+    const current = await this.prisma.raw.trackerDevice.findUnique({ where: { id: deviceId } });
+    if (!current || current.status !== 'ACTIVE') throw new AppError(401, 'DEVICE_TOKEN_REQUIRED', 'This device is not paired. Sign in to the tracker again.');
+    // Wrong passwords are capped per device: this route checks passwords like the sign-in screen does.
+    if (!switchLimit(deviceId)) throw new AppError(429, 'TOO_MANY_ATTEMPTS', 'Too many sign-in attempts. Try again in 15 minutes.');
+
+    const tenantRow = await this.prisma.raw.tenant.findUniqueOrThrow({ where: { id: current.tenantId } });
+    // An empty workspace means this device's workspace (a switch never leaves it).
+    const { tenant, user } = await this.findLoginUser({ ...input, workspace: input.workspace?.trim() || (tenantRow.domain ?? tenantRow.slug) });
+    if (tenant.id !== current.tenantId) {
+      throw new AppError(403, 'SWITCH_OTHER_WORKSPACE', 'This tracker belongs to another workspace. Sign out & unpair it first, then sign in.');
+    }
+    if (user.id === current.userId) throw new AppError(409, 'ALREADY_SIGNED_IN', 'You are already signed in on this tracker.');
+    return this.moveDevice(current, tenant, user, { dryRun: input.dryRun, awayBreak: input.awayBreak, ip, method: 'ACCOUNT_SWITCH' });
+  }
+
+  // ── web → tracker hand-over ("the tracker follows the web sign-in on this PC") ──────────────
+  /** One-time codes the web hands to the tracker on the same PC (lexisora-tracker://handover?t=…). Kept in memory: 2-minute life. */
+  private readonly handovers = new Map<string, { userId: string; tenantId: string; exp: number }>();
+
+  /** Web session: a 2-minute, one-time code that lets the tracker on this PC move to me (no password, no pairing code). */
+  createHandover(): TrackerHandoverCreated {
+    const ctx = requireContext();
+    if (!ctx.userId || !ctx.employeeId) throw new AppError(403, 'TRACKER_NOT_ELIGIBLE', 'The tracker is for employees.');
+    const now = Date.now();
+    for (const [k, v] of this.handovers) if (v.exp < now) this.handovers.delete(k);
+    const token = randomToken(32);
+    const exp = now + HANDOVER_TTL_MS;
+    this.handovers.set(sha256(token), { userId: ctx.userId, tenantId: ctx.tenantId, exp });
+    return { token, expiresAt: new Date(exp).toISOString() };
+  }
+
+  /**
+   * Tracker (device token): move this paired device to the person who signed in on the web on this PC.
+   * The code proves that person's web session; the device token proves the PC is a paired company device.
+   * dryRun only names the person (the code stays usable); the real switch uses the code up.
+   */
+  async handover(deviceId: string, input: TrackerHandoverInput, ip?: string): Promise<TrackerSwitchResponse> {
+    const current = await this.prisma.raw.trackerDevice.findUnique({ where: { id: deviceId } });
+    if (!current || current.status !== 'ACTIVE') throw new AppError(401, 'DEVICE_TOKEN_REQUIRED', 'This device is not paired. Sign in to the tracker again.');
+    const key = sha256(input.token);
+    const h = this.handovers.get(key);
+    // 400, not 401: a stale code must not make the tracker think its own credential was revoked.
+    if (!h || h.exp < Date.now()) throw new AppError(400, 'HANDOVER_EXPIRED', 'This sign-in link has expired. Sign in on the web portal again, or use Switch account in the tracker.');
+    if (h.tenantId !== current.tenantId) throw new AppError(403, 'SWITCH_OTHER_WORKSPACE', 'This tracker belongs to another workspace. Sign out & unpair it first, then sign in.');
+    if (h.userId === current.userId) throw new AppError(409, 'ALREADY_SIGNED_IN', 'You are already signed in on this tracker.');
+    const user = await this.prisma.raw.user.findUnique({ where: { id: h.userId }, include: { employee: true } });
+    const tenant = await this.prisma.raw.tenant.findUnique({ where: { id: h.tenantId } });
+    if (!user || !tenant) throw new AppError(400, 'HANDOVER_EXPIRED', 'This sign-in link has expired. Sign in on the web portal again.');
+    if (tenant.status === 'SUSPENDED') throw new AppError(403, 'WORKSPACE_SUSPENDED', 'This workspace is suspended');
+    const r = await this.moveDevice(current, tenant, user, { dryRun: input.dryRun, awayBreak: input.awayBreak, ip, method: 'WEB_HANDOVER' });
+    if (!input.dryRun) this.handovers.delete(key);
+    return r;
+  }
+
+  /**
+   * Shared by "Switch account" and the web hand-over: `user` takes over the paired device `current`.
+   * The person signed in there is signed out of it exactly like "Sign out & unpair" (on break when
+   * punched in, manager alerted); `user` gets their own ACTIVE device row and device credential.
+   */
+  private async moveDevice(
+    current: TrackerDevice,
+    tenant: { id: string; domain: string | null; slug: string; name: string; brandName: string | null },
+    user: Awaited<ReturnType<DevicesService['findLoginUser']>>['user'],
+    opts: { dryRun?: boolean; awayBreak?: boolean; ip?: string; method: 'ACCOUNT_SWITCH' | 'WEB_HANDOVER' },
+  ): Promise<TrackerSwitchResponse> {
+    const e = this.trackerEmployee(user);
+
+    return runAsTenant(tenant.id, async () => {
+      const emp = await this.tctx.employee(e.id);
+      const { mode, message } = await this.tctx.modeFor(emp);
+      const base = { workspace: tenant.domain ?? tenant.slug, mode, modeMessage: message, user: this.loginUser(tenant, user, e) };
+      // Switching back and forth on one PC reuses this person's earlier entry for it (ended by a switch,
+      // never one HR or the owner revoked), so My profile → Devices doesn't grow on every switch — and
+      // coming back to a PC they already used is not a new device, so the device limit doesn't apply.
+      const earlier = await this.prisma.raw.trackerDevice.findFirst({
+        where: { tenantId: tenant.id, userId: user.id, hostname: current.hostname, os: current.os, status: 'REVOKED', revokedByUserId: null, revokeReason: { startsWith: SWITCHED_REASON } },
+        orderBy: { updatedAt: 'desc' },
+      });
+      const active = earlier ? 0 : await this.prisma.raw.trackerDevice.count({ where: { userId: user.id, status: 'ACTIVE' } });
+      if (active >= MAX_ACTIVE_DEVICES) {
+        throw new AppError(
+          409,
+          'DEVICE_LIMIT',
+          `You already have ${active} paired devices. Remove one you no longer use under My profile → Devices on the web portal, then switch again.`,
+        );
+      }
+      if (opts.dryRun) return base;
+
+      const now = new Date();
+      const fields = {
+        employeeId: e.id,
+        hostname: current.hostname,
+        os: current.os,
+        appVersion: current.appVersion,
+        displays: current.displays,
+        status: 'ACTIVE',
+        pairedAt: now,
+        lastSeenAt: now,
+        approvalMethod: opts.method,
+        approvedByUserId: user.id,
+      };
+      const d = earlier
+        ? await this.prisma.raw.trackerDevice.update({ where: { id: earlier.id }, data: { ...fields, revokedAt: null, revokeReason: null, liveStatus: null, liveTaskId: null, queueDepth: 0 } })
+        : await this.prisma.raw.trackerDevice.create({ data: { tenantId: tenant.id, userId: user.id, ...fields } });
+      this.activeCache.delete(d.id);
+      // The person who was signed in here: signed out of this device (break if punched in, alerts).
+      // No device.revoked to the old device's room: that room is this very tracker, now the new user's.
+      await this.unpairCurrent(current.id, { awayBreak: opts.awayBreak, reason: `${SWITCHED_REASON} ${e.fullName} on this device` });
+      await this.audit.recordRaw(tenant.id, {
+        actorUserId: user.id,
+        actorName: e.fullName,
+        action: 'device.switched',
+        entity: 'TrackerDevice',
+        entityId: d.id,
+        meta: { hostname: d.hostname, fromDeviceId: current.id, fromUserId: current.userId, method: opts.method },
+        ip: opts.ip,
+      });
+      const how = opts.method === 'WEB_HANDOVER' ? 'after you signed in on the web portal on that PC' : 'with "Switch account"';
+      await this.notifications.notify({
+        userIds: [user.id],
+        type: 'security',
+        title: `Tracker on ${d.hostname} switched to your account`,
+        body: `The tracker on ${d.hostname} (${d.os}) moved to your account ${how}. Not you? Revoke it under My profile → Devices and change your password.`,
+        link: '/me?tab=devices',
+        from: 'Lexisora Tracker',
+        email: true,
+      });
+      this.realtime.toUser(user.id, 'device.paired', { deviceId: d.id, hostname: d.hostname });
+      return {
+        ...base,
+        deviceToken: this.tokens.signDevice(user.id, tenant.id, d.id),
+        deviceId: d.id,
+        device: { hostname: d.hostname, os: d.os, appVersion: d.appVersion, pairedAt: now.toISOString() },
+        // Signed in with a password in the tracker: the browser on this PC follows (a web hand-over
+        // came from the browser, which is already signed in as this person).
+        ...(opts.method === 'ACCOUNT_SWITCH' ? { webSignIn: this.auth.createOneTimeSignIn(user.id, tenant.id) } : {}),
       };
     });
   }
@@ -241,14 +405,21 @@ export class DevicesService {
     const r = await this.session(pairingToken);
     if (['PENDING', 'AWAITING_HR', 'SIGNED_IN'].includes(r.status)) {
       await this.prisma.raw.devicePairingRequest.update({ where: { id: r.id }, data: { status: 'CANCELLED', sessionExpiresAt: new Date() } });
-      if (r.deviceId) await this.prisma.raw.trackerDevice.deleteMany({ where: { id: r.deviceId, status: 'PENDING' } });
+      if (r.deviceId) {
+        await this.prisma.raw.trackerDevice.deleteMany({ where: { id: r.deviceId, status: 'PENDING' } });
+        // The HR "awaiting approval" alert for this request has nothing left to approve.
+        await this.notifications.withdraw(pairingAlertLink(r.deviceId));
+      }
     }
     return { ok: true as const };
   }
 
   private async expireRequest(id: string, deviceId: string | null) {
     await this.prisma.raw.devicePairingRequest.update({ where: { id }, data: { status: 'EXPIRED' } });
-    if (deviceId) await this.prisma.raw.trackerDevice.deleteMany({ where: { id: deviceId, status: 'PENDING' } });
+    if (deviceId) {
+      await this.prisma.raw.trackerDevice.deleteMany({ where: { id: deviceId, status: 'PENDING' } });
+      await this.notifications.withdraw(pairingAlertLink(deviceId));
+    }
   }
 
   /** Cron: expire codes after 10 min (AWAITING_HR requests after 72 h). */
@@ -334,7 +505,7 @@ export class DevicesService {
         type: 'approval',
         title: `Device pairing awaiting approval · ${ctx.userName}`,
         body: `${device.hostname} · ${device.os} · v${device.appVersion}. ${ctx.userName} already has ${active} active devices.`,
-        link: '/devices?tab=pending',
+        link: pairingAlertLink(device.id),
         from: ctx.userName,
       });
       return { status: 'AWAITING_HR', device: await this.row(device, 'AWAITING_HR') };
@@ -447,6 +618,8 @@ export class DevicesService {
     if (!device) throw notFound('Device');
     const req = await this.prisma.devicePairingRequest.findFirst({ where: { deviceId, status: 'AWAITING_HR' } });
     if (!req) throw badRequest('This device is not waiting for HR approval', 'NOT_AWAITING_HR');
+    // One HR member decided: the other HR members' copies of the alert are done too.
+    await this.notifications.resolve(pairingAlertLink(deviceId));
     if (decision === 'REJECT') {
       await this.prisma.devicePairingRequest.update({ where: { id: req.id }, data: { status: 'REJECTED' } });
       await this.prisma.trackerDevice.update({ where: { id: deviceId }, data: { status: 'REVOKED', revokedAt: new Date(), revokedByUserId: ctx.userId, revokeReason: reason || 'Pairing rejected by HR' } });
@@ -471,8 +644,12 @@ export class DevicesService {
       data: { status: 'REVOKED', revokedAt: new Date(), revokedByUserId: ctx.userId, revokeReason: reason?.trim() || (own ? 'Revoked by owner' : null) },
     });
     await this.prisma.devicePairingRequest.updateMany({ where: { deviceId, status: { in: ['PENDING', 'AWAITING_HR'] } }, data: { status: 'CANCELLED' } });
+    await this.notifications.withdraw(pairingAlertLink(deviceId));
     this.activeCache.delete(deviceId);
     this.realtime.toRoom(`d:${deviceId}`, TRACKER_SOCKET_EVENTS.deviceRevoked, { by: ctx.userName, reason: updated.revokeReason, message: `This device was removed by ${ctx.userName}` });
+    this.realtime.disconnectRoom(`d:${deviceId}`);
+    // The owner's web punch card re-checks "tracker required" (no paired tracker → no web punch-in).
+    this.realtime.toUser(d.userId, 'device.unpaired', { deviceId, hostname: d.hostname });
     await this.audit.record({ action: 'device.revoked', entity: 'TrackerDevice', entityId: deviceId, meta: { hostname: d.hostname, by: ctx.userName ?? null, reason: updated.revokeReason } });
     if (!own) {
       await this.notifications.notify({
@@ -495,18 +672,20 @@ export class DevicesService {
       await this.prisma.trackerDevice.update({ where: { id: d.id }, data: { status: 'REVOKED', revokedAt: new Date(), revokeReason: reason } });
       this.activeCache.delete(d.id);
       this.realtime.toRoom(`d:${d.id}`, TRACKER_SOCKET_EVENTS.deviceRevoked, { by: 'HR', reason, message: 'This device was removed by HR' });
+      this.realtime.disconnectRoom(`d:${d.id}`);
     }
     if (devices.length) await this.audit.record({ action: 'device.revoked', entity: 'Employee', entityId: employeeId, meta: { count: devices.length, reason } });
     return devices.length;
   }
 
   // ── device-token endpoints ──────────────────────────────────────────────
-  async unpairCurrent(deviceId: string, opts: { awayBreak?: boolean } = {}) {
+  async unpairCurrent(deviceId: string, opts: { awayBreak?: boolean; reason?: string } = {}) {
     const d = await this.prisma.trackerDevice.update({
       where: { id: deviceId },
-      data: { status: 'REVOKED', revokedAt: new Date(), revokeReason: 'Signed out & unpaired on the device' },
+      data: { status: 'REVOKED', revokedAt: new Date(), revokeReason: opts.reason ?? 'Signed out & unpaired on the device' },
     });
     this.activeCache.delete(deviceId);
+    this.realtime.toUser(d.userId, 'device.unpaired', { deviceId, hostname: d.hostname });
     await this.audit.record({ action: 'device.unpaired', entity: 'TrackerDevice', entityId: deviceId, meta: { hostname: d.hostname } });
     // Signed out while punched in: on break until back (sign in again, punch, or the tracker works again).
     const onBreak = opts.awayBreak ? !!(await this.time.startAwayBreak(d.employeeId).catch((e) => (this.log.warn(`away break: ${(e as Error).message}`), null)))?.onBreak : false;
@@ -533,8 +712,9 @@ export class DevicesService {
       this.events.emit('tracker.liveChanged', { employeeId, deviceId, status: d.liveStatus, taskId: d.liveTaskId, prevTaskId: prev.liveTaskId });
     }
     // Working in the tracker again (e.g. signed in again on the desktop): a sign-out break ends. The
-    // grace lets a tracker that was just told to start its break report it first.
-    if (input.status === 'WORKING') await this.time.endAwayBreak(employeeId, new Date(), { minAgeMs: 90_000 });
+    // grace lets a tracker that was just told to start its break report it first. A tracker break still
+    // running on the server means its BREAK_END is on its way: that ends it at the exact second instead.
+    if (input.status === 'WORKING') await this.time.endAwayBreak(employeeId, new Date(), { minAgeMs: 90_000, keepIfTrackerBreak: true });
     const policy = await this.tctx.policyFor(employeeId);
     return { serverTime: new Date().toISOString(), deviceStatus: d.status === 'ACTIVE' ? 'ACTIVE' : 'REVOKED', policyUpdatedAt: policy.updatedAt };
   }

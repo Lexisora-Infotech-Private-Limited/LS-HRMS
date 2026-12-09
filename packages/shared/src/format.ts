@@ -7,6 +7,14 @@ import { activeCurrency, activeTimezone, formatGBP, formatGBPCompact, zonedDateK
  */
 export function formatINR(paise: number | bigint | null | undefined, opts: { decimals?: boolean } = {}): string {
   if (activeCurrency() === 'GBP') return formatGBP(paise, opts);
+  return formatRupees(paise, opts);
+}
+
+/**
+ * Always rupees, whatever the tenant's region: Lexisora's own subscription prices and SaaS
+ * invoices are in INR for every customer, so a UK workspace must see "₹ 179", not "£179".
+ */
+export function formatRupees(paise: number | bigint | null | undefined, opts: { decimals?: boolean } = {}): string {
   if (paise === null || paise === undefined) return '—';
   const rupees = Number(paise) / 100;
   const s = new Intl.NumberFormat('en-IN', {
@@ -23,6 +31,17 @@ export function formatINRCompact(paise: number | bigint): string {
   if (Math.abs(r) >= 1e7) return `₹ ${(r / 1e7).toFixed(1)} Cr`;
   if (Math.abs(r) >= 1e5) return `₹ ${(r / 1e5).toFixed(1)} L`;
   return formatINR(paise);
+}
+
+/**
+ * Always-rupee compact format (₹ 19.2 L, ₹ 1.4 Cr), whatever the viewer's region. For Lexisora's own
+ * subscription figures (MRR, SaaS invoices), which are billed in INR even to UK workspaces.
+ */
+export function formatRupeesCompact(paise: number | bigint): string {
+  const r = Number(paise) / 100;
+  if (Math.abs(r) >= 1e7) return `₹ ${(r / 1e7).toFixed(1)} Cr`;
+  if (Math.abs(r) >= 1e5) return `₹ ${(r / 1e5).toFixed(1)} L`;
+  return formatRupees(paise);
 }
 
 export const toPaise = (rupees: number): number => Math.round(rupees * 100);

@@ -18,7 +18,7 @@ import {
 } from '@lexisora/shared';
 import { useCan, useMe } from '@/lib/auth';
 import { useAction } from '@/lib/query';
-import { FormModal, type FieldDef } from '@/components/form';
+import { FormModal, MultiSelect, type FieldDef } from '@/components/form';
 import { useLookups, opts } from '@/components/lookups';
 import { DataTable, Pager, type Column } from '@/components/table';
 import { ConfirmDialog, ErrorBlock, Loading } from '@/components/ui';
@@ -469,6 +469,50 @@ function ManualTab() {
 
 const REQ_TABS = ['ALL', 'PENDING', 'APPROVED', 'REJECTED', 'CANCELLED'] as const;
 
+/** Leave settings → "Require HR approval after the manager" (two-level approval). */
+function ApprovalFlowCard() {
+  const s = useQuery({ queryKey: lpKeys.settings, queryFn: lpApi.settings });
+  const save = useAction((on: boolean) => lpApi.saveSettings({ ...s.data!, hrApprovalRequired: on }), {
+    success: (_x, on) => (on ? 'Time off now needs the Reporting Manager, then HR' : 'Time off now needs one approval'),
+    invalidate: [LEAVE_ALL, ['approvals']],
+  });
+  const lk = useLookups(['designations']);
+  const saveAuto = useAction((ids: string[]) => lpApi.saveSettings({ ...s.data!, autoApproveDesignationIds: ids }), {
+    success: 'Auto-approval updated',
+    invalidate: [LEAVE_ALL, ['approvals']],
+  });
+  const on = !!s.data?.hrApprovalRequired;
+  const autoIds = s.data?.autoApproveDesignationIds ?? [];
+  return (
+    <div style={{ display: 'flex', gap: 14, alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap', padding: '14px 16px', border: '1px solid var(--color-divider)', borderRadius: 12, background: 'var(--color-bg)' }}>
+      <div style={{ flexBasis: '100%', order: 2, borderTop: '1px solid var(--color-divider)', paddingTop: 12 }}>
+        <b>Auto-approve for senior designations</b>
+        <div className="faint" style={{ fontSize: 13, margin: '4px 0 8px' }}>
+          Time off applied by people with these designations (e.g. CEO, MD) is approved straight away, with no approver and no alert to anyone below them.
+        </div>
+        <MultiSelect
+          options={opts(lk.data, 'designations')}
+          value={autoIds}
+          onChange={(ids) => s.data && !saveAuto.isPending && saveAuto.mutate(ids)}
+        />
+      </div>
+      <div style={{ minWidth: 0, flex: 1 }}>
+        <b>Approval flow</b>
+        <div className="faint" style={{ fontSize: 13, marginTop: 4 }}>
+          {on
+            ? 'Reporting Manager approves first, then HR. Admin can approve at either step, which approves it fully. With no manager step (no approver, or the approver is HR), one HR approval is enough.'
+            : 'One approval: the Reporting Manager (or the next manager up who can approve). HR and Admin can approve any request.'}
+        </div>
+      </div>
+      <label className="switch">
+        <input type="checkbox" role="switch" checked={on} disabled={!s.data || save.isPending} onChange={(e) => save.mutate(e.target.checked)} />
+        <span className="switch-track"><span className="switch-thumb" /></span>
+        Require HR approval after the manager
+      </label>
+    </div>
+  );
+}
+
 function RequestsTab() {
   const [status, setStatus] = useState<(typeof REQ_TABS)[number]>('ALL');
   const [q, setQ] = useState('');
@@ -511,7 +555,7 @@ function RequestsTab() {
     { key: 'n', header: 'Days', num: true, render: (r) => <b className="tnum">{fmtDays(r.days)}</b> },
     { key: 'r', header: 'Reason', render: (r) => <span className="hrl-wrap">{r.reason ?? '—'}</span> },
     { key: 'a', header: 'Approver', render: (r) => r.approverName ?? '—' },
-    { key: 's', header: 'Status', render: (r) => <span className={`em-status s-${reqKind(r.status)}`}><i aria-hidden="true" />{LEAVE_STATUS_LABEL[r.status]}</span> },
+    { key: 's', header: 'Status', render: (r) => <span className={`em-status s-${reqKind(r.status)}`} title={r.managerApprovedByName ? `Approved by ${r.managerApprovedByName} (Reporting Manager)` : undefined}><i aria-hidden="true" />{r.statusLabel}</span> },
     {
       key: 'x',
       header: '',
@@ -528,6 +572,7 @@ function RequestsTab() {
   const REQ_ICON: Record<(typeof REQ_TABS)[number], IconName> = { ALL: 'listChecks', PENDING: 'hourglass', APPROVED: 'checkCircle', REJECTED: 'xCircle', CANCELLED: 'arrowLeft' };
   return (
     <div className="stack" style={{ gap: 12 }}>
+      <ApprovalFlowCard />
       <RcSeg
         label="Request status"
         options={REQ_TABS.map((s) => ({ value: s, icon: REQ_ICON[s], label: s === 'ALL' ? 'All' : s === 'CANCELLED' ? 'Withdrawn / cancelled' : LEAVE_STATUS_LABEL[s], count: list.data ? count(s) : undefined }))}

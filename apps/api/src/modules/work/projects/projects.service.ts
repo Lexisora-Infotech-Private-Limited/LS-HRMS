@@ -149,6 +149,7 @@ export class ProjectsService {
 
   // ── Detail ──────────────────────────────────────────────────────────────
   async boards(v: Viewer, p: { id: string; leadEmployeeId: string | null; boardDepartmentIds: string[]; isSystem: boolean }): Promise<BoardInfo[]> {
+    if (p.isSystem) return this.internalBoards(v);
     if (!p.boardDepartmentIds.length) return [];
     const depts = await this.prisma.department.findMany({ where: { id: { in: p.boardDepartmentIds } } });
     const names = await this.names(depts.map((d) => d.leadEmployeeId).concat(p.leadEmployeeId));
@@ -171,6 +172,27 @@ export class ProjectsService {
       });
     }
     return out;
+  }
+
+  /** Internal project: one board per department (mine first); members are the department's people. */
+  private async internalBoards(v: Viewer): Promise<BoardInfo[]> {
+    const ids = await this.access.internalBoardIds(v);
+    if (!ids.length) return [];
+    const depts = await this.prisma.department.findMany({ where: { id: { in: ids } }, orderBy: { name: 'asc' } });
+    const names = await this.names(depts.map((d) => d.leadEmployeeId));
+    const counts = await this.prisma.employee.groupBy({ by: ['departmentId'], where: { departmentId: { in: ids }, status: { not: 'EXITED' } }, _count: { _all: true } });
+    const countOf = new Map(counts.map((c) => [c.departmentId, c._count._all]));
+    return depts
+      .sort((a, b) => Number(b.id === v.departmentId) - Number(a.id === v.departmentId))
+      .map((d) => ({
+        departmentId: d.id,
+        name: d.name,
+        locked: false,
+        leadEmployeeId: d.leadEmployeeId,
+        leadName: d.leadEmployeeId ? (names.get(d.leadEmployeeId) ?? null) : null,
+        memberCount: countOf.get(d.id) ?? 0,
+        canManage: false,
+      }));
   }
 
   async detail(id: string): Promise<ProjectDetail> {

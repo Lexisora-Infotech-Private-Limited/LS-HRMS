@@ -30,6 +30,8 @@ type AuthState = {
 };
 
 const Ctx = createContext<AuthState | null>(null);
+/** Who signed in last in this browser (all tabs share the session cookie). */
+const SESSION_KEY = 'lx.session';
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<SessionUser | null>(null);
@@ -37,14 +39,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const qc = useQueryClient();
 
   const acceptSession = useCallback((r: LoginResponse) => {
+    // Other tabs of this browser still showing someone else reload as this person (same session cookie).
+    try {
+      localStorage.setItem(SESSION_KEY, JSON.stringify({ userId: r.user.id, at: Date.now() }));
+    } catch {}
     setAccessToken(r.accessToken);
     applyRegion(r.user);
     setUser(r.user);
     applyBranding(r.user.branding);
     connectSocket(r.accessToken);
     // Signed in again: a break started by signing out while punched in ends now (no-op otherwise).
-    if (r.user.employeeId && r.user.permissions?.includes('attendance.self')) void post('/attendance/me/break', { action: 'END' }).catch(() => undefined);
-  }, []);
+    // The dashboard may have read today's attendance before this finished (still "on break", clock
+    // stopped), and the realtime push can arrive before the socket is connected: re-read it now.
+    if (r.user.employeeId && r.user.permissions?.includes('attendance.self')) {
+      void post('/attendance/me/break', { action: 'END' })
+        .catch(() => undefined)
+        .finally(() => {
+          void qc.invalidateQueries({ queryKey: ['time'] });
+          void qc.invalidateQueries({ queryKey: ['home', 'today'] });
+        });
+    }
+  }, [qc]);
 
   useEffect(() => {
     const off = onSessionRefreshed((d) => {
@@ -66,6 +81,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       off();
     };
   }, []);
+
+  // Someone else signed in in another tab (web sign-in, or the tracker's "Switch account"): the cookie is
+  // theirs now, so this tab must not keep showing — or acting as — the previous person.
+  const userId = user?.id ?? null;
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== SESSION_KEY || !e.newValue) return;
+      try {
+        const next = (JSON.parse(e.newValue) as { userId?: string }).userId;
+        if (next && next !== userId) window.location.reload();
+      } catch {}
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [userId]);
 
   // Proactively refresh a minute before the 15-minute access token expires.
   useEffect(() => {
@@ -130,4 +160,13 @@ export function useMe(): SessionUser {
 
 export function useCan() {
   return useAuth().can;
+}
+
+/**
+ * True when the signed-in account is linked to an employee record. Self-service calls
+ * (`/…/me/…`, `/…/mine`) need one; a pure Admin / CEO login without an employee profile
+ * must not fire them, or the API answers 400 NO_EMPLOYEE. Guard such queries with this.
+ */
+export function useIsEmployee(): boolean {
+  return !!useAuth().user?.employeeId;
 }

@@ -261,6 +261,33 @@ describe('lock / suspend / app gaps', () => {
     expect(mins(t.breakSec)).toBe(47);
   });
 
+  it('a task switch pushed while locked never turns the locked time into work', () => {
+    const e = make();
+    e.punchIn(ist('09:30'), 'AT-101');
+    e.lock(ist('13:00'), 'LOCK', ist('13:00'));
+    const sw = e.switchTask(ist('13:20'), 'AT-202');
+    expect(sw.segments.map((s) => [s.taskId, s.endedAt])).toEqual([['AT-101', ist('13:00')]]);
+    expect(mins(e.totals(ist('13:30')).workedSec)).toBe(210); // still frozen at 13:00
+    expect(e.unlock(ist('13:40'), 'UNLOCK').idleStarted).toBe(true);
+    e.resolveIdle(ist('13:40'), 'BREAK');
+    const t = e.totals(ist('13:40'));
+    expect(mins(t.workedSec)).toBe(210);
+    expect(mins(t.breakSec)).toBe(40);
+    noOverlap(e.snapshot().segments);
+  });
+
+  it('a break started while locked (web sign-out) starts where the PC went away', () => {
+    const e = make();
+    e.punchIn(ist('09:30'), 'AT-101');
+    e.lock(ist('13:00'), 'LOCK', ist('13:00'));
+    const br = e.startBreak(ist('13:20'));
+    expect(br.events[0]).toMatchObject({ type: 'BREAK_START', at: ist('13:00') });
+    expect(br.segments[0]?.endedAt).toBe(ist('13:00'));
+    const t = e.totals(ist('13:30'));
+    expect(mins(t.workedSec)).toBe(210);
+    expect(mins(t.breakSec)).toBe(30);
+  });
+
   it('a short lock is voided back to work', () => {
     const e = make();
     e.punchIn(ist('09:30'), 'AT-101');

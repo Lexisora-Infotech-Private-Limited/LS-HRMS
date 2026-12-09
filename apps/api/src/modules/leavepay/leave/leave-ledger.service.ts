@@ -82,7 +82,7 @@ export class LeaveLedgerService {
   /** Recompute the LeaveBalance row from ledger + pending requests. */
   async recompute(employeeId: string, leaveTypeId: string, year: number, tx: Tx = this.prisma) {
     const [type, emp, entries, pending] = await Promise.all([
-      tx.leaveType.findUniqueOrThrow({ where: { id: leaveTypeId }, include: { creditRules: { where: { active: true } } } }),
+      tx.leaveType.findUniqueOrThrow({ where: { id: leaveTypeId }, include: { creditRules: { where: { active: true, tenantId: currentTenantId() } } } }),
       tx.employee.findUniqueOrThrow({ where: { id: employeeId }, select: { joiningDate: true, employmentType: true } }),
       tx.leaveLedgerEntry.findMany({ where: { employeeId, leaveTypeId, leaveYear: year }, select: { txType: true, days: true } }),
       this.pendingUnits(employeeId, leaveTypeId, year, tx),

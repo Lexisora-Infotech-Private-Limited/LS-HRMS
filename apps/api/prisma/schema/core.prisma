@@ -14,21 +14,21 @@ enum TenantIsolation {
 
 /// A client company on the platform. Not tenant-scoped itself.
 model Tenant {
-  id          String          @id @default(cuid())
-  name        String
-  legalName   String?
-  domain      String          @unique // e.g. lexisora.hrms.app
-  slug        String          @unique // e.g. lexisora
-  status      TenantStatus    @default(ACTIVE)
-  isolation   TenantIsolation @default(SHARED)
-  gstin       String?
-  pan         String?
-  address     String?
-  city        String?
-  stateCode   String? // GST state code, e.g. "24" Gujarat — drives CGST+SGST vs IGST
-  stateName   String?
-  phone       String?
-  timezone    String          @default("Asia/Kolkata")
+  id           String          @id @default(cuid())
+  name         String
+  legalName    String?
+  domain       String          @unique // e.g. lexisora.hrms.app
+  slug         String          @unique // e.g. lexisora
+  status       TenantStatus    @default(ACTIVE)
+  isolation    TenantIsolation @default(SHARED)
+  gstin        String?
+  pan          String?
+  address      String?
+  city         String?
+  stateCode    String? // GST state code, e.g. "24" Gujarat — drives CGST+SGST vs IGST
+  stateName    String?
+  phone        String?
+  timezone     String          @default("Asia/Kolkata")
   /// Country the tenant runs in: IN (default, original behaviour) | GB. Drives currency, time zone, payroll and tax rules.
   region      String          @default("IN")
   brandAccent String          @default("#b68235")
@@ -37,6 +37,8 @@ model Tenant {
   /// Font pairing key (FONT_PAIRS); null = Lexisora classic.
   brandFont   String?
   logoFileId  String?
+  /// Login page design (shared LoginBranding: layout, side colours, decor, own logo, panel text); null = the default Lexisora login.
+  brandLogin  Json?
   createdAt   DateTime        @default(now())
   updatedAt   DateTime        @updatedAt
 }
@@ -64,23 +66,23 @@ model Role {
 }
 
 model User {
-  id              String     @id @default(cuid())
+  id              String         @id @default(cuid())
   tenantId        String
   email           String
   passwordHash    String?
   name            String
-  status          UserStatus @default(ACTIVE)
+  status          UserStatus     @default(ACTIVE)
   roleId          String
-  role            Role       @relation(fields: [roleId], references: [id])
+  role            Role           @relation(fields: [roleId], references: [id])
   /// Lexisora platform operator (Tenants screen). Never grants access to tenant private data.
-  isPlatformAdmin Boolean    @default(false)
+  isPlatformAdmin Boolean        @default(false)
   lastLoginAt     DateTime?
-  inviteToken     String?    @unique
+  inviteToken     String?        @unique
   inviteExpiresAt DateTime?
   employee        Employee?
   refreshTokens   RefreshToken[]
-  createdAt       DateTime   @default(now())
-  updatedAt       DateTime   @updatedAt
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
 
   // Back-relations added by domain modules (insert your lines directly under your marker):
   // @backrel:platform:User
@@ -91,7 +93,7 @@ model User {
   // @backrel:work:User
   // @backrel:finance:User
   // @backrel:workplace:User
-  presence        UserPresence?
+  presence UserPresence?
 
   @@unique([tenantId, email])
   @@index([tenantId])
@@ -129,14 +131,14 @@ model PasswordResetToken {
 // ── Org masters ────────────────────────────────────────────────────────────
 
 model Department {
-  id        String     @id @default(cuid())
-  tenantId  String
-  name      String
-  code      String?
+  id             String     @id @default(cuid())
+  tenantId       String
+  name           String
+  code           String?
   /// Team lead who allocates members to this department's task board.
   leadEmployeeId String?
-  employees Employee[]
-  createdAt DateTime   @default(now())
+  employees      Employee[]
+  createdAt      DateTime   @default(now())
 
   // Back-relations added by domain modules (insert your lines directly under your marker):
   // @backrel:platform:Department
@@ -202,63 +204,67 @@ enum TaxRegime {
 }
 
 model Employee {
-  id                    String         @id @default(cuid())
-  tenantId              String
-  userId                String?        @unique
-  user                  User?          @relation(fields: [userId], references: [id])
-  empCode               String // LX-0142, interns LX-I-021
-  firstName             String
-  lastName              String
-  fullName              String
-  officialEmail         String
-  personalEmail         String?
-  phone                 String?
-  photoFileId           String?
-  departmentId          String?
-  department            Department?    @relation(fields: [departmentId], references: [id])
-  designationId         String?
-  designation           Designation?   @relation(fields: [designationId], references: [id])
-  branchId              String?
-  branch                Branch?        @relation(fields: [branchId], references: [id])
+  id                            String         @id @default(cuid())
+  tenantId                      String
+  userId                        String?        @unique
+  user                          User?          @relation(fields: [userId], references: [id])
+  empCode                       String // LX-0142, interns LX-I-021
+  firstName                     String
+  lastName                      String
+  fullName                      String
+  officialEmail                 String
+  personalEmail                 String?
+  phone                         String?
+  photoFileId                   String?
+  departmentId                  String?
+  department                    Department?    @relation(fields: [departmentId], references: [id])
+  designationId                 String?
+  designation                   Designation?   @relation(fields: [designationId], references: [id])
+  branchId                      String?
+  branch                        Branch?        @relation(fields: [branchId], references: [id])
   /// Reporting Manager (Level-2 approver, leave approver).
-  managerId             String?
-  manager               Employee?      @relation("ReportingManager", fields: [managerId], references: [id])
-  reports               Employee[]     @relation("ReportingManager")
-  employmentType        EmploymentType @default(FULL_TIME)
-  workMode              WorkMode       @default(OFFICE)
-  workLocationId        String?
-  shiftId               String?
+  managerId                     String?
+  manager                       Employee?      @relation("ReportingManager", fields: [managerId], references: [id])
+  reports                       Employee[]     @relation("ReportingManager")
+  employmentType                EmploymentType @default(FULL_TIME)
+  workMode                      WorkMode       @default(OFFICE)
+  workLocationId                String?
+  shiftId                       String?
   /// Per-employee override of the tracker's screenshot cadence (minutes); null = use the AttendancePolicy default. Set by RM/Project Lead/HR.
   screenshotIntervalOverrideMin Int?
-  status                EmployeeStatus @default(ONBOARDING)
-  joiningDate           DateTime?      @db.Date
-  confirmationDate      DateTime?      @db.Date
-  noticeStartDate       DateTime?      @db.Date
-  exitDate              DateTime?      @db.Date
-  exitReason            String?
-  dateOfBirth           DateTime?      @db.Date
-  gender                String?
-  bloodGroup            String?
-  maritalStatus         String?
-  address               String?
-  emergencyContactName  String?
-  emergencyContactPhone String?
+  status                        EmployeeStatus @default(ONBOARDING)
+  joiningDate                   DateTime?      @db.Date
+  confirmationDate              DateTime?      @db.Date
+  /// Probation ends on this date unless confirmed earlier or extended (null = no probation on record).
+  probationEndDate              DateTime?      @db.Date
+  /// Fixed-term / contract staff: the date the contract ends (null = open-ended).
+  contractEndDate               DateTime?      @db.Date
+  noticeStartDate               DateTime?      @db.Date
+  exitDate                      DateTime?      @db.Date
+  exitReason                    String?
+  dateOfBirth                   DateTime?      @db.Date
+  gender                        String?
+  bloodGroup                    String?
+  maritalStatus                 String?
+  address                       String?
+  emergencyContactName          String?
+  emergencyContactPhone         String?
   // Statutory & bank (encrypted at rest via the crypto service; *Enc columns hold ciphertext)
-  panEnc                String?
-  aadhaarEnc            String?
-  aadhaarLast4          String?
-  uan                   String?
-  esicNumber            String?
-  bankAccountEnc        String?
-  bankAccountLast4      String?
-  bankIfsc              String?
-  bankName              String?
-  taxRegime             TaxRegime      @default(NEW)
+  panEnc                        String?
+  aadhaarEnc                    String?
+  aadhaarLast4                  String?
+  uan                           String?
+  esicNumber                    String?
+  bankAccountEnc                String?
+  bankAccountLast4              String?
+  bankIfsc                      String?
+  bankName                      String?
+  taxRegime                     TaxRegime      @default(NEW)
   // UK tenants only (region GB): National Insurance number (encrypted) and bank sort code.
-  niNumberEnc           String?
-  niNumberLast4         String?
-  bankSortCode          String?
-  tshirtSize            String?
+  niNumberEnc                   String?
+  niNumberLast4                 String?
+  bankSortCode                  String?
+  tshirtSize                    String?
   /// Soft delete (Employees → Delete): hidden from every list; restorable. Login is disabled while deleted.
   deletedAt             DateTime?
   deletedByName         String?
@@ -372,4 +378,84 @@ model Setting {
   updatedAt DateTime @updatedAt
 
   @@unique([tenantId, key])
+}
+
+// ── Approval delegation (out-of-office approver) ────────────────────────────
+
+/// While `fromEmployeeId` is away (startsOn..endsOn, both inclusive, tenant-local dates), new
+/// requests that would go to them go to `toEmployeeId`, and their pending ones move there when
+/// the delegation starts. When it ends (or is revoked) whatever the delegate has not decided
+/// goes back to whoever the normal routing picks.
+model ApprovalDelegation {
+  id             String    @id @default(cuid())
+  tenantId       String
+  fromEmployeeId String
+  toEmployeeId   String
+  startsOn       DateTime  @db.Date
+  endsOn         DateTime  @db.Date
+  reason         String?
+  createdByName  String?
+  /// Set when pending items were moved to the delegate (start day reached).
+  activatedAt    DateTime?
+  /// Set when items were released back (end passed or revoked).
+  endedAt        DateTime?
+  revokedAt      DateTime?
+  revokedByName  String?
+  createdAt      DateTime  @default(now())
+
+  @@index([tenantId, fromEmployeeId, endsOn])
+  @@index([tenantId, toEmployeeId, endsOn])
+}
+
+// ── Integration centre ──────────────────────────────────────────────────────
+
+/// Outgoing chat / webhook notifications (Slack, Microsoft Teams, or any HTTPS endpoint) for a
+/// chosen set of events. The URL is a secret (whoever has it can post), so it is stored encrypted.
+model OutboundWebhook {
+  id              String    @id @default(cuid())
+  tenantId        String
+  name            String
+  /// SLACK | TEAMS | GENERIC
+  kind            String
+  urlEnc          String
+  /// Last few characters of the host + path, for display only.
+  urlHint         String
+  /// GENERIC only: HMAC-SHA256 signing secret (encrypted).
+  secretEnc       String?
+  events          String[]
+  active          Boolean   @default(true)
+  lastStatus      String?
+  lastAt          DateTime?
+  failCount       Int       @default(0)
+  createdByName   String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([tenantId, active])
+}
+
+/// What went wrong (and what was delivered) between the HRMS and outside systems: background
+/// jobs that ran out of retries, webhook deliveries, mail failures. Shown on the Integrations page
+/// with a retry where retrying is safe. Never holds pay amounts, documents or full addresses.
+model IntegrationLog {
+  id           String    @id @default(cuid())
+  tenantId     String
+  /// e.g. "job", "webhook", "mail".
+  integration  String
+  /// Job name, webhook event key or "send".
+  action       String
+  /// SUCCESS | FAILED
+  status       String
+  message      String
+  /// Job name + ids, or the webhook id + body: what a retry needs. No personal data beyond ids.
+  retryData    Json?
+  retryable    Boolean   @default(false)
+  attempts     Int       @default(1)
+  webhookId    String?
+  resolvedAt   DateTime?
+  resolvedByName String?
+  createdAt    DateTime  @default(now())
+
+  @@index([tenantId, status, createdAt])
+  @@index([tenantId, integration, createdAt])
 }

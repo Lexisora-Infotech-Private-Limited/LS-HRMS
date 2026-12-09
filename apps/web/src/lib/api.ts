@@ -112,6 +112,8 @@ export async function api<T = unknown>(path: string, opts: Opts = {}, retry = tr
     const text = String(data);
     const fallback = /^\s*</.test(text) ? (res.status >= 500 ? 'The server is not reachable right now. Please try again in a moment.' : 'Request failed') : text;
     const e = (typeof data === 'object' ? data : { message: fallback }) as Partial<ApiError>;
+    // The workspace was suspended while signed in: end the session (sign-in then explains why).
+    if (res.status === 403 && e.code === 'WORKSPACE_SUSPENDED') onSessionExpired?.();
     throw new HttpError(res.status, e.code ?? 'ERROR', e.message ?? 'Request failed', e.details);
   }
   return data as T;

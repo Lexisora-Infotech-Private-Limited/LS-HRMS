@@ -15,6 +15,7 @@ import { ReviewService } from './review.service';
 import { TrackerAlertsService } from './tracker-alerts.service';
 import { addDays } from './tracker.rules';
 import { tenantsForCron } from '../../core/region/region-cache';
+import { IntegrationRegistry } from '../../core/integrations/integrations.service';
 
 /**
  * Registrations (auth hook, file access, approval counts), cross-domain event consumers,
@@ -34,9 +35,19 @@ export class TrackerJobs implements OnModuleInit {
     private readonly ingest: IngestService,
     private readonly review: ReviewService,
     private readonly alerts: TrackerAlertsService,
+    private readonly integrations: IntegrationRegistry,
   ) {}
 
   onModuleInit() {
+    // Integrations page: paired desktop trackers and whether they are syncing.
+    this.integrations.register(async () => {
+      const devs = await this.prisma.trackerDevice.findMany({ where: { status: 'ACTIVE' }, select: { lastSyncAt: true, queueDepth: true } });
+      if (!devs.length) return null;
+      const backlog = devs.filter((d) => d.queueDepth > 500).length;
+      const last = devs.map((d) => d.lastSyncAt).filter((d): d is Date => !!d).sort((a, b) => b.getTime() - a.getTime())[0];
+      return { key: 'tracker', label: 'Desktop time tracker', category: 'Time & devices', state: backlog ? 'attention' : 'connected', detail: backlog ? `${backlog} computer${backlog === 1 ? ' has' : 's have'} a large backlog of activity waiting to upload.` : `${devs.length} computer${devs.length === 1 ? '' : 's'} paired.`, link: '/devices', lastActivityAt: last?.toISOString() ?? null };
+    });
+
     // Revoked / unpaired device tokens stop authenticating immediately.
     deviceTokenHooks.isDeviceActive = (deviceId, tenantId) => this.devices.isDeviceActive(deviceId, tenantId);
 

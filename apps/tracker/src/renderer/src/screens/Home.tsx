@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { HR_POLICY_FOOTNOTE } from '@tracker-shared/copy';
 import type { SettingsRow, TimelineBar, TrackerTab, ViewState } from '@tracker-shared/ipc';
 import { CONFIRM_CODES, run } from '../bridge';
-import { ConfirmDialog, UnpairOfflineDialog } from './Dialogs';
+import { ConfirmDialog, SwitchAccountDialog, UnpairOfflineDialog } from './Dialogs';
 
 const TABS: [TrackerTab, string][] = [
   ['track', 'Tracker'],
@@ -298,7 +298,7 @@ function Timeline({ bars }: { bars: TimelineBar[] }) {
 }
 
 // ── Settings tab ─────────────────────────────────────────────────────────
-type UnpairDialog = null | { kind: 'punchOut' } | { kind: 'offline'; message: string };
+type UnpairDialog = null | { kind: 'punchOut' } | { kind: 'offline'; message: string } | { kind: 'switch' };
 
 function SettingsTab({ s }: { s: ViewState }) {
   const [dialog, setDialog] = useState<UnpairDialog>(null);
@@ -323,9 +323,18 @@ function SettingsTab({ s }: { s: ViewState }) {
         </button>
         <span className="tw-muted-11">{s.lastSyncAt ? `Last synced ${s.lastSyncAt}` : s.queued ? `${s.queued} waiting to sync` : ''}</span>
       </div>
+      {s.account && (
+        <div className="tw-muted-12" data-testid="signed-in-as">
+          Signed in as <b>{s.account.name}</b> · {s.account.email}
+        </div>
+      )}
+      <button type="button" className="btn btn-secondary btn-block" disabled={s.unpair.busy} onClick={() => setDialog({ kind: 'switch' })}>
+        Switch account
+      </button>
       <button type="button" className="btn btn-secondary tw-signout" disabled={s.unpair.busy} onClick={() => void signOut()}>
         {s.unpair.progress ?? 'Sign out & unpair'}
       </button>
+      {dialog?.kind === 'switch' && <SwitchAccountDialog current={s.account?.name ?? 'Someone'} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'punchOut' && (
         <ConfirmDialog
           title={s.mode === 'MONITOR_ONLY' ? 'Sign out while punched in?' : "You're punched in · go on break?"}

@@ -1,5 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
+import { Loading } from '@/components/ui';
 import type { LoginResponse } from '@lexisora/shared';
 import { post } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -17,7 +19,7 @@ const RECOVER_ASIDE = {
 
 export function ForgotPasswordPage() {
   const [sp] = useSearchParams();
-  const [workspace, setWorkspace] = useState(sp.get('workspace') ?? 'lexisora.hrms.app');
+  const [workspace, setWorkspace] = useState(sp.get('workspace') ?? '');
   const [email, setEmail] = useState('');
   const [sent, setSent] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -26,13 +28,14 @@ export function ForgotPasswordPage() {
       {sent ? (
         <div className="lg-sent">
           <span className="lg-sent-ic" aria-hidden="true"><Icon name="send" size={20} /></span>
-          <span>If an account exists for <b>{email}</b>, a reset link is on its way. It expires in one hour.</span>
+          <span>We have sent a reset link to <b>{email}</b>. It expires in one hour.</span>
         </div>
       ) : (
         <form
           className="stack"
           onSubmit={async (e) => {
             e.preventDefault();
+            setError(null);
             try {
               await post('/auth/forgot-password', { workspace, email });
               setSent(true);
@@ -41,14 +44,53 @@ export function ForgotPasswordPage() {
             }
           }}
         >
-          <div className="field"><label htmlFor="fp-ws">Workspace</label><input id="fp-ws" className="input" value={workspace} onChange={(e) => setWorkspace(e.target.value)} required /></div>
-          <div className="field"><label htmlFor="fp-email">Official email</label><input id="fp-email" className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required /></div>
-          {error && <div className="field-error">{error}</div>}
+          <div className="field"><label htmlFor="fp-ws">Workspace</label><input id="fp-ws" className="input" value={workspace} onChange={(e) => { setWorkspace(e.target.value); setError(null); }} required /></div>
+          <div className="field"><label htmlFor="fp-email">Official email</label><input id="fp-email" className="input" type="email" value={email} onChange={(e) => { setEmail(e.target.value); setError(null); }} aria-invalid={!!error} aria-describedby={error ? 'fp-error' : undefined} required /></div>
+          {error && <div id="fp-error" className="field-error" role="alert">{error}</div>}
           <button className="btn btn-primary btn-block lg-submit">Send reset link</button>
         </form>
       )}
       <div className="lg-links" style={{ fontSize: 13 }}>
         <Link to="/login">← Back to sign in</Link>
+      </div>
+    </AuthShell>
+  );
+}
+
+/**
+ * Opened by the desktop tracker after "Switch account" (<server>/tracker-signin?t=…): this browser signs
+ * in as the person now using the tracker on this PC. Whoever was signed in here is signed out (the server
+ * ends that session; other open tabs reload as the new person).
+ */
+export function TrackerSignInPage() {
+  const { ready, acceptSession } = useAuth();
+  const nav = useNavigate();
+  const qc = useQueryClient();
+  const [error, setError] = useState<string | null>(null);
+  // Read once, then drop it from the address bar: the code is single-use.
+  const [token] = useState(() => new URLSearchParams(window.location.search).get('t') ?? '');
+  const started = useRef(false);
+  useEffect(() => {
+    if (window.location.search) window.history.replaceState(null, '', window.location.pathname);
+  }, []);
+  useEffect(() => {
+    // Wait for the page-load session restore, so it can't put the previous person back afterwards.
+    if (!ready || started.current) return;
+    started.current = true;
+    if (!token) return setError('This sign-in link is incomplete. Sign in with your email and password.');
+    post<LoginResponse>('/auth/tracker-signin', { token })
+      .then((r) => {
+        qc.clear();
+        acceptSession(r);
+        nav('/dashboard', { replace: true });
+      })
+      .catch((err) => setError((err as Error).message));
+  }, [ready, token, acceptSession, nav, qc]);
+  return (
+    <AuthShell label="Tracker sign-in" aside={RECOVER_ASIDE} title="Signing you in" sub={error ? undefined : 'Following the account you switched to in the Lexisora Tracker…'}>
+      {error ? <div className="field-error" role="alert">{error}</div> : <Loading label="Signing in…" />}
+      <div className="lg-links" style={{ fontSize: 13 }}>
+        <Link to="/login">Sign in with email and password</Link>
       </div>
     </AuthShell>
   );

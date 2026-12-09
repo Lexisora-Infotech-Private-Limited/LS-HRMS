@@ -154,6 +154,8 @@ export type LeavePreview = {
   warnings: string[];
   blocks: string[];
   approver: { id: string; name: string } | null;
+  /** The applicant's designation is set to auto-approve (Leave settings): approved on submit, no approver. */
+  autoApprove?: boolean;
   /** This leave type needs a supporting document for this many days (LeaveType.documentRequiredAfterDays). */
   documentRequired: boolean;
 };
@@ -197,6 +199,10 @@ export type LeaveRequestRow = {
    * is paid"): the leave was settled in salary, so it can no longer be cancelled.
    */
   payrollClosed: string | null;
+  /** Two-level approval: MANAGER = with the Reporting Manager, HR = manager approved, waiting for HR. */
+  approvalStage: 'MANAGER' | 'HR';
+  /** Who gave the manager approval (two-level approval), else null. */
+  managerApprovedByName: string | null;
   /** Actions the viewer may take. */
   can: { withdraw: boolean; cancel: boolean; requestCancel: boolean; approve: boolean; reject: boolean; decideCancellation: boolean };
 };
@@ -348,6 +354,13 @@ export const leaveSettingsSchema = z.object({
   teamOverlapWarnPct: z.coerce.number().int().min(0).max(100),
   /** Leave type (code) that late-mark penalties and late-arrival half days are taken from before LOP. */
   latePenaltyLeaveCode: z.string().trim().min(1).max(10).default('CL'),
+  /**
+   * Two-level approval: after the Reporting Manager approves, HR approves too (Admin can approve at
+   * either step, final). With no manager step (no approver, or the approver is HR) one HR approval is enough.
+   */
+  hrApprovalRequired: z.boolean().default(false),
+  /** Designations (e.g. CEO, MD) whose own time off is approved at once, with no approver. */
+  autoApproveDesignationIds: z.array(z.string().min(1)).max(50).default([]),
 });
 export type LeaveSettings = z.infer<typeof leaveSettingsSchema>;
 

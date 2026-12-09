@@ -26,8 +26,13 @@ import { SequenceService } from './registry/sequence.service';
 import { EventsService } from './registry/events.service';
 import { ApprovalCountsService, RegistriesController, SearchService } from './registry/registries';
 import { PermissionSyncService } from './registry/permission-sync.service';
+import { ComplianceController, ComplianceRegistry } from './registry/compliance.registry';
 import { RegionController, RegionService } from './region/region.service';
 import { RegionCronService } from './region/region-cron.service';
+import { DelegationController, DelegationService } from './org/delegation.service';
+import { AnalyticsController, AnalyticsService } from './analytics/analytics.service';
+import { AssistantController, AssistantService } from './assistant/assistant.service';
+import { IntegrationLogService, IntegrationRegistry, IntegrationsController, IntegrationsService, WebhookService } from './integrations/integrations.service';
 
 const SHARED = [
   LookupsService,
@@ -35,6 +40,7 @@ const SHARED = [
   EventsService,
   ApprovalCountsService,
   SearchService,
+  ComplianceRegistry,
   PermissionSyncService,
   AuthService,
   TokenService,
@@ -48,6 +54,13 @@ const SHARED = [
   JobsService,
   PdfService,
   OrgService,
+  DelegationService,
+  AnalyticsService,
+  IntegrationRegistry,
+  IntegrationLogService,
+  WebhookService,
+  IntegrationsService,
+  AssistantService,
   RegionService,
 ];
 
@@ -55,7 +68,7 @@ const SHARED = [
 @Global()
 @Module({
   imports: [PrismaModule, JwtModule.register({})],
-  controllers: [AuthController, NotificationsController, FilesController, HealthController, LookupsController, RegistriesController, RegionController],
+  controllers: [AuthController, NotificationsController, FilesController, HealthController, LookupsController, RegistriesController, ComplianceController, RegionController, DelegationController, AnalyticsController, IntegrationsController, AssistantController],
   providers: [
     ...SHARED,
     RegionCronService,

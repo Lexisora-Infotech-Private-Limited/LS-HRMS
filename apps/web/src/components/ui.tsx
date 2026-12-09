@@ -195,6 +195,9 @@ export function ErrorBlock({ error, retry }: { error: unknown; retry?: () => voi
   );
 }
 
+/** How many dialogs are open: the page behind stays locked until the last one closes. */
+let openDialogCount = 0;
+
 /**
  * Every popup (dialogs and side drawers) closes only from its own ×/Cancel/Close buttons or the
  * Escape key, never from a click on the dimmed area outside it, so a stray click can't throw
@@ -206,6 +209,19 @@ export function Modal({ title, onClose, children, actions, wide, className }: { 
     window.addEventListener('keydown', k);
     return () => window.removeEventListener('keydown', k);
   }, [onClose]);
+  // Lock the page behind the dialog: only one scrollbar, and the background never scrolls. The
+  // reserved scrollbar-gutter (design-system.css) means locking does not shift the layout.
+  useEffect(() => {
+    openDialogCount += 1;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      openDialogCount -= 1;
+      if (openDialogCount <= 0) {
+        openDialogCount = 0;
+        document.body.style.overflow = '';
+      }
+    };
+  }, []);
   return (
     <div className="dialog-backdrop">
       <div className={`dialog${wide ? ' dialog-wide' : ''}${className ? ` ${className}` : ''}`} role="dialog" aria-modal onMouseDown={(e) => e.stopPropagation()}>

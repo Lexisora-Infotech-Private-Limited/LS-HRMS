@@ -1,0 +1,25 @@
+# HTTPS front door for the office network (profile "calls" in docker-compose.prod.yml).
+# Browsers allow camera, microphone and screen sharing only on HTTPS pages, so calls need this.
+# Caddy runs its own small certificate authority: install its root certificate once on every
+# office PC (deploy/install-hrms-cert.cmd). Plain http:// on port 80 keeps working as before
+# (biometric devices, old bookmarks); only calls need the https:// address.
+{
+	local_certs
+	skip_install_trust
+	# Browsers send no server name (SNI) when the address is an IP; use this certificate then.
+	default_sni {$HRMS_HOST}
+}
+
+https://{$HRMS_HOST}, https://localhost {
+	tls internal
+
+	# LiveKit signalling for Comms hub calls: LIVEKIT_URL=wss://<host>/livekit
+	handle_path /livekit/* {
+		reverse_proxy livekit:7880
+	}
+
+	# Everything else: the HRMS web app (which proxies /api and /socket.io to the API).
+	handle {
+		reverse_proxy web:80
+	}
+}

@@ -39,6 +39,11 @@ export function NoticeFormModal({ notice, onClose, onSaved }: { notice?: NoticeD
   const visibility: 'GLOBAL' | 'TEAM' = vis ?? (o?.canGlobal ? 'GLOBAL' : 'TEAM');
   const emailOn = email ?? visibility === 'GLOBAL';
   const scheduled = !live && !!publishAt && new Date(fromLocalInput(publishAt)!).getTime() > Date.now() + 60_000;
+  // No backdating: the pickers start at now (a draft keeps its already-saved publish time).
+  const nowInput = toLocalInput(new Date().toISOString());
+  const savedPublishAt = toLocalInput(notice?.publishAt);
+  const publishMin = savedPublishAt && savedPublishAt < nowInput ? savedPublishAt : nowInput;
+  const expiresMin = publishAt && publishAt > nowInput ? publishAt : nowInput;
   const teamOptions = [...(o?.departments ?? []).map((d) => ({ key: `D:${d.value}`, label: d.label, group: 'Departments' })), ...(o?.projects ?? []).map((p) => ({ key: `P:${p.value}`, label: p.label, group: 'Projects' }))];
   // Keep already-chosen teams visible even if the options list no longer includes them.
   const known = new Set(teamOptions.map((t) => t.key));
@@ -65,6 +70,9 @@ export function NoticeFormModal({ notice, onClose, onSaved }: { notice?: NoticeD
     if (title.trim().length < 5) errs.title = 'Title needs at least 5 characters';
     if (visibility === 'TEAM' && !teams.length && !live) errs.teams = 'Pick at least one team';
     if (action === 'publish' && !htmlText(html) && !files.length) errs.body = 'Write the notice or attach a file';
+    const now = toLocalInput(new Date().toISOString());
+    if (!live && publishAt && publishAt < now && publishAt !== savedPublishAt) errs.publishAt = 'Publish time cannot be in the past. Leave it empty to publish now';
+    if (expiresAt && expiresAt <= (publishAt && publishAt > now ? publishAt : now)) errs.expiresAt = 'Expiry must be after the publish time';
     setErrors(errs);
     if (Object.keys(errs).length) return;
     const body: NoticeSave = {
@@ -207,12 +215,12 @@ export function NoticeFormModal({ notice, onClose, onSaved }: { notice?: NoticeD
             <>
               <div className="field">
                 <label htmlFor="n-at">Publish at</label>
-                <input id="n-at" className="input" type="datetime-local" value={publishAt} disabled={live} onChange={(e) => setPublishAt(e.target.value)} />
-                <div className="field-hint">{live ? 'Already published' : 'Leave empty to publish now'}</div>
+                <input id="n-at" className="input" type="datetime-local" min={live ? undefined : publishMin} aria-invalid={!!errors.publishAt || undefined} value={publishAt} disabled={live} onChange={(e) => setPublishAt(e.target.value)} />
+                {errors.publishAt ? <div className="field-error">{errors.publishAt}</div> : <div className="field-hint">{live ? 'Already published' : 'Leave empty to publish now'}</div>}
               </div>
               <div className="field">
                 <label htmlFor="n-exp">Expires on</label>
-                <input id="n-exp" className="input" type="datetime-local" value={expiresAt} onChange={(e) => setExpiresAt(e.target.value)} />
+                <input id="n-exp" className="input" type="datetime-local" min={expiresMin} aria-invalid={!!errors.expiresAt || undefined} value={expiresAt} onChange={(e) => setExpiresAt(e.target.value)} />
                 {errors.expiresAt && <div className="field-error">{errors.expiresAt}</div>}
               </div>
               {o?.canPin && (

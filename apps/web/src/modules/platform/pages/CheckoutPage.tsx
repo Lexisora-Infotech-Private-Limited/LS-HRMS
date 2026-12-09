@@ -1,5 +1,5 @@
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { formatDate, formatINR } from '@lexisora/shared';
+import { formatDate, formatRupees } from '@lexisora/shared';
 import { ErrorBlock, Loading, Tag } from '@/components/ui';
 import { Icon } from '@/components/icons';
 import { RcHero } from '@/modules/people/recruit-ui';
@@ -37,7 +37,7 @@ export default function CheckoutPage() {
     <div data-screen-label="Checkout" className="stack rc-page em-page sb-page pf-checkout" style={{ gap: 18 }}>
       <RcHero
         icon="creditCard"
-        title={`Pay ${formatINR(c.amountPaise, { decimals: true })}`}
+        title={`Pay ${formatRupees(c.amountPaise, { decimals: true })}`}
         sub={`${c.tenantName} · ${c.description}`}
         actions={
           <Link className="btn rc-btn-ghost" to="/billing">
@@ -67,7 +67,7 @@ export default function CheckoutPage() {
             <>
               <button className="btn btn-primary" disabled={confirm.isPending} onClick={() => confirm.mutate('success')}>
                 <Icon name="checkCircle" size={16} />
-                Pay {formatINR(c.amountPaise)} · success
+                Pay {formatRupees(c.amountPaise)} · success
               </button>
               <button className="btn btn-secondary" disabled={confirm.isPending} onClick={() => confirm.mutate('fail')}>
                 Simulate a failed payment

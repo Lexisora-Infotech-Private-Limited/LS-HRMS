@@ -360,6 +360,12 @@ describe('canCancelTask (M17: the Cancel button shows only when the click works)
     expect(canCancelTask({ ...base, reporterEmployeeId: 'rahul', status: 'OPEN' })).toBe(true);
     expect(canCancelTask({ ...base, reporterEmployeeId: 'rahul', status: 'ALLOTTED' })).toBe(false);
   });
+  it('a self-added card stays cancellable by its reporter until work starts', () => {
+    const mine = { ...base, reporterEmployeeId: 'rahul', assigneeEmployeeId: 'rahul' };
+    expect(canCancelTask({ ...mine, status: 'ALLOTTED' })).toBe(true);
+    expect(canCancelTask({ ...mine, status: 'WIP' })).toBe(false);
+    expect(canCancelTask({ ...base, reporterEmployeeId: 'rahul', assigneeEmployeeId: 'arjun', status: 'ALLOTTED' })).toBe(false);
+  });
   it('standing tasks and cancelled cards have nothing to cancel, even for the lead', () => {
     expect(canCancelTask({ ...base, canManage: true, isStanding: true })).toBe(false);
     expect(canCancelTask({ ...base, canManage: true, status: 'CANCELLED' })).toBe(false);

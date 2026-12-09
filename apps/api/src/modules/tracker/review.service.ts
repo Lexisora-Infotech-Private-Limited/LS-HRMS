@@ -49,6 +49,11 @@ export class ReviewService {
     return ctx.permissions.has('*') || ctx.roleKey === 'admin';
   }
 
+  /** HR may view and delete monitoring screenshots. Only Admin/CEO and HR get this; RM/lead keep the relationship scope. */
+  isHr(ctx: RequestContext) {
+    return hasPerm(ctx, 'employees.manage');
+  }
+
   async scope(ctx = requireContext()): Promise<ViewerScope> {
     const me = ctx.employeeId ?? null;
     if (this.isAdmin(ctx)) return { all: true, self: me, reports: new Set(), ledProjects: new Set() };
@@ -68,6 +73,7 @@ export class ReviewService {
   async canOpenFile(ctx: RequestContext, fileId: string): Promise<boolean> {
     const shot = await this.prisma.screenshot.findFirst({ where: { OR: [{ fileId }, { thumbFileId: fileId }] }, select: { employeeId: true, projectId: true } });
     if (!shot) return false;
+    if (this.isHr(ctx)) return true;
     return this.canViewShot(await this.scope(ctx), shot);
   }
 
@@ -223,14 +229,15 @@ export class ReviewService {
   async listScreenshots(q: ScreenshotsQuery): Promise<{ items: ScreenshotRow[]; total: number; intervalMin: number | null }> {
     const ctx = requireContext();
     const s = await this.scope(ctx);
+    const hr = this.isHr(ctx);
     const employeeId = q.employeeId ?? s.self;
     if (!employeeId) throw badRequest('employeeId is required');
     const where: Prisma.ScreenshotWhereInput = { employeeId, purgedAt: null };
     if (q.date) where.workDate = dbDate(q.date);
     else if (q.week) where.workDate = this.weekRange(q.week);
     if (q.taskId) where.taskId = q.taskId;
-    if (!s.all && employeeId !== s.self && !s.reports.has(employeeId)) {
-      if (!s.ledProjects.size) throw forbidden('Screenshots are visible to the employee, their reporting manager and project lead');
+    if (!s.all && !hr && employeeId !== s.self && !s.reports.has(employeeId)) {
+      if (!s.ledProjects.size) throw forbidden('Screenshots are visible to the employee, their reporting manager, project lead and HR');
       where.projectId = { in: [...s.ledProjects] };
     }
     const [total, shots] = await Promise.all([
@@ -263,6 +270,26 @@ export class ReviewService {
         deviceName: x.deviceId ? (d.get(x.deviceId) ?? null) : null,
       })),
     };
+  }
+
+  /** Delete one screenshot (file + thumbnail removed, row kept as purged). Admin/CEO and HR only. */
+  async deleteScreenshot(id: string): Promise<{ ok: true }> {
+    const ctx = requireContext();
+    if (!this.isAdmin(ctx) && !this.isHr(ctx)) throw forbidden('Only Admin/CEO or HR can delete screenshots');
+    const shot = await this.prisma.screenshot.findFirst({ where: { id, purgedAt: null } });
+    if (!shot) throw notFound('Screenshot');
+    await this.ingest.purgeScreenshotIds([id]);
+    await this.audit.record({ action: 'screenshot.deleted', entity: 'Screenshot', entityId: id, meta: { employeeId: shot.employeeId, capturedAt: shot.capturedAt.toISOString() } });
+    return { ok: true };
+  }
+
+  /** Delete the given screenshots in one go ("delete all shown"). Admin/CEO and HR only. */
+  async deleteScreenshots(ids: string[]): Promise<{ ok: true; count: number }> {
+    const ctx = requireContext();
+    if (!this.isAdmin(ctx) && !this.isHr(ctx)) throw forbidden('Only Admin/CEO or HR can delete screenshots');
+    const count = await this.ingest.purgeScreenshotIds(ids);
+    if (count) await this.audit.record({ action: 'screenshot.deleted', entity: 'Screenshot', meta: { count, bulk: true } });
+    return { ok: true, count };
   }
 
   /** Self / RM / project lead / HR+admin may view an employee's effective screenshot cadence (override or policy default). */

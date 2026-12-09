@@ -12,7 +12,8 @@ import { Icon, NAV_ICONS } from '@/components/icons';
 import { IdleWatcher } from '@/modules/time/idle';
 import { LatePunchDialog, PunchButton, PunchedInSignOutDialog, usePunch } from '@/modules/time/punch';
 import { GlobalSearch } from '@/modules/platform/GlobalSearch';
-import { isDoNotDisturb, PresenceSync, usePresenceSelf } from '@/lib/presence';
+import { PresenceSync, usePresenceSelf } from '@/lib/presence';
+import { AlertToastProvider, alertSoundOn, setAlertSound } from '@/lib/alert-toast';
 import { selfStatus, StatusMenuSection } from '@/components/presence';
 
 export function AppShell() {
@@ -21,7 +22,8 @@ export function AppShell() {
   const nav = useNavigate();
   const loc = useLocation();
   const qc = useQueryClient();
-  const { toast, toastError } = useToast();
+  const { toastError } = useToast();
+  const [sound, setSound] = useState(alertSoundOn);
   const [open, setOpen] = useState(false);
   const [menu, setMenu] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -47,13 +49,9 @@ export function AppShell() {
   });
   const badges: Record<string, number | undefined> = { notif: count.data?.unread, notices: noticesUnread.data?.unread };
 
-  useEffect(() => {
-    return onRealtime<{ title: string }>('notification', (n) => {
-      void qc.invalidateQueries({ queryKey: ['notifications'] });
-      // Do not disturb: the alert is still kept (badge + Alerts page), just no pop-up.
-      if (!isDoNotDisturb()) toast(n.title);
-    });
-  }, [qc, toast]);
+  // A new alert ('notification') pops up at the top right and refreshes the badge: AlertToastProvider below.
+  // An alert was taken back or settled by someone else (e.g. a cancelled device pairing): refresh quietly.
+  useEffect(() => onRealtime('notification.withdrawn', () => void qc.invalidateQueries({ queryKey: ['notifications'] })), [qc]);
 
   useEffect(() => setOpen(false), [loc.pathname]);
   // Small screens: Escape closes the menu too.
@@ -75,6 +73,7 @@ export function AppShell() {
   const fullHeight = onPage('/chat');
 
   return (
+    <AlertToastProvider>
     <div className="shell">
       {open && <div className="sidebar-backdrop" onClick={() => setOpen(false)} aria-hidden />}
       <aside className={`sidebar${open ? ' open' : ''}`}>
@@ -121,14 +120,16 @@ export function AppShell() {
       </aside>
 
       <div className={`shell-col${fullHeight ? ' shell-col-full' : ''}`}>
-        <header className="topbar">
+        {/* Background watchers live outside the top bar so they keep running where the bar is hidden. */}
+        {/* Portalled to <body>: a parent's backdrop-filter / transform would otherwise trap these fixed dialogs. */}
+        {createPortal(<><LatePunchDialog /><IdleWatcher /></>, document.body)}
+        <PresenceSync />
+        {/* Comms hub: no top bar on desktop, so the chat gets the full height (phones keep it for the menu button). */}
+        <header className={`topbar${fullHeight ? ' topbar-off' : ''}`}>
           <button className="btn btn-secondary btn-icon mobile-nav-toggle" aria-label="Menu" onClick={() => setOpen((o) => !o)}>☰</button>
           <GlobalSearch />
           <div className="topbar-spacer" style={{ marginLeft: 'auto' }} />
           <PunchButton />
-          <LatePunchDialog />
-          <IdleWatcher />
-          <PresenceSync />
           <button className="btn topbar-alerts tb-al" onClick={() => nav('/alerts')}>
             <Icon name="bell" size={16} />
             <span>Alerts</span>
@@ -160,6 +161,16 @@ export function AppShell() {
                 <button onClick={() => { setMenu(false); nav('/visiting-card'); }}>{granted.has('vcard.self') ? 'ID & visiting card' : 'My ID card'}</button>
                 <button onClick={() => { setMenu(false); nav('/change-password'); }}>Change password</button>
                 <button
+                  role="menuitemcheckbox"
+                  aria-checked={sound}
+                  onClick={() => {
+                    setAlertSound(!sound);
+                    setSound(!sound);
+                  }}
+                >
+                  Alert sound: {sound ? 'On' : 'Off'}
+                </button>
+                <button
                   onClick={() => {
                     setMenu(false);
                     // Still punched in: ask first (punch out, or go on break; signing out alone doesn't stop the clock).
@@ -178,6 +189,31 @@ export function AppShell() {
           <Outlet />
         </main>
       </div>
+      {!fullHeight && <BottomTabs groups={groups} badges={badges} onMore={() => setOpen(true)} />}
     </div>
+    </AlertToastProvider>
+  );
+}
+
+/** Phone tab bar: the everyday screens the person can open, plus "More" for the full menu. Hidden on wide screens. */
+const TAB_IDS = ['workspace', 'attendance', 'inbox', 'leave', 'expenses', 'payslips'];
+function BottomTabs({ groups, badges, onMore }: { groups: ReturnType<typeof navFor>; badges: Record<string, number | undefined>; onMore: () => void }) {
+  const items = groups.flatMap((g) => g.items);
+  const tabs = TAB_IDS.map((id) => items.find((i) => i.id === id)).filter((i): i is NonNullable<typeof i> => !!i).slice(0, 4);
+  const SHORT: Record<string, string> = { workspace: 'Home', attendance: 'Attendance', inbox: 'Approvals', leave: 'Time off', expenses: 'Expenses', payslips: 'Payslips' };
+  return (
+    <nav className="bottom-tabs" aria-label="Quick navigation">
+      {tabs.map((t) => (
+        <NavLink key={t.id} to={t.path} className={({ isActive }) => `bottom-tab${isActive ? ' active' : ''}`}>
+          <Icon name={NAV_ICONS[t.id] ?? 'dot'} size={20} />
+          <span>{SHORT[t.id] ?? t.label}</span>
+          {!!badges[t.id] && <span className="bottom-tab-badge tnum">{badges[t.id]}</span>}
+        </NavLink>
+      ))}
+      <button type="button" className="bottom-tab" onClick={onMore}>
+        <Icon name="more" size={20} />
+        <span>More</span>
+      </button>
+    </nav>
   );
 }

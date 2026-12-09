@@ -78,7 +78,7 @@ export default function ClientsPage() {
         {list.data && <div className="wk-list-foot"><Pager page={page} pageSize={list.data.pageSize} total={list.data.total} onPage={setPage} /></div>}
       </div>
       {editing && <ClientForm client={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
-      {openId && <ClientDrawer id={openId} onClose={() => setOpenId(null)} onEdit={(r) => setEditing(r)} />}
+      {openId && <ClientDrawer id={openId} onClose={() => setOpenId(null)} onEdit={(r) => { setOpenId(null); setEditing(r); }} />}
     </div>
   );
 }

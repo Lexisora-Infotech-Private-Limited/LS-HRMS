@@ -37,8 +37,22 @@ export const commandSchema = z.discriminatedUnion('type', [
       z.string().trim().url('Enter the server address, e.g. http://hrms.example.com').max(300),
     ),
   }),
+  /**
+   * "Switch account" on a paired tracker (shared / borrowed PC). First call checks the sign-in and
+   * answers CONFIRM_CODES.switchAccount (who is signed in now → who will be); `confirmed` switches.
+   */
+  z.object({
+    type: z.literal('account.switch'),
+    workspace: z.string().trim().max(200).default(''),
+    email: z.string().trim().toLowerCase().email('Enter your official email'),
+    password: z.string().min(1, 'Password is required').max(200),
+    confirmed: z.boolean().optional(),
+  }),
+  /** Answer to the "someone signed in on the web on this PC" pop-up (ViewState.handover). */
+  z.object({ type: z.literal('handover.answer'), accept: z.boolean() }),
   z.object({ type: z.literal('pair.poll') }),
   z.object({ type: z.literal('pair.newCode') }),
+  z.object({ type: z.literal('pair.copyCode') }),
   z.object({ type: z.literal('pair.cancel') }),
   z.object({ type: z.literal('punchIn') }),
   /** The "Start your day?" pop-up shown at PC start-up / wake: punch in, or not now. */
@@ -200,6 +214,13 @@ export type ViewState = {
   lastSyncAt: string | null;
 
   settings: SettingsRow[];
+  /** Who is signed in on this tracker (null while signed out). */
+  account: null | { name: string; email: string };
+  /**
+   * Someone else signed in on the web portal on this PC (lexisora-tracker://handover): "switch the
+   * tracker to them?" pop-up. `busy` while the switch runs.
+   */
+  handover: null | { current: string; next: string; punchedIn: boolean; monitorOnly: boolean; busy: boolean; error: string | null };
   prefs: Prefs;
   device: null | { hostname: string; pairedAt: string | null };
   update: null | { version: string; mandatory: boolean; notes: string | null; hasUrl: boolean };

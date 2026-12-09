@@ -42,6 +42,23 @@ export class BillingJobs {
     if (n) this.log.log(`Processed ${n} renewals`);
   }
 
+  /**
+   * 09:05 IST: Enterprise contracts are priced and renewed offline by Lexisora, so they never
+   * expire on their own. Each day one has run past its end date, the Lexisora team is told.
+   */
+  @Cron('5 9 * * *', { timeZone: 'Asia/Kolkata', name: 'platform.billing.enterpriseTerms' })
+  async enterpriseTerms() {
+    const ended = await this.prisma.raw.subscription.findMany({ where: { planCode: 'ENTERPRISE', status: 'ACTIVE', currentPeriodEnd: { lt: new Date() } }, select: { tenantId: true, currentPeriodEnd: true } });
+    if (!ended.length) return 0;
+    const operator = await platformTenantId(this.prisma.raw).catch(() => null);
+    if (!operator) return 0;
+    const tenants = await this.prisma.raw.tenant.findMany({ where: { id: { in: ended.map((s) => s.tenantId) } }, select: { id: true, name: true } });
+    const name = new Map(tenants.map((t) => [t.id, t.name]));
+    const rows = ended.map((s) => ({ company: name.get(s.tenantId) ?? s.tenantId, endedOn: s.currentPeriodEnd }));
+    await runAsTenant(operator, () => this.billing.notifyEnterpriseTermsEnded(rows));
+    return rows.length;
+  }
+
   /** Hourly: grace ended → read-only; 30 days unpaid → suspended. */
   @Cron('20 * * * *', { timeZone: 'Asia/Kolkata', name: 'platform.billing.dunning' })
   async dunning() {

@@ -22,6 +22,7 @@ export const PERMISSIONS = {
   'notices.publish.team': { label: 'Publish team notices', group: 'Home', roles: MGMT },
   'chat.use': { label: 'Use comms hub', group: 'Home', roles: ALL },
   'quotes.manage': { label: 'Manage thought of the day', group: 'Home', roles: HRA },
+  'assistant.use': { label: 'Ask the AI HR assistant (own data and policies only)', group: 'Home', roles: ALL },
 
   // Time
   'attendance.self': { label: 'Own attendance & punch', group: 'Time', roles: ALL },
@@ -60,6 +61,9 @@ export const PERMISSIONS = {
   'employees.manage': { label: 'Add & edit employees', group: 'People', roles: HRA },
   'employees.compensation': { label: 'View compensation', group: 'People', roles: HRA },
   'rtw.manage': { label: 'Right to work checks (UK)', group: 'People', roles: HRA },
+  'compliance.view': { label: 'Compliance centre (expiries, probation, deadlines)', group: 'People', roles: HRA },
+  'approvals.delegate.manage': { label: 'Set approval delegation for anyone', group: 'People', roles: HRA },
+  'analytics.view': { label: 'HR analytics & workforce insights', group: 'People', roles: HRA },
   'onboarding.self': { label: 'Complete own onboarding', group: 'People', roles: ALL },
   'onboarding.manage': { label: 'Manage onboarding & verify documents', group: 'People', roles: HRA },
   'shifts.manage': { label: 'Shifts', group: 'People', roles: HRA },
@@ -75,6 +79,9 @@ export const PERMISSIONS = {
   // Finance
   'payslips.self': { label: 'Own payslips', group: 'Finance', roles: ALL },
   'payroll.manage': { label: 'Payroll run', group: 'Finance', roles: HRA },
+  'expenses.self': { label: 'Claim expenses', group: 'Finance', roles: ALL },
+  'expenses.approve': { label: 'Approve team expense claims', group: 'Finance', roles: ['lead', 'manager', 'hr', 'admin'] },
+  'expenses.manage': { label: 'Expense policy, all claims and reimbursement', group: 'Finance', roles: HRA },
   'ledger.manage': { label: 'Ledger & vouchers', group: 'Finance', roles: ADM },
   'ledger.hrvoucher': { label: 'Raise HR vouchers', group: 'Finance', roles: HRA },
   'invoices.manage': { label: 'GST invoices', group: 'Finance', roles: ADM },
@@ -111,6 +118,7 @@ export const PERMISSIONS = {
   'audit.view': { label: 'Audit log', group: 'Admin', roles: ADM },
   'devices.manage': { label: 'Manage tracker devices', group: 'Admin', roles: HRA },
   'mobile.access': { label: 'Mobile app access', group: 'Admin', roles: HRA },
+  'integrations.manage': { label: 'Integrations, webhooks & failed-job retry', group: 'Admin', roles: ADM },
 
   // SaaS
   'billing.manage': { label: 'Subscription & billing', group: 'SaaS', roles: ADM },
@@ -122,6 +130,34 @@ export const PERMISSIONS = {
 
 export type PermissionKey = keyof typeof PERMISSIONS;
 export const PERMISSION_KEYS = Object.keys(PERMISSIONS) as PermissionKey[];
+
+/**
+ * Permissions that only the system Admin / CEO role may hold. Roles & access refuses to grant
+ * them to any other role, and the API checks the role itself, not only the permission.
+ * `region.manage`: switching the company between India and the United Kingdom.
+ */
+export const ADMIN_ONLY_PERMISSIONS: readonly PermissionKey[] = ['region.manage'];
+
+export const isAdminOnlyPermission = (key: string): boolean => (ADMIN_ONLY_PERMISSIONS as readonly string[]).includes(key);
+
+/**
+ * Permissions for Lexisora's own platform administrators (User.isPlatformAdmin). Every tenant's
+ * Admin role carries them by default, so they are dropped for everyone else at sign-in: a
+ * customer's admin never sees the Tenants screen in the sidebar or search.
+ * `region.manage`: a workspace's country (India / United Kingdom) is set by Lexisora when it
+ * provisions the tenant; customers' own admins cannot see or switch it.
+ */
+export const PLATFORM_ONLY_PERMISSIONS: readonly PermissionKey[] = ['tenants.manage', 'region.manage'];
+
+export const isPlatformOnlyPermission = (key: string): boolean => (PLATFORM_ONLY_PERMISSIONS as readonly string[]).includes(key);
+
+/** The user's permissions without the platform-only ones, unless they are a platform administrator. */
+export function withoutPlatformOnly<T extends string>(permissions: readonly T[], isPlatformAdmin: boolean): T[] {
+  return isPlatformAdmin ? [...permissions] : permissions.filter((k) => !(PLATFORM_ONLY_PERMISSIONS as readonly string[]).includes(k));
+}
+
+/** The system Admin / CEO role. Custom roles never get this key (role keys are unique per tenant). */
+export const ADMIN_ROLE_KEY: RoleKey = 'admin';
 
 export function defaultPermissionsFor(role: RoleKey): PermissionKey[] {
   return PERMISSION_KEYS.filter((k) => (PERMISSIONS[k].roles as RoleKey[]).includes(role));

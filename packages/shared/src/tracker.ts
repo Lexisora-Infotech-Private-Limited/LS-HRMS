@@ -25,6 +25,8 @@ import { z } from 'zod';
  *   POST /tracker/heartbeat             trackerHeartbeatSchema      → TrackerHeartbeatResult
  *   POST /tracker/days/:date/confirm                                → TrackerConfirmResult ("Add to weekly timesheet")
  *   POST /tracker/unpair                                            → { ok: true }        ("Sign out & unpair")
+ *   POST /tracker/device/switch         trackerSwitchSchema         → TrackerSwitchResponse ("Switch account", no pairing code)
+ *   POST /tracker/device/handover       trackerHandoverSchema       → TrackerSwitchResponse (follow the web sign-in on this PC)
  *
  * Realtime (socket.io, handshake auth.token = deviceToken; device joins room d:<deviceId>):
  *   see TRACKER_SOCKET_EVENTS.
@@ -130,6 +132,50 @@ export type PairStatusResponse =
       device?: { hostname: string; os: string; appVersion: string; pairedAt: string };
     }
   | { status: 'REJECTED' | 'EXPIRED' };
+
+/**
+ * "Switch account" on a paired tracker (shared / borrowed PC): another employee of the same workspace
+ * signs in with their own password and takes the device over without a pairing code. The device
+ * token in the Authorization header proves the PC is already a paired company device.
+ *   dryRun: true  → only checks the sign-in (nothing changes) and returns who would sign in.
+ *   dryRun: false → the current user is signed out of this device (on break when `awayBreak`), the
+ *                   new user gets their own device credential.
+ */
+export const trackerSwitchSchema = trackerLoginSchema.extend({
+  dryRun: z.boolean().optional().default(false),
+  awayBreak: z.boolean().optional().default(false),
+});
+export type TrackerSwitchInput = z.input<typeof trackerSwitchSchema>;
+export type TrackerSwitchResponse = Omit<TrackerLoginResponse, 'pairingToken' | 'expiresAt'> & {
+  /** Absent on a dry run. */
+  deviceToken?: string;
+  deviceId?: string;
+  device?: { hostname: string; os: string; appVersion: string; pairedAt: string };
+  /**
+   * "Switch account" in the tracker only: a 2-minute, one-time code that signs the browser on this PC
+   * in as the same person. The tracker opens <server>/tracker-signin?t=<token>; the web posts it to
+   * POST /auth/tracker-signin, which replaces whoever was signed in in that browser.
+   */
+  webSignIn?: { token: string; expiresAt: string };
+};
+/** Web page the tracker opens after "Switch account", so the browser on this PC follows it. */
+export const TRACKER_WEB_SIGNIN_PATH = '/tracker-signin';
+
+/**
+ * Web → tracker hand-over ("the tracker follows who signed in on the web on this PC"):
+ *   POST /devices/tracker-handover (web session)  → TrackerHandoverCreated: a 2-minute, one-time code;
+ *   the web opens  lexisora-tracker://handover?t=<code>  (the browser asks "Open Lexisora Tracker?");
+ *   POST /tracker/device/handover (device token)  trackerHandoverSchema → TrackerSwitchResponse:
+ *   the tracker, already paired by someone else, moves to the web user with no password or pairing code.
+ */
+export const TRACKER_PROTOCOL = 'lexisora-tracker';
+export type TrackerHandoverCreated = { token: string; expiresAt: string };
+export const trackerHandoverSchema = z.object({
+  token: z.string().trim().min(20).max(200),
+  dryRun: z.boolean().optional().default(false),
+  awayBreak: z.boolean().optional().default(false),
+});
+export type TrackerHandoverInput = z.input<typeof trackerHandoverSchema>;
 
 export const approveDeviceSchema = z.object({ code: z.string().regex(/^\d{6}$/, 'Enter the 6-digit code') });
 export type ApproveDeviceInput = z.infer<typeof approveDeviceSchema>;
@@ -323,6 +369,11 @@ export type TrackerToday = {
   /** Tracker device that opened the open session (desktop punches), so a device knows its own session. */
   punchDeviceId?: string | null;
   /**
+   * That device is still paired and was seen in the last few minutes. False (signed out, re-paired, PC
+   * off) → any of the person's trackers takes the session over on its own, no "Continue tracking here".
+   */
+  punchDeviceLive?: boolean;
+  /**
    * The attendance clock the web shows (AttendanceToday): worked = workedSecondsClosed − deductedSeconds
    * + whole seconds since openSessionStart (until breakSince). While nothing local is unsynced the
    * tracker shows this same number, so web and tracker show the same second.
@@ -482,6 +533,12 @@ export const screenshotsQuery = z.object({
   limit: z.coerce.number().int().min(1).max(500).default(200),
 });
 export type ScreenshotsQuery = z.infer<typeof screenshotsQuery>;
+
+/** Delete specific screenshots (Admin/CEO + HR only). Operates on the exact ids shown. */
+export const screenshotsDeleteSchema = z.object({
+  ids: z.array(z.string().min(1)).min(1).max(500),
+});
+export type ScreenshotsDeleteInput = z.infer<typeof screenshotsDeleteSchema>;
 
 export const screenshotIntervalUpdateSchema = z.object({
   // null clears the override and falls back to the tenant's AttendancePolicy default.

@@ -3,7 +3,8 @@ import { requireContext, type RequestContext } from '../context/request-context'
 
 // ── Approval counts (dashboard "Awaiting your approval" card, header badges) ─────────
 
-export type ApprovalCount = { key: string; label: string; count: number; link: string };
+/** oldestAt: when the longest-waiting item arrived (Approvals inbox ageing / SLA). Optional. */
+export type ApprovalCount = { key: string; label: string; count: number; link: string; oldestAt?: Date | string | null };
 type CountProvider = (ctx: RequestContext) => Promise<ApprovalCount | null>;
 
 /**

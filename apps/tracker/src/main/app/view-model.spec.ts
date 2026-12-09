@@ -87,6 +87,64 @@ describe('worked clock shared with the web', () => {
     expect(vm.attendanceClockSeconds({ ...clock, breakSince: new Date(open + 600_500).toISOString() }, open + 900_000, 0)).toBe(5881 + 600);
     expect(vm.attendanceClockSeconds({ ...clock, openSessionStart: null }, open, 0)).toBeNull();
   });
+  it('the tracker always shows the web clock, paused / resumed by its own break before the server knows', () => {
+    const open = Date.parse(clock.openSessionStart);
+    const st = { status: 'WORKING' as const, unsyncedDeductedSec: 0, localBreakEndAt: null, openBreakAt: null };
+    // Same state as the server: exactly the web's number.
+    expect(vm.deviceClockSeconds(clock, open + 1752_225, 0, st)).toBe(5881 + 1752);
+    // Break started here, not synced yet: stops at its start (the web stops there once it syncs).
+    expect(vm.deviceClockSeconds(clock, open + 900_000, 0, { ...st, status: 'BREAK', openBreakAt: open + 600_500 })).toBe(5881 + 600);
+    // The server already has the break: its start wins.
+    expect(vm.deviceClockSeconds({ ...clock, breakSince: new Date(open + 600_000).toISOString() }, open + 900_000, 0, { ...st, status: 'BREAK', openBreakAt: open + 601_000 })).toBe(5881 + 600);
+    // Break ended here (120 s, not synced) while the server still says "on break": runs again, minus the break.
+    const brk = { ...clock, breakSince: new Date(open + 600_000).toISOString() };
+    expect(vm.deviceClockSeconds(brk, open + 900_000, 0, { ...st, unsyncedDeductedSec: 120, localBreakEndAt: open + 720_000 })).toBe(5881 + 900 - 120);
+    // A sign-out break the server has but this device hasn't applied: follows the server like the web.
+    expect(vm.deviceClockSeconds(brk, open + 900_000, 0, st)).toBe(5881 + 600);
+    // Not tracking here (another PC records the session): still the web's number.
+    expect(vm.deviceClockSeconds(clock, open + 1752_225, 0, { ...st, status: 'OUT' })).toBe(5881 + 1752);
+    expect(vm.deviceClockSeconds({ ...clock, openSessionStart: null }, open, 0, st)).toBeNull();
+  });
+  it('start break → sync → end break → sync: the clock never jumps at any step', () => {
+    const open = Date.parse(clock.openSessionStart);
+    const off = 1500; // server 1.5 s ahead of this PC
+    const T = open + 600_000 - off; // break pressed (local ms)
+    const T2 = T + 300_000; // break ended 5 min later
+    const st = { status: 'WORKING' as const, unsyncedDeductedSec: 0, localBreakEndAt: null, openBreakAt: null };
+    const atStart = vm.deviceClockSeconds(clock, T, off, st)!;
+    // On break, server not told yet (old baseline): frozen at the same second, 2 min later too.
+    const brk1 = vm.deviceClockSeconds(clock, T + 120_000, off, { ...st, status: 'BREAK', openBreakAt: T });
+    // Synced + refreshed: the server's break start.
+    const srvBreak = { ...clock, breakSince: new Date(T + off).toISOString() };
+    const brk2 = vm.deviceClockSeconds(srvBreak, T + 120_000, off, { ...st, status: 'BREAK', openBreakAt: T });
+    expect([brk1, brk2]).toEqual([atStart, atStart]);
+    // Ended here, baseline still says "on break": resumes from the same second.
+    const end1 = vm.deviceClockSeconds(srvBreak, T2 + 10_000, off, { ...st, unsyncedDeductedSec: 300, localBreakEndAt: T2 });
+    // Synced + refreshed: the break is in the server's deduction, nothing local left.
+    const end2 = vm.deviceClockSeconds({ ...clock, deductedSeconds: clock.deductedSeconds + 300 }, T2 + 10_000, off, st);
+    expect([end1, end2]).toEqual([atStart + 10, atStart + 10]);
+  });
+  it('break → switched account and back → end break: resumes from the frozen second, no jump ahead', () => {
+    const open = Date.parse(clock.openSessionStart);
+    const off = -800;
+    const B = open + 1352_000; // break started (server time): the clock froze here
+    const back = B + 40_000; // switched away, came back, the tracker restarted the break here
+    const E = B + 76_000 - off; // "End break" pressed (local ms)
+    const st = { status: 'WORKING' as const, localBreakEndAt: E, openBreakAt: null };
+    const frozen = vm.attendanceClockSeconds({ ...clock, breakSince: new Date(B).toISOString() }, E, off)!;
+    // The server still says "on break" from B and has nothing after it; only the last part of the break is local.
+    const local = [{ from: back - off, to: E }];
+    const sec = (E - (back - off)) / 1000;
+    const resumed = vm.deviceClockSeconds({ ...clock, breakSince: new Date(B).toISOString() }, E + 5_000, off, { ...st, unsyncedDeductedSec: sec, unsyncedSpans: local });
+    expect(resumed).toBe(frozen + 5);
+    // Synced + refreshed: the whole 76 s break is in the server's deduction — the same number.
+    const synced = vm.deviceClockSeconds({ ...clock, deductedSeconds: clock.deductedSeconds + 76 }, E + 5_000, off, { ...st, unsyncedDeductedSec: 0, localBreakEndAt: null });
+    expect(synced).toBe(frozen + 5);
+    // Idle after the break (not synced) still comes off.
+    const idle = [...local, { from: E + 1_000, to: E + 3_000 }];
+    expect(vm.deviceClockSeconds({ ...clock, breakSince: new Date(B).toISOString() }, E + 5_000, off, { ...st, unsyncedDeductedSec: sec + 2, unsyncedSpans: idle })).toBe(frozen + 3);
+  });
+
   it('offset uses the middle of the round trip; ticks land just after each whole second', () => {
     expect(vm.serverOffsetMs('2026-12-03T16:00:00.000Z', Date.parse('2026-12-03T15:59:59.900Z'), Date.parse('2026-12-03T16:00:00.100Z'))).toBe(0);
     expect(vm.msToNextSecond(10_250, 10_000)).toBe(755);

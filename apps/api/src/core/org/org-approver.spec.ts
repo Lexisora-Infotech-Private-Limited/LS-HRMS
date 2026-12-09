@@ -23,7 +23,8 @@ const ORG: Record<string, ChainPerson> = {
 };
 
 function orgService(people: Record<string, ChainPerson>) {
-  const prisma = { employee: { findUnique: async ({ where }: { where: { id: string } }) => people[where.id] ?? null } };
+  // No delegations in these cases (delegation routing has its own spec).
+  const prisma = { employee: { findUnique: async ({ where }: { where: { id: string } }) => people[where.id] ?? null }, approvalDelegation: { findFirst: async () => null } };
   return new OrgService(prisma as any);
 }
 

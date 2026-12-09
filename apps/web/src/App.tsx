@@ -5,7 +5,8 @@ import { useAuth } from '@/lib/auth';
 import { Loading } from '@/components/ui';
 import { AppShell } from '@/layout/AppShell';
 import { LoginPage } from '@/pages/Login';
-import { AcceptInvitePage, ChangePasswordPage, ForgotPasswordPage, NotFoundPage, ResetPasswordPage } from '@/pages/AuthPages';
+import { TRACKER_WEB_SIGNIN_PATH } from '@lexisora/shared';
+import { AcceptInvitePage, ChangePasswordPage, ForgotPasswordPage, NotFoundPage, ResetPasswordPage, TrackerSignInPage } from '@/pages/AuthPages';
 
 // Each domain exports `routes` from src/modules/<domain>/routes.tsx.
 const moduleRoutes = Object.values(
@@ -53,6 +54,7 @@ const router = createBrowserRouter([
   { path: '/forgot-password', element: <ForgotPasswordPage /> },
   { path: '/reset-password', element: <ResetPasswordPage /> },
   { path: '/accept-invite', element: <AcceptInvitePage /> },
+  { path: TRACKER_WEB_SIGNIN_PATH, element: <TrackerSignInPage /> },
   {
     path: '/',
     element: (

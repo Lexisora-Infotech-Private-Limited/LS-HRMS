@@ -204,47 +204,52 @@ model LeaveBalance {
 }
 
 model LeaveRequest {
-  id                 String             @id @default(cuid())
-  tenantId           String
-  requestNo          String // LV-2026-00042
-  employeeId         String
-  employee           Employee           @relation("leavepay_RequestEmployee", fields: [employeeId], references: [id])
-  leaveTypeId        String
-  leaveType          LeaveType          @relation(fields: [leaveTypeId], references: [id])
-  fromDate           DateTime           @db.Date
-  toDate             DateTime           @db.Date
+  id                  String             @id @default(cuid())
+  tenantId            String
+  requestNo           String // LV-2026-00042
+  employeeId          String
+  employee            Employee           @relation("leavepay_RequestEmployee", fields: [employeeId], references: [id])
+  leaveTypeId         String
+  leaveType           LeaveType          @relation(fields: [leaveTypeId], references: [id])
+  fromDate            DateTime           @db.Date
+  toDate              DateTime           @db.Date
   /// NONE | FIRST_HALF | SECOND_HALF (single-day requests)
-  halfDay            String             @default("NONE")
+  halfDay             String             @default("NONE")
   /// FULL | SECOND_HALF (multi-day: start from second half)
-  fromSession        String             @default("FULL")
+  fromSession         String             @default("FULL")
   /// FULL | FIRST_HALF (multi-day: end at first half)
-  toSession          String             @default("FULL")
-  days               Float
-  paidDays           Float              @default(0)
-  lopDays            Float              @default(0)
-  sandwichDays       Float              @default(0)
+  toSession           String             @default("FULL")
+  days                Float
+  paidDays            Float              @default(0)
+  lopDays             Float              @default(0)
+  sandwichDays        Float              @default(0)
   /// Per-day breakdown computed at apply time: [{date, session, kind, units, isSandwich, isPaid, holidayName?}]
-  dayBreakdown       Json               @default("[]")
-  reason             String?
-  attachmentFileId   String?
-  status             LeaveRequestStatus @default(PENDING)
-  approverEmployeeId String?
+  dayBreakdown        Json               @default("[]")
+  reason              String?
+  attachmentFileId    String?
+  status              LeaveRequestStatus @default(PENDING)
+  approverEmployeeId  String?
   /// RM | FALLBACK | HR_ON_BEHALF | ESCALATED
-  approverSource     String             @default("RM")
-  notifyEmployeeIds  String[]
-  appliedByUserId    String?
-  decidedAt          DateTime?
-  decidedByName      String?
-  decisionNote       String?
-  cancelReason       String?
-  cancelRequestedAt  DateTime?
-  cancelledAt        DateTime?
-  touchesLockedPeriod Boolean           @default(false)
+  approverSource      String             @default("RM")
+  /// Two-level approval (Leave settings → hrApprovalRequired): MANAGER = waiting for the approver,
+  /// HR = the manager approved (or no manager step applies), waiting for HR. Status stays PENDING until final.
+  approvalStage         String           @default("MANAGER")
+  managerApprovedAt     DateTime?
+  managerApprovedByName String?
+  notifyEmployeeIds   String[]
+  appliedByUserId     String?
+  decidedAt           DateTime?
+  decidedByName       String?
+  decisionNote        String?
+  cancelReason        String?
+  cancelRequestedAt   DateTime?
+  cancelledAt         DateTime?
+  touchesLockedPeriod Boolean            @default(false)
   /// Set when the system created the request: LATE_ARRIVAL = late by the shift's half-day threshold.
-  autoReason         String?
-  version            Int                @default(0)
-  createdAt          DateTime           @default(now())
-  updatedAt          DateTime           @updatedAt
+  autoReason          String?
+  version             Int                @default(0)
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
 
   leaveDays LeaveRequestDay[]
 
@@ -490,63 +495,63 @@ model PayrollRun {
 }
 
 model PayrollItem {
-  id                     String            @id @default(cuid())
-  tenantId               String
-  runId                  String
-  run                    PayrollRun        @relation(fields: [runId], references: [id], onDelete: Cascade)
-  employeeId             String
-  employee               Employee          @relation("leavepay_ItemEmployee", fields: [employeeId], references: [id])
-  calcVersion            Int               @default(1)
-  status                 PayrollItemStatus
+  id                    String            @id @default(cuid())
+  tenantId              String
+  runId                 String
+  run                   PayrollRun        @relation(fields: [runId], references: [id], onDelete: Cascade)
+  employeeId            String
+  employee              Employee          @relation("leavepay_ItemEmployee", fields: [employeeId], references: [id])
+  calcVersion           Int               @default(1)
+  status                PayrollItemStatus
   /// NOT_REQUIRED | APPROVED | PENDING_PL | PENDING_RM | SENT_BACK | NOT_SUBMITTED
-  timesheetGate          String            @default("NOT_REQUIRED")
-  payType                PayrollPayType    @default(SALARY)
-  taxRegime              TaxRegime?
-  ptStateCode            String?
-  workingDays            Float             @default(0)
-  eligibleDays           Float             @default(0)
-  paidLeaveDays          Float             @default(0)
-  unpaidLeaveDays        Float             @default(0)
-  absentDays             Float             @default(0)
+  timesheetGate         String            @default("NOT_REQUIRED")
+  payType               PayrollPayType    @default(SALARY)
+  taxRegime             TaxRegime?
+  ptStateCode           String?
+  workingDays           Float             @default(0)
+  eligibleDays          Float             @default(0)
+  paidLeaveDays         Float             @default(0)
+  unpaidLeaveDays       Float             @default(0)
+  absentDays            Float             @default(0)
   /// Late marks in the period and their penalty: the CL part is debited at finalize, the rest is in lopDays.
-  lateMarks              Int               @default(0)
-  latePenaltyLeaveDays   Float             @default(0)
-  latePenaltyLopDays     Float             @default(0)
-  lopDays                Float             @default(0)
-  paidDays               Float             @default(0)
-  projectedDays          Float             @default(0)
-  holidays               Int               @default(0)
-  weeklyOffs             Int               @default(0)
+  lateMarks             Int               @default(0)
+  latePenaltyLeaveDays  Float             @default(0)
+  latePenaltyLopDays    Float             @default(0)
+  lopDays               Float             @default(0)
+  paidDays              Float             @default(0)
+  projectedDays         Float             @default(0)
+  holidays              Int               @default(0)
+  weeklyOffs            Int               @default(0)
   /// [{code:"EL",days:1}]
-  leaveSummary           Json              @default("[]")
-  leaveLabel             String            @default("0")
-  idleMinutesRaw         Int               @default(0)
-  idleAllowanceMinutes   Int               @default(0)
-  idleMinutesDeductible  Int               @default(0)
-  hourlyRatePaise        Float             @default(0)
-  perDayRatePaise        Float             @default(0)
-  grossFixedPaise        Int               @default(0)
-  grossEarnedPaise       Int               @default(0)
-  lopAmountPaise         Int               @default(0)
-  idleDeductionPaise     Int               @default(0)
-  adjustmentsPaise       Int               @default(0)
-  totalEarningsPaise     Int               @default(0)
-  totalDeductionsPaise   Int               @default(0)
-  employerContribPaise   Int               @default(0)
-  employerPfPaise        Int               @default(0)
-  pfEePaise              Int               @default(0)
-  esiEePaise             Int               @default(0)
-  ptPaise                Int               @default(0)
-  tdsPaise               Int               @default(0)
-  roundingPaise          Int               @default(0)
-  netPaise               Int               @default(0)
-  taxableMonthlyPaise    Int               @default(0)
+  leaveSummary          Json              @default("[]")
+  leaveLabel            String            @default("0")
+  idleMinutesRaw        Int               @default(0)
+  idleAllowanceMinutes  Int               @default(0)
+  idleMinutesDeductible Int               @default(0)
+  hourlyRatePaise       Float             @default(0)
+  perDayRatePaise       Float             @default(0)
+  grossFixedPaise       Int               @default(0)
+  grossEarnedPaise      Int               @default(0)
+  lopAmountPaise        Int               @default(0)
+  idleDeductionPaise    Int               @default(0)
+  adjustmentsPaise      Int               @default(0)
+  totalEarningsPaise    Int               @default(0)
+  totalDeductionsPaise  Int               @default(0)
+  employerContribPaise  Int               @default(0)
+  employerPfPaise       Int               @default(0)
+  pfEePaise             Int               @default(0)
+  esiEePaise            Int               @default(0)
+  ptPaise               Int               @default(0)
+  tdsPaise              Int               @default(0)
+  roundingPaise         Int               @default(0)
+  netPaise              Int               @default(0)
+  taxableMonthlyPaise   Int               @default(0)
   /// UK tenants only: {taxCode, niCategory, niEe, niEr, pensionEe, pensionEr, studentLoan, postgradLoan, statutoryPay, taxablePayYtd, taxYtd, niablePay, ...} in pence.
-  ukStatutory            Json?
-  trace                  Json              @default("[]")
-  errors                 Json              @default("[]")
-  holdReason             String?
-  lastCalculatedAt       DateTime          @default(now())
+  ukStatutory           Json?
+  trace                 Json              @default("[]")
+  errors                Json              @default("[]")
+  holdReason            String?
+  lastCalculatedAt      DateTime          @default(now())
 
   lines PayrollItemLine[]
 
@@ -600,16 +605,16 @@ model PayrollAdjustment {
 }
 
 model Payslip {
-  id                 String   @id @default(cuid())
+  id                 String    @id @default(cuid())
   tenantId           String
   employeeId         String
-  employee           Employee @relation("leavepay_PayslipEmployee", fields: [employeeId], references: [id])
+  employee           Employee  @relation("leavepay_PayslipEmployee", fields: [employeeId], references: [id])
   runId              String
-  itemId             String   @unique
+  itemId             String    @unique
   period             String // "2026-08"
   periodYear         Int
   periodMonth        Int
-  runType            String   @default("REGULAR")
+  runType            String    @default("REGULAR")
   workingDays        Float
   paidDays           Float
   lopDays            Float
@@ -621,33 +626,79 @@ model Payslip {
   fileId             String?
   fileSha256         String?
   /// DRAFT | PUBLISHED | VOID
-  status             String   @default("DRAFT")
-  version            Int      @default(1)
+  status             String    @default("DRAFT")
+  version            Int       @default(1)
   publishedAt        DateTime?
   voidedAt           DateTime?
-  createdAt          DateTime @default(now())
+  createdAt          DateTime  @default(now())
 
   @@index([tenantId, employeeId, periodYear, periodMonth])
   @@index([runId])
 }
 
 model BankTransferFile {
-  id            String   @id @default(cuid())
-  tenantId      String
-  runId         String
-  format        String   @default("GENERIC_NEFT_CSV")
-  fileId        String
-  fileName      String
-  entryCount    Int
-  totalPaise    Int
-  sha256        String
+  id           String    @id @default(cuid())
+  tenantId     String
+  runId        String
+  format       String    @default("GENERIC_NEFT_CSV")
+  fileId       String
+  fileName     String
+  entryCount   Int
+  totalPaise   Int
+  sha256       String
   /// GENERATED | DOWNLOADED | SUBMITTED | RECONCILED | VOID
-  status        String   @default("GENERATED")
+  status       String    @default("GENERATED")
   /// [{employeeId, name, reason}]
-  excluded      Json     @default("[]")
-  generatedBy   String?
-  generatedAt   DateTime @default(now())
-  downloadedAt  DateTime?
+  excluded     Json      @default("[]")
+  generatedBy  String?
+  generatedAt  DateTime  @default(now())
+  downloadedAt DateTime?
 
   @@index([tenantId, runId])
+}
+
+// ── Expense claims (reimbursed through payroll as a non-taxable REIMBURSEMENT adjustment) ──
+
+enum ExpenseClaimStatus {
+  SUBMITTED
+  APPROVED
+  REJECTED
+  CANCELLED
+  /// Paid: in a finalised pay run, or marked paid outside payroll by HR.
+  REIMBURSED
+}
+
+model ExpenseClaim {
+  id                  String             @id @default(cuid())
+  tenantId            String
+  claimNo             String /// EXP-2026-00042
+  employeeId          String
+  /// Category key from the company expense policy (Setting expenses.policy).
+  category            String
+  title               String
+  description         String?
+  expenseDate         DateTime           @db.Date
+  /// Minor units of the company currency (paise for INR, pence for GBP).
+  amountPaise         Int
+  receiptFileId       String?
+  status              ExpenseClaimStatus @default(SUBMITTED)
+  approverEmployeeId  String?
+  /// RM | UPLINE | DELEGATED | ESCALATED | HR
+  approverSource      String             @default("RM")
+  decidedByName       String?
+  decidedAt           DateTime?
+  decisionComment     String?
+  escalatedAt         DateTime?
+  payrollAdjustmentId String?
+  /// PAYROLL | OUTSIDE
+  reimbursedVia       String?
+  reimbursedAt        DateTime?
+  reimbursementNote   String?
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+
+  @@unique([tenantId, claimNo])
+  @@index([tenantId, employeeId, status])
+  @@index([tenantId, approverEmployeeId, status])
+  @@index([tenantId, status, createdAt])
 }

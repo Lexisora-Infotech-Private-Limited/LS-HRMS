@@ -38,6 +38,7 @@ export function parseTaxCode(raw: string): ParsedTaxCode {
     rest = rest.slice(1);
   }
   if (rest === 'NT') return { kind: 'NT', regime, code };
+  if (/^D[23]$/.test(rest) && regime !== 'scotland') throw new Error(`Tax code ${code} is used only in Scotland (S${rest})`);
   if (rest === 'BR' || /^D[0-3]$/.test(rest)) return { kind: 'FLAT', regime, flat: rest as 'BR', code };
   if (rest === '0T') return { kind: 'ALLOWANCE', regime, annualPounds: 0, code };
   const k = /^K(\d{1,6})$/.exec(rest);

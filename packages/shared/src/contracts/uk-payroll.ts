@@ -72,10 +72,11 @@ export const UK_PENSION_BASES = ['QUALIFYING', 'PENSIONABLE_PAY'] as const;
 
 /**
  * Tax code: optional S (Scotland) / C (Wales) prefix, then a number + suffix letter (1257L),
- * K + number, or a fixed code (BR, D0, D1, D2, D3, NT, 0T). " M1"/" W1" is entered as the
+ * K + number, or a fixed code (BR, D0, D1, NT, 0T; D2 and D3 exist only in Scotland, as SD2 /
+ * SD3, because only Scotland has the advanced and top rates). " M1"/" W1" is entered as the
  * non-cumulative basis, not in the code.
  */
-export const UK_TAX_CODE_RE = /^(S|C)?((\d{1,6}[LMNTPY])|(K\d{1,6})|BR|D[0-3]|NT|0T)$/;
+export const UK_TAX_CODE_RE = /^(?:(S|C)?((\d{1,6}[LMNTPY])|(K\d{1,6})|BR|D[01]|NT|0T)|SD[23])$/;
 
 const dateKey = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 

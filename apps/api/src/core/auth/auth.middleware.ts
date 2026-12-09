@@ -4,6 +4,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import { runWithContext, type RequestContext } from '../context/request-context';
 import { TokenService } from './token.service';
 import { applyVcardAccess } from './vcard-access';
+import { planPermissions } from './entitlement-hooks';
+import { withoutPlatformOnly } from '@lexisora/shared';
 
 /**
  * Optional hook for device tokens (set by the tracker module): returns false if the
@@ -45,7 +47,9 @@ export class AuthMiddleware implements NestMiddleware {
       userId: user.id,
       employeeId: user.employee?.id ?? null,
       roleKey: user.role.key,
-      permissions: new Set(await applyVcardAccess(this.prisma, user.tenantId, { roleKey: user.role.key, employeeId: user.employee?.id ?? null }, user.role.permissions)),
+      // Only what the role grants AND the workspace's plan includes (paid features drop on Free / after a downgrade).
+      // Platform-only keys (Tenants) are dropped unless the user is a Lexisora platform administrator.
+      permissions: new Set(withoutPlatformOnly(await planPermissions(user.tenantId, await applyVcardAccess(this.prisma, user.tenantId, { roleKey: user.role.key, employeeId: user.employee?.id ?? null }, user.role.permissions)), user.isPlatformAdmin)),
       isPlatformAdmin: user.isPlatformAdmin,
       userName: user.employee?.fullName ?? user.name,
       ip: req.ip,

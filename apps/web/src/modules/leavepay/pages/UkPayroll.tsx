@@ -208,7 +208,7 @@ export function UkEmployeePayroll({ employeeId }: { employeeId: string }) {
 /** HMRC Full Payment Submission for a finalised UK pay run. */
 export function UkFpsCard({ runId }: { runId: string }) {
   const q = useQuery({ queryKey: ukKeys.fps(runId), queryFn: () => get<UkFpsSummary>(`/payroll/uk/runs/${runId}/fps`) });
-  const submit = useAction(() => post<UkFpsSummary>(`/payroll/uk/runs/${runId}/fps/submit`), { success: 'FPS recorded as sent', invalidate: [ukKeys.fps(runId)] });
+  const submit = useAction(() => post<UkFpsSummary>(`/payroll/uk/runs/${runId}/fps/submit`), { success: 'Marked as uploaded. Lexisora did not send it to HMRC.', invalidate: [ukKeys.fps(runId)] });
   if (q.isLoading) return <Loading />;
   if (q.error || !q.data) return <ErrorBlock error={q.error} retry={() => void q.refetch()} />;
   const f = q.data;
@@ -218,7 +218,7 @@ export function UkFpsCard({ runId }: { runId: string }) {
       kicker={`Tax year ${taxYearLabel(f.taxYear, 'GB')} · month ${f.taxMonth}`}
       title={
         <span className="row" style={{ gap: 8, alignItems: 'center' }}>
-          HMRC Full Payment Submission <Tag tone={sent ? 'accent' : 'danger'}>{sent ? 'Sent' : 'Not sent'}</Tag>
+          HMRC Full Payment Submission <Tag tone={sent ? 'accent' : 'danger'}>{sent ? 'Marked as uploaded' : 'Not uploaded'}</Tag>
         </span>
       }
       actions={
@@ -228,7 +228,7 @@ export function UkFpsCard({ runId }: { runId: string }) {
           </button>
           {!sent && (
             <button className="btn btn-primary btn-sm" disabled={submit.isPending} onClick={() => submit.mutate(undefined)}>
-              Mark FPS as sent
+              Mark as uploaded to HMRC
             </button>
           )}
         </>

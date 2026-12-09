@@ -17,6 +17,8 @@ apps/api/prisma/*.db
 .db-sync.lock/
 e2e/.storage/
 .env.prod
+# Exported HTTPS root certificate (deploy/export-hrms-cert.ps1) — per server, never committed
+deploy/certs/
 backups/
 # tracker installer the deploy job copies to the server (deploy.sh publishes it)
 .tracker-release/

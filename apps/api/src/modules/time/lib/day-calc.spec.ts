@@ -147,7 +147,8 @@ describe('lateMark', () => {
 describe('clockDeductedSeconds (live punch clock = worked time, as the tracker shows it)', () => {
   const span = (from: string, to: string, reason: string) => ({ startedAt: new Date(`2026-12-03T${from}:00+05:30`), endedAt: new Date(`2026-12-03T${to}:00+05:30`), reason });
   it('tracker data: break + deducted idle', () => {
-    expect(clockDeductedSeconds({ workedSec: 3600, breakSec: 900, idleSec: 600, idleDeductedSec: 300 }, [span('10:00', '10:30', 'OTHER')])).toBe(1200);
+    // Idle includes the 300 s claimed as work but not approved yet: off the clock until approved.
+    expect(clockDeductedSeconds({ workedSec: 3600, breakSec: 900, idleSec: 600, idleDeductedSec: 300 }, [span('10:00', '10:30', 'OTHER')])).toBe(1500);
   });
   it('no tracker data: web idle spans except meetings', () => {
     expect(clockDeductedSeconds(null, [span('10:00', '10:10', 'BREAK'), span('11:00', '11:05', 'OTHER'), span('12:00', '13:00', 'MEETING')])).toBe(900);
@@ -311,6 +312,13 @@ describe('computeDay', () => {
     expect(r.breakMinutes).toBe(60);
     expect(r.idleMinutes).toBe(45);
     expect(r.workedMinutes).toBe(535 - 60 - 45);
+  });
+
+  it('tracker summary: idle claimed as work but not approved yet is idle, never also worked', () => {
+    // 25 min "I was working" pending approval: in idleSec, not in idleDeductedSec.
+    const r = day('2026-09-25', [['09:35', '18:30', 'DESKTOP']], { tracker: { workedSec: 0, breakSec: 60 * 60, idleSec: 25 * 60, idleDeductedSec: 0 } });
+    expect(r.idleMinutes).toBe(25);
+    expect(r.workedMinutes).toBe(535 - 60 - 25);
   });
 
   it('a single long session without a recorded break assumes the shift break', () => {

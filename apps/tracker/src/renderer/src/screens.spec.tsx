@@ -87,6 +87,8 @@ function baseState(over: Partial<ViewState> = {}): ViewState {
       { key: 'offline', label: 'Offline storage', note: 'Encrypted, syncs on reconnect', value: 'Up to 7 days', tone: 'tag-neutral' },
       { key: 'device', label: 'Device', note: 'PRIYA-LAPTOP · paired 29 Sep', value: 'v1.4.2', tone: 'tag-neutral', action: 'copyDiagnostics', hint: 'Click to copy diagnostics' },
     ],
+    account: { name: 'Priya Sharma', email: 'priya.sharma@lexisora.com' },
+    handover: null,
     prefs: { launchAtStartup: true, showTrayWidget: true, breakReminders: true },
     device: { hostname: 'PRIYA-LAPTOP', pairedAt: '2026-09-29T04:10:00.000Z' },
     update: null,
@@ -108,6 +110,7 @@ let mods: {
   LoginScreen: ComponentType<{ s: ViewState }>;
   PairScreen: ComponentType<{ s: ViewState }>;
   IdleDialog: ComponentType<{ idle: NonNullable<ViewState['idle']> }>;
+  SwitchAccountDialog: ComponentType<{ current: string; onClose: () => void }>;
   DevPanel: ComponentType<{ s: ViewState; onClose: () => void }>;
 };
 
@@ -144,6 +147,7 @@ beforeAll(async () => {
     LoginScreen: auth.LoginScreen,
     PairScreen: auth.PairScreen,
     IdleDialog: dialogs.IdleDialog,
+    SwitchAccountDialog: dialogs.SwitchAccountDialog,
     DevPanel: dev.DevPanel,
   };
 });
@@ -194,6 +198,10 @@ describe('sign in and pairing', () => {
     const t = text(<mods.LoginScreen s={baseState({ view: 'login' })} />);
     for (const s of ['Sign in to track your day', 'Use your Lexisora HRMS account.', 'Workspace', 'Official email', 'Password', 'Sign in', 'Available to Remote / WFH employees. Office staff punch with biometric.', 'Server http://localhost:4000'])
       expect(t).toContain(s);
+    // Password starts hidden, with an eye button to show it.
+    const markup = html(<mods.LoginScreen s={baseState({ view: 'login' })} />);
+    expect(markup).toMatch(/<input[^>]*id="tw-pw"[^>]*type="password"/);
+    expect(markup).toMatch(/<button[^>]*class="tw-pw-toggle"[^>]*aria-label="Show password"[^>]*aria-pressed="false"/);
     const err = text(<mods.LoginScreen s={baseState({ view: 'login', login: { ...baseState().login, error: 'Invalid email or password' } })} />);
     expect(err).toContain('Invalid email or password');
     const revoked = text(<mods.LoginScreen s={baseState({ view: 'login', login: { ...baseState().login, notice: 'This device was revoked by HR. Sign in again to pair it.' } })} />);
@@ -280,6 +288,25 @@ describe('daily summary and settings tabs', () => {
       expect(t).toContain(x);
     expect(markup.match(/role="switch"/g)).toHaveLength(3);
     expect(markup).toContain('tw-badge');
+  });
+
+  it('settings: shows who is signed in and offers Switch account (shared PC)', () => {
+    const t = text(<mods.Home s={baseState({ tab: 'settings' })} />);
+    for (const x of ['Signed in as Priya Sharma · priya.sharma@lexisora.com', 'Switch account', 'Sign out & unpair']) expect(t).toContain(x);
+  });
+
+  it('web sign-in on this PC by someone else: the main window asks to switch the tracker', () => {
+    pushState!(working({ handover: { current: 'Priya Sharma', next: 'Rahul Desai', punchedIn: true, monitorOnly: false, busy: false, error: null } }));
+    const t = text(<mods.MainApp />);
+    for (const x of ['Priya Sharma is still working on this tracker', 'Rahul Desai signed in on the web portal on this PC', 'signed in as Priya Sharma', 'put on break', 'Cancel', 'OK, switch account'])
+      expect(t).toContain(x);
+    pushState!(working());
+    expect(text(<mods.MainApp />)).not.toContain('is still working on this tracker');
+  });
+
+  it('switch account dialog: sign-in step names who is signed in now, no pairing code', () => {
+    const t = text(<mods.SwitchAccountDialog current="Priya Sharma" onClose={() => undefined} />);
+    for (const x of ['Switch account', 'Signed in now: Priya Sharma', 'No pairing code is needed', 'Official email', 'Password', 'Workspace', 'Cancel', 'Continue']) expect(t).toContain(x);
   });
 });
 

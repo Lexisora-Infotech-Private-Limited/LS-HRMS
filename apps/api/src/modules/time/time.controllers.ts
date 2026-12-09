@@ -57,8 +57,8 @@ import {
   type RegularizationInput,
   type ShiftInput,
 } from '@lexisora/shared';
-import { Ctx, Public, RequirePerm } from '../../core/auth/decorators';
-import type { RequestContext } from '../../core/context/request-context';
+import { Ctx, hasPerm, Public, RequirePerm } from '../../core/auth/decorators';
+import { requireContext, type RequestContext } from '../../core/context/request-context';
 import { AppError, badRequest } from '../../core/http/errors';
 import { ZodPipe } from '../../core/http/zod.pipe';
 import { OrgService } from '../../core/org/org.service';
@@ -104,10 +104,11 @@ export class AttendanceController {
     const employeeId = this.org.myEmployeeId();
     const now = await this.attendance.today(employeeId);
     const direction = body.direction ?? (now.state === 'IN' ? 'OUT' : 'IN');
+    const source = body.client === 'mobile' && hasPerm(requireContext(), 'mobile.access') ? 'MOBILE' : 'WEB';
     const res = await this.attendance.punch({
       employeeId,
       direction,
-      source: 'WEB',
+      source,
       geo: body.lat != null && body.lng != null ? { lat: body.lat, lng: body.lng, accuracyM: body.accuracyM } : undefined,
       clientEventId: idem ? idem.slice(0, 80) : null,
       ip: req.ip ?? null,
@@ -124,7 +125,7 @@ export class AttendanceController {
       ok: true,
       direction: res.direction,
       at: at.toISOString(),
-      source: 'WEB',
+      source,
       message: res.direction === 'IN' ? `Punched in at ${istHm(at)}${late}` : 'Punched out · day summary saved',
       today,
     };
@@ -150,7 +151,7 @@ export class AttendanceController {
   @RequirePerm('attendance.self')
   awayBreak(@Body(new ZodPipe(awayBreakSchema)) body: AwayBreakInput): Promise<AwayBreakResult> {
     const employeeId = this.org.myEmployeeId();
-    return body.action === 'START' ? this.attendance.startAwayBreak(employeeId, 'WEB') : this.attendance.endAwayBreak(employeeId);
+    return body.action === 'START' ? this.attendance.startAwayBreak(employeeId, 'WEB') : this.attendance.endAwayBreak(employeeId, new Date(), { keepIfTrackerBreak: true });
   }
 
   @Get('me/month')

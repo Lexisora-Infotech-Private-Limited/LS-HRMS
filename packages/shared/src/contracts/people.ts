@@ -174,6 +174,8 @@ export const updateEmployeeSchema = z.object({
   address: optStr,
   emergencyContactName: optStr,
   emergencyContactPhone: optStr,
+  probationEndDate: optDate,
+  contractEndDate: optDate,
 });
 export type UpdateEmployeeInput = z.infer<typeof updateEmployeeSchema>;
 
@@ -309,7 +311,7 @@ export const kitItemSchema = z.object({
 export type PeopleMasterRow = { id: string; name: string; code?: string | null; address?: string | null; lead?: string | null; leadEmployeeId?: string | null; employees: number; extra?: Record<string, unknown> };
 
 // ── Profile ────────────────────────────────────────────────────────────────
-export const PROFILE_TABS = ['overview', 'documents', 'assets', 'pay', 'attendance', 'screenshots', 'devices'] as const;
+export const PROFILE_TABS = ['overview', 'career', 'documents', 'assets', 'pay', 'attendance', 'screenshots', 'devices'] as const;
 export type ProfileTab = (typeof PROFILE_TABS)[number];
 
 export type ProfileDto = {
@@ -366,7 +368,7 @@ export type ProfileIdentity = {
   aadhaarBackFileId: string | null;
 };
 
-export type ProfileDocumentRow = { id: string; title: string; category: string; categoryLabel: string; docType: string; status: string; statusLabel: string; uploadedAt: string; fileId: string; rejectionReason: string | null; canVerify: boolean };
+export type ProfileDocumentRow = { id: string; title: string; category: string; categoryLabel: string; docType: string; status: string; statusLabel: string; uploadedAt: string; fileId: string; rejectionReason: string | null; canVerify: boolean; expiresOn: string | null };
 export type ProfileAssetRow = { id: string; item: string; serial: string; assigned: string; status: string; statusLabel: string; acknowledged?: boolean; assignmentId?: string };
 export type ProfilePayRow = { component: string; monthlyPaise: number; annualPaise: number; isTotal?: boolean };
 export type ProfileAttendanceRow = { month: string; present: number; leave: number; idleMinutes: number; late: number };
@@ -412,13 +414,15 @@ export const vaultUploadSchema = z.object({
   fileId: id,
   title: optStr,
   tags: z.string().trim().optional().nullable(),
+  /** Passport, visa, licence, certificate…: valid until (HR is reminded before it lapses). */
+  expiresOn: optDate,
 });
 export type VaultUploadInput = z.infer<typeof vaultUploadSchema>;
 export const vaultVerifySchema = z.object({
   decision: z.enum(['VERIFIED', 'REJECTED']),
   reason: z.string().trim().max(300).optional().nullable(),
 });
-export type VaultRow = { id: string; title: string; category: string; categoryLabel: string; docType: string; uploadedAt: string; status: string; statusLabel: string; fileId: string; rejectionReason: string | null; canDelete: boolean; version: number };
+export type VaultRow = { id: string; title: string; category: string; categoryLabel: string; docType: string; uploadedAt: string; status: string; statusLabel: string; fileId: string; rejectionReason: string | null; canDelete: boolean; version: number; expiresOn: string | null };
 
 // ── Onboarding ─────────────────────────────────────────────────────────────
 export const ONBOARDING_STEP_KEYS = ['offer', 'nda', 'docs', 'bank', 'kit'] as const;

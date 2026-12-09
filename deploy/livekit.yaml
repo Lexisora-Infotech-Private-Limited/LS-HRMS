@@ -1,0 +1,9 @@
+# LiveKit media server for Comms hub calls (audio, video, screen share). Self-hosted, free.
+# Keys and the server's LAN IP come from .env.prod (LIVEKIT_KEYS, LIVEKIT_NODE_IP) via docker-compose.prod.yml.
+port: 7880            # signalling (WebSocket) — browsers reach it through Caddy at wss://<host>/livekit
+rtc:
+  tcp_port: 7881      # media over TCP (fallback when UDP is blocked)
+  udp_port: 7882      # media over one UDP port (simple with Docker on Windows)
+  use_external_ip: false
+logging:
+  level: info

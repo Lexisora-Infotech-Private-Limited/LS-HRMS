@@ -266,6 +266,37 @@ img {
 .tw-auth .field .input {
   font-size: 14px;
 }
+/* Password with a show / hide eye inside the field */
+.tw-pw {
+  position: relative;
+}
+.tw-pw .input {
+  padding-right: 42px;
+}
+.tw-pw-toggle {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  transform: translateY(-50%);
+  width: 34px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-neutral-600);
+  cursor: pointer;
+}
+.tw-pw-toggle:hover {
+  color: var(--color-text);
+}
+.tw-pw-toggle:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 0;
+}
 .tw-auth-foot {
   margin-top: auto;
   display: flex;

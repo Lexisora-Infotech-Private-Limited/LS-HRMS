@@ -294,9 +294,17 @@ export type AlertDto = {
   createdAt: string;
   when?: string;
 };
-/** GET /notifications?before=<cursor>&limit= — newest first; pass `nextCursor` back as `before` for the next page. */
-export const alertsQuery = z.object({ before: z.string().max(100).optional(), limit: z.coerce.number().int().min(1).max(100).default(50) });
+/** GET /notifications?tab=&before=<cursor>&limit= — newest first; pass `nextCursor` back as `before` for the next page. The server filters by tab, so every tab pages through all of the user's alerts, not just the loaded ones. */
+export const alertsQuery = z.object({
+  tab: z.enum(ALERT_TABS).default('all'),
+  before: z.string().max(100).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+});
 export type AlertPage = { items: AlertDto[]; nextCursor: string | null };
+/** GET /notifications/tab-counts — totals over all of the user's alerts (same numbers as the header badge), one per tab. */
+export type AlertCounts = Record<AlertTab, number>;
+/** The category a tab shows; `all` / `unread` are not category filters. */
+export const ALERT_TAB_CATEGORY: Partial<Record<AlertTab, AlertCategory>> = { approvals: 'approval', reminders: 'reminder', other: 'info' };
 
 // ── Global search (core /search, rendered by the platform header component) ──
 
@@ -618,20 +626,126 @@ export const RESERVED_SLUGS = ['www', 'api', 'app', 'admin', 'console', 'mail', 
  * the default; a tenant on it stores no font (null).
  */
 export const DEFAULT_FONT_KEY = 'classic';
-export const FONT_PAIRS: { key: string; name: string; tagline: string; heading: string; body: string; headingStack: string; bodyStack: string }[] = [
-  { key: 'classic', name: 'Lexisora classic', tagline: 'Elegant serif, editorial feel', heading: 'Cormorant Garamond', body: 'Lora', headingStack: "'Cormorant Garamond', Georgia, serif", bodyStack: "'Lora', Georgia, serif" },
-  { key: 'modern', name: 'Modern', tagline: 'Geometric and confident', heading: 'Poppins', body: 'Inter', headingStack: "'Poppins', 'Segoe UI', sans-serif", bodyStack: "'Inter', 'Segoe UI', sans-serif" },
-  { key: 'clean', name: 'Clean', tagline: 'Neutral UI sans, very readable', heading: 'Inter', body: 'Inter', headingStack: "'Inter', 'Segoe UI', sans-serif", bodyStack: "'Inter', 'Segoe UI', sans-serif" },
-  { key: 'editorial', name: 'Editorial', tagline: 'High-contrast display serif', heading: 'Playfair Display', body: 'Lato', headingStack: "'Playfair Display', Georgia, serif", bodyStack: "'Lato', 'Segoe UI', sans-serif" },
-  { key: 'corporate', name: 'Corporate', tagline: 'Strong headings, friendly text', heading: 'Montserrat', body: 'Open Sans', headingStack: "'Montserrat', 'Segoe UI', sans-serif", bodyStack: "'Open Sans', 'Segoe UI', sans-serif" },
-  { key: 'friendly', name: 'Friendly', tagline: 'Soft, rounded and warm', heading: 'Nunito', body: 'Nunito', headingStack: "'Nunito', 'Segoe UI', sans-serif", bodyStack: "'Nunito', 'Segoe UI', sans-serif" },
-  { key: 'humanist', name: 'Humanist', tagline: 'Elegant light headings', heading: 'Raleway', body: 'Roboto', headingStack: "'Raleway', 'Segoe UI', sans-serif", bodyStack: "'Roboto', 'Segoe UI', sans-serif" },
-  { key: 'bookish', name: 'Bookish', tagline: 'Sturdy serif, long-form reading', heading: 'Merriweather', body: 'Open Sans', headingStack: "'Merriweather', Georgia, serif", bodyStack: "'Open Sans', 'Segoe UI', sans-serif" },
+export type FontCategory = 'serif' | 'sans' | 'display';
+export const FONT_CATEGORIES: { key: FontCategory; name: string }[] = [
+  { key: 'serif', name: 'Serif' },
+  { key: 'sans', name: 'Sans' },
+  { key: 'display', name: 'Display' },
+];
+const SERIF = 'Georgia, serif';
+const SANS = "'Segoe UI', sans-serif";
+/** Keys are stored on the tenant: never rename one, only add. */
+export const FONT_PAIRS: { key: string; name: string; tagline: string; category: FontCategory; heading: string; body: string; headingStack: string; bodyStack: string }[] = [
+  { key: 'classic', name: 'Lexisora classic', tagline: 'Elegant serif, editorial feel', category: 'serif', heading: 'Cormorant Garamond', body: 'Lora', headingStack: `'Cormorant Garamond', ${SERIF}`, bodyStack: `'Lora', ${SERIF}` },
+  { key: 'executive', name: 'Executive', tagline: 'Timeless serif, boardroom polish', category: 'serif', heading: 'Libre Baskerville', body: 'Source Sans 3', headingStack: `'Libre Baskerville', ${SERIF}`, bodyStack: `'Source Sans 3', ${SANS}` },
+  { key: 'enterprise', name: 'Enterprise', tagline: 'Engineered and trustworthy', category: 'serif', heading: 'IBM Plex Serif', body: 'IBM Plex Sans', headingStack: `'IBM Plex Serif', ${SERIF}`, bodyStack: `'IBM Plex Sans', ${SANS}` },
+  { key: 'publisher', name: 'Publisher', tagline: 'The classic Source pairing', category: 'serif', heading: 'Source Serif 4', body: 'Source Sans 3', headingStack: `'Source Serif 4', ${SERIF}`, bodyStack: `'Source Sans 3', ${SANS}` },
+  { key: 'heritage', name: 'Heritage', tagline: 'Old-style serif, established firm', category: 'serif', heading: 'EB Garamond', body: 'Source Sans 3', headingStack: `'EB Garamond', ${SERIF}`, bodyStack: `'Source Sans 3', ${SANS}` },
+  { key: 'bookish', name: 'Bookish', tagline: 'Sturdy serif, long-form reading', category: 'serif', heading: 'Merriweather', body: 'Open Sans', headingStack: `'Merriweather', ${SERIF}`, bodyStack: `'Open Sans', ${SANS}` },
+  { key: 'saas', name: 'SaaS', tagline: 'Crisp, modern product sans', category: 'sans', heading: 'Plus Jakarta Sans', body: 'Plus Jakarta Sans', headingStack: `'Plus Jakarta Sans', ${SANS}`, bodyStack: `'Plus Jakarta Sans', ${SANS}` },
+  { key: 'fintech', name: 'Fintech', tagline: 'Precise, calm and numeric', category: 'sans', heading: 'Manrope', body: 'Inter', headingStack: `'Manrope', ${SANS}`, bodyStack: `'Inter', ${SANS}` },
+  { key: 'plex', name: 'Corporate Plex', tagline: 'IBM’s neutral corporate sans', category: 'sans', heading: 'IBM Plex Sans', body: 'IBM Plex Sans', headingStack: `'IBM Plex Sans', ${SANS}`, bodyStack: `'IBM Plex Sans', ${SANS}` },
+  { key: 'contemporary', name: 'Contemporary', tagline: 'Clean geometric, approachable', category: 'sans', heading: 'Outfit', body: 'DM Sans', headingStack: `'Outfit', ${SANS}`, bodyStack: `'DM Sans', ${SANS}` },
+  { key: 'modern', name: 'Modern', tagline: 'Geometric and confident', category: 'sans', heading: 'Poppins', body: 'Inter', headingStack: `'Poppins', ${SANS}`, bodyStack: `'Inter', ${SANS}` },
+  { key: 'clean', name: 'Clean', tagline: 'Neutral UI sans, very readable', category: 'sans', heading: 'Inter', body: 'Inter', headingStack: `'Inter', ${SANS}`, bodyStack: `'Inter', ${SANS}` },
+  { key: 'corporate', name: 'Corporate', tagline: 'Strong headings, friendly text', category: 'sans', heading: 'Montserrat', body: 'Open Sans', headingStack: `'Montserrat', ${SANS}`, bodyStack: `'Open Sans', ${SANS}` },
+  { key: 'humanist', name: 'Humanist', tagline: 'Elegant light headings', category: 'sans', heading: 'Raleway', body: 'Roboto', headingStack: `'Raleway', ${SANS}`, bodyStack: `'Roboto', ${SANS}` },
+  { key: 'friendly', name: 'Friendly', tagline: 'Soft, rounded and warm', category: 'sans', heading: 'Nunito', body: 'Nunito', headingStack: `'Nunito', ${SANS}`, bodyStack: `'Nunito', ${SANS}` },
+  { key: 'boutique', name: 'Boutique', tagline: 'Refined high-contrast display', category: 'display', heading: 'DM Serif Display', body: 'DM Sans', headingStack: `'DM Serif Display', ${SERIF}`, bodyStack: `'DM Sans', ${SANS}` },
+  { key: 'editorial', name: 'Editorial', tagline: 'High-contrast display serif', category: 'display', heading: 'Playfair Display', body: 'Lato', headingStack: `'Playfair Display', ${SERIF}`, bodyStack: `'Lato', ${SANS}` },
+  { key: 'tech', name: 'Tech', tagline: 'Engineered grotesk, product-led', category: 'display', heading: 'Space Grotesk', body: 'IBM Plex Sans', headingStack: `'Space Grotesk', ${SANS}`, bodyStack: `'IBM Plex Sans', ${SANS}` },
 ];
 export const fontPairOf = (key: string | null | undefined) => FONT_PAIRS.find((f) => f.key === key) ?? FONT_PAIRS[0]!;
 
+/**
+ * Login page branding (Branding → Login page), separate from the app theme: layout, the two side
+ * colours, accents, decoration, its own logo and the words on the brand panel. Served before sign-in
+ * by GET /auth/login-branding. A workspace that never set one gets DEFAULT_LOGIN_BRANDING (the
+ * Lexisora look).
+ */
+export const LOGIN_LAYOUTS = [
+  { key: 'split', name: 'Split · brand left', tagline: 'Brand panel left, sign-in card right' },
+  { key: 'split-reverse', name: 'Split · brand right', tagline: 'Sign-in card left, brand panel right' },
+  { key: 'spotlight', name: 'Spotlight', tagline: 'Full-colour backdrop, card in the centre' },
+  { key: 'minimal', name: 'Minimal', tagline: 'Light page, logo on a clean card' },
+] as const;
+export type LoginLayout = (typeof LOGIN_LAYOUTS)[number]['key'];
+export const LOGIN_DECORS = [
+  { key: 'ribbons', name: 'Ribbons' },
+  { key: 'glow', name: 'Glow' },
+  { key: 'plain', name: 'Plain' },
+] as const;
+export type LoginDecor = (typeof LOGIN_DECORS)[number]['key'];
+const hexField = z.string().trim().regex(HEX_RE, 'Use a colour like #c62828').transform((s) => s.toLowerCase());
+export const loginBrandingSchema = z.object({
+  layout: z.enum(['split', 'split-reverse', 'spotlight', 'minimal']),
+  /** Brand panel (left side in "Split · brand left"; the backdrop in Spotlight). */
+  panelHex: hexField,
+  /** The sign-in side's background. */
+  backgroundHex: hexField,
+  /** Ribbon / glow colours. */
+  accentHex: hexField,
+  accent2Hex: hexField,
+  /** Sign-in button and links. */
+  buttonHex: hexField,
+  decor: z.enum(['ribbons', 'glow', 'plain']),
+  /** Login page logo; null uses the app logo. */
+  logoFileId: z.string().nullish(),
+  /** Show the logo on a white tile (for logos drawn on a white ground). */
+  logoTile: z.boolean(),
+  tagline: z.string().trim().max(40, 'Keep the tagline under 40 characters').nullish(),
+  headline: z.string().trim().max(90, 'Keep the headline under 90 characters').nullish(),
+  lede: z.string().trim().max(240, 'Keep the text under 240 characters').nullish(),
+});
+export type LoginBranding = z.infer<typeof loginBrandingSchema>;
+export const DEFAULT_LOGIN_BRANDING: LoginBranding = {
+  layout: 'split',
+  panelHex: '#061533',
+  backgroundHex: '#eef2fa',
+  accentHex: '#2ec4d6',
+  accent2Hex: '#e9559b',
+  buttonHex: '#0b47a8',
+  decor: 'ribbons',
+  logoFileId: null,
+  logoTile: true,
+  tagline: null,
+  headline: null,
+  lede: null,
+};
+/** Words on the brand panel when the workspace leaves them blank. */
+export const LOGIN_DEFAULT_TEXT = {
+  tagline: 'People & Operations Suite',
+  headline: 'Attendance, projects, payroll and people in one ledger.',
+  lede: 'Sign in to your company workspace. Your role decides which modules you see; the desktop tracker handles punch, breaks and idle time on your laptop.',
+} as const;
+/** Ready-made login colour sets (Branding → Login page → Colours). */
+export const LOGIN_PALETTES: { id: string; name: string; tagline: string; panel: string; background: string; accent: string; accent2: string; button: string }[] = [
+  { id: 'lexisora-ribbon', name: 'Lexisora ribbon', tagline: 'Teal & pink on navy', panel: '#061533', background: '#eef2fa', accent: '#2ec4d6', accent2: '#e9559b', button: '#0b47a8' },
+  { id: 'gold-ink', name: 'Gold & ink', tagline: 'Brass on charcoal', panel: '#2a2724', background: '#f6f1ea', accent: '#c9a25b', accent2: '#e7c98b', button: '#9a6a24' },
+  { id: 'emerald', name: 'Emerald', tagline: 'Mint on deep forest', panel: '#0b2e24', background: '#ecf6f1', accent: '#34d399', accent2: '#a3e635', button: '#047857' },
+  { id: 'plum', name: 'Plum', tagline: 'Violet & rose on midnight', panel: '#1e1240', background: '#f2effb', accent: '#a78bfa', accent2: '#f472b6', button: '#6d28d9' },
+  { id: 'ocean', name: 'Ocean', tagline: 'Aqua on deep sea', panel: '#082f3a', background: '#eaf5f8', accent: '#22d3ee', accent2: '#5eead4', button: '#0e7490' },
+  { id: 'sunset', name: 'Sunset', tagline: 'Coral & amber on wine', panel: '#3b0a24', background: '#fbf0f3', accent: '#fb7185', accent2: '#fbbf24', button: '#be185d' },
+  { id: 'graphite', name: 'Graphite', tagline: 'Quiet monochrome', panel: '#111827', background: '#f3f4f6', accent: '#9ca3af', accent2: '#e5e7eb', button: '#1f2937' },
+];
+/** A stored login design, or the default when it is missing or unreadable. */
+export function loginBrandingOf(raw: unknown): LoginBranding {
+  const r = loginBrandingSchema.safeParse(raw);
+  return r.success ? r.data : DEFAULT_LOGIN_BRANDING;
+}
+/** Login branding as served before sign-in: what the login page needs, no file ids. */
+export type LoginBrandingPublic = {
+  productName: string;
+  /** Login logo, else the app logo, else null (the page shows the product name). */
+  logoUrl: string | null;
+  fontKey: string;
+  login: Omit<LoginBranding, 'logoFileId'>;
+};
+
 export const publishBrandingSchema = z.object({
   presetKey: z.string().nullish(),
+  /** Left out keeps the current login design; null resets it to the default. */
+  login: loginBrandingSchema.nullish(),
   fontKey: z
     .string()
     .nullish()
@@ -720,9 +834,31 @@ export type BrandingDto = {
   version: number | null;
   publishedAt: string | null;
   publishedByName: string | null;
+  /** Login page design (defaults when the workspace never set one). */
+  login: LoginBranding;
+  /** True while the login page shows the default Lexisora design. */
+  loginIsDefault: boolean;
+  /** The login page's own logo, when one is set (else the app logo is used). */
+  loginLogoUrl: string | null;
   locked: boolean;
   planCode: PlanCode;
-  versions: { id: string; version: number; status: string; presetKey: string | null; primaryHex: string; secondaryHex: string; fontKey: string; productName: string | null; domain: string; publishedAt: string; publishedByName: string | null; paletteName?: string | null }[];
+  versions: {
+    id: string;
+    version: number;
+    status: string;
+    presetKey: string | null;
+    primaryHex: string;
+    secondaryHex: string;
+    fontKey: string;
+    productName: string | null;
+    domain: string;
+    publishedAt: string;
+    publishedByName: string | null;
+    paletteName?: string | null;
+    /** Login design of that version (null: the default at the time). */
+    login: LoginBranding | null;
+    hasLogo: boolean;
+  }[];
   /** The workspace's saved palettes, default first. */
   palettes: BrandPalette[];
 };
@@ -773,6 +909,9 @@ export const extendGraceSchema = z.object({ days: z.coerce.number().int().min(1)
 export type ExtendGraceInput = z.infer<typeof extendGraceSchema>;
 export const tenantNoteSchema = z.object({ reason: z.string().trim().max(200).nullish() });
 export type TenantNoteInput = z.infer<typeof tenantNoteSchema>;
+/** Correct the workspace admin's email while their invite is still pending; a fresh invite goes to the new address. */
+export const changeAdminEmailSchema = z.object({ email: z.string().trim().toLowerCase().email('Enter the admin’s email') });
+export type ChangeAdminEmailInput = z.infer<typeof changeAdminEmailSchema>;
 
 export const TENANT_TABS = ['all', 'paid', 'free', 'attention'] as const;
 export type TenantTab = (typeof TENANT_TABS)[number];
