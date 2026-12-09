@@ -38,6 +38,8 @@ const RULES: { title: string; body: string; icon: IconName }[] = [
   { title: 'Every minute tracked', body: 'Lands in your timesheet automatically', icon: 'clock' },
 ];
 
+const INTERNAL_LABEL = 'Internal · general tasks (no project)';
+
 /** Board views are refetched on realtime events; this is only a safety net (e.g. timesheet edits). */
 const REFRESH_MS = 60_000;
 
@@ -46,7 +48,8 @@ export default function BoardPage() {
   const { toast, toastError } = useToast();
   const [params, setParams] = useSearchParams();
   const lk = useLookups(['projects']);
-  const projects = opts(lk.data, 'projects').filter((p) => !/· INT$/.test(p.label));
+  // The Internal project (listed last) holds tasks outside any client project: one board per department.
+  const projects = opts(lk.data, 'projects').map((p) => (/· INT$/.test(p.label) ? { ...p, label: INTERNAL_LABEL } : p));
   const projectId = params.get('project') || projects[0]?.value || '';
   const taskId = params.get('task');
   const [showDone, setShowDone] = useState(false);

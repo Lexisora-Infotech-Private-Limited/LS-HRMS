@@ -53,6 +53,7 @@ function OwnDevices() {
         setWaitingHost(null);
         void qc.invalidateQueries({ queryKey: trackerKeys.myDevices });
       }),
+      onRealtime('device.unpaired', () => void qc.invalidateQueries({ queryKey: trackerKeys.myDevices })),
     ];
     return () => offs.forEach((o) => o());
   }, [qc]);

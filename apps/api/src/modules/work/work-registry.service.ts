@@ -101,7 +101,13 @@ export class WorkRegistry implements OnModuleInit {
         take: 30,
       });
       return rows
-        .filter((t) => boards.all || t.project.isSystem || t.assigneeEmployeeId === v.employeeId || (t.departmentId && boards.keys.has(`${t.projectId}|${t.departmentId}`)))
+        .filter(
+          (t) =>
+            boards.all ||
+            t.assigneeEmployeeId === v.employeeId ||
+            // Internal tasks: only the departments whose internal board you can open.
+            (t.project.isSystem ? this.access.internalRights(v, t.departmentId).canView : !!t.departmentId && boards.keys.has(`${t.projectId}|${t.departmentId}`)),
+        )
         .slice(0, 6)
         .map((t) => ({
           type: 'tasks',

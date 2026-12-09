@@ -45,6 +45,13 @@ export class DevicesController {
     return this.devices.approveByCode(dto.code, dto.decision);
   }
 
+  /** A 2-minute one-time code the web passes to the tracker on this PC so it follows this sign-in. */
+  @Post('tracker-handover')
+  @HttpCode(200)
+  trackerHandover() {
+    return this.devices.createHandover();
+  }
+
   @Post(':id/revoke')
   @HttpCode(200)
   revoke(@Param('id') id: string, @Body(new ZodPipe(deviceRevokeSchema)) dto: DeviceRevokeInput) {

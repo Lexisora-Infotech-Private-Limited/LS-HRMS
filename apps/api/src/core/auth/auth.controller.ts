@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Post, Query, Req, Res } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Ip, Post, Query, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import {
@@ -14,6 +14,7 @@ import { AppError } from '../http/errors';
 import { requireContext } from '../context/request-context';
 import { AuthService } from './auth.service';
 import { Public } from './decorators';
+import { rateLimiter } from '../../modules/workplace/common/http';
 
 const COOKIE = 'lx_rt';
 const cookieOpts = () => ({
@@ -23,6 +24,8 @@ const cookieOpts = () => ({
   path: '/api/v1/auth',
   maxAge: env.REFRESH_TOKEN_TTL_DAYS * 86400_000,
 });
+/** Forgot-password tries per IP: 10 per 15 minutes. */
+const forgotLimit = rateLimiter(10, 15 * 60_000);
 const meta = (req: Request) => ({ ip: req.ip, userAgent: req.headers['user-agent'] });
 
 @Controller('auth')
@@ -58,6 +61,25 @@ export class AuthController {
     return r;
   }
 
+  /**
+   * The browser on a PC follows "Switch account" in its tracker: the one-time code from that switch
+   * becomes a web session. Whoever was signed in in this browser is signed out first.
+   */
+  @Public()
+  @Post('tracker-signin')
+  @HttpCode(200)
+  async trackerSignIn(
+    @Body(new ZodPipe(z.object({ token: z.string().trim().min(20).max(200) }))) dto: { token: string },
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const r = await this.auth.redeemOneTimeSignIn(dto.token, meta(req));
+    await this.auth.logout(req.cookies?.[COOKIE]);
+    res.cookie(COOKIE, r.refreshToken, cookieOpts());
+    const { refreshToken: _omit, ...rest } = r;
+    return rest;
+  }
+
   @Public()
   @Post('logout')
   @HttpCode(204)
@@ -81,7 +103,9 @@ export class AuthController {
   @Public()
   @Post('forgot-password')
   @HttpCode(204)
-  async forgot(@Body(new ZodPipe(forgotPasswordSchema)) dto: z.infer<typeof forgotPasswordSchema>) {
+  async forgot(@Body(new ZodPipe(forgotPasswordSchema)) dto: z.infer<typeof forgotPasswordSchema>, @Ip() ip: string) {
+    // The reply says whether the email is registered, so cap tries per IP to stop address probing.
+    if (!forgotLimit(ip ?? 'unknown')) throw new AppError(429, 'RATE_LIMITED', 'Too many attempts. Try again in 15 minutes.');
     await this.auth.forgotPassword(dto.workspace, dto.email);
   }
 

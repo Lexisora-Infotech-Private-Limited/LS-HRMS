@@ -110,6 +110,18 @@ export function webPunchAllowed(policy: PolicyRules, location: LocationRules | n
   return !policy.biometricMandatory && policy.allowWebPunch && location?.punchMode !== 'BIOMETRIC_ONLY';
 }
 
+/** Web punch-in refused because the tracker isn't paired (webPunchNeedsTracker). */
+export const TRACKER_NOT_PAIRED_MESSAGE =
+  'Pair the Lexisora Tracker first · install it on your laptop, sign in and approve its code under My profile → Devices. Then punch in here or in the tracker.';
+
+/**
+ * "Desktop tracker required" (Remote policy): a web punch-in needs an active paired tracker, so every
+ * web session is tracked (the tracker attaches to it). Punch out is never blocked by this.
+ */
+export function webPunchNeedsTracker(audience: Audience, trackerRequired: boolean): boolean {
+  return audience === 'REMOTE' && trackerRequired;
+}
+
 export function desktopPunchAllowed(policy: PolicyRules, location: LocationRules | null): boolean {
   return !policy.biometricMandatory && policy.allowDesktopPunch && location?.punchMode !== 'BIOMETRIC_ONLY';
 }

@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { effectiveAudience, evaluatePunch, geoCheck, modeNote, trackerMode, webPunchAllowed, type LocationRules, type PolicyRules } from './policy';
+import { effectiveAudience, evaluatePunch, geoCheck, modeNote, trackerMode, webPunchAllowed, webPunchNeedsTracker, type LocationRules, type PolicyRules } from './policy';
+
+describe('web punch-in needs a paired tracker', () => {
+  it('only for remote work when the policy requires the tracker', () => {
+    expect(webPunchNeedsTracker('REMOTE', true)).toBe(true);
+    expect(webPunchNeedsTracker('REMOTE', false)).toBe(false);
+    expect(webPunchNeedsTracker('OFFICE', true)).toBe(false);
+  });
+});
 import { planL1, planL2, statusAfterL1, submitMessage, type ProjectInfo } from './routing';
 import {
   cellClaimed,

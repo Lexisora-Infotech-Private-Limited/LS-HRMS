@@ -142,6 +142,44 @@ export class AuthService {
     };
   }
 
+  // ── tracker → web ("Switch account" in the tracker signs the browser on that PC in too) ─────────
+  /** One-time web sign-in codes. In memory, 2-minute life, used once. */
+  private readonly oneTimeSignIns = new Map<string, { userId: string; tenantId: string; exp: number }>();
+
+  /** Minted only right after a password-checked "Switch account" in the tracker (see DevicesService). */
+  createOneTimeSignIn(userId: string, tenantId: string): { token: string; expiresAt: string } {
+    const now = Date.now();
+    for (const [k, v] of this.oneTimeSignIns) if (v.exp < now) this.oneTimeSignIns.delete(k);
+    const token = randomToken(32);
+    const exp = now + 2 * 60_000;
+    this.oneTimeSignIns.set(sha256(token), { userId, tenantId, exp });
+    return { token, expiresAt: new Date(exp).toISOString() };
+  }
+
+  /** The browser redeems the code: a normal web session for that person (same checks as login). */
+  async redeemOneTimeSignIn(token: string, meta: ClientMeta): Promise<LoginResponse & { refreshToken: string }> {
+    const key = sha256(token);
+    const h = this.oneTimeSignIns.get(key);
+    this.oneTimeSignIns.delete(key);
+    const expired = () => new AppError(401, 'SIGNIN_LINK_EXPIRED', 'This sign-in link has expired. Sign in with your email and password.');
+    if (!h || h.exp < Date.now()) throw expired();
+    const user = await this.prisma.raw.user.findUnique({ where: { id: h.userId }, include: { employee: true } });
+    if (!user || user.tenantId !== h.tenantId || user.employee?.deletedAt) throw expired();
+    if (user.status === 'DISABLED') throw new AppError(403, 'ACCOUNT_DISABLED', 'Your account is disabled');
+    if (user.employee?.status === 'EXITED') throw new AppError(403, 'ACCOUNT_EXITED', 'Your employment has ended');
+    if (await isWorkspaceSuspended(h.tenantId)) throw new AppError(403, 'WORKSPACE_SUSPENDED', 'This workspace is suspended');
+
+    await this.prisma.raw.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date(), status: 'ACTIVE' } });
+    const refreshToken = await this.issueRefresh(user.id, h.tenantId, 'web', meta);
+    await this.audit.recordRaw(h.tenantId, { actorUserId: user.id, actorName: user.name, action: 'auth.login', entity: 'User', entityId: user.id, meta: { client: 'web', via: 'tracker-switch' }, ip: meta.ip });
+    return {
+      accessToken: this.tokens.signAccess(user.id, h.tenantId),
+      expiresIn: env.ACCESS_TOKEN_TTL_SEC,
+      refreshToken,
+      user: await this.sessionUser(user.id),
+    };
+  }
+
   async logout(token: string | undefined) {
     if (!token) return;
     await this.prisma.raw.refreshToken.updateMany({ where: { tokenHash: sha256(token), revokedAt: null }, data: { revokedAt: new Date() } });
@@ -189,12 +227,21 @@ export class AuthService {
     };
   }
 
+  /**
+   * Product decision (2026-12-08): tell the person when the email is not registered, instead of the
+   * silent "if an account exists" reply. The controller rate-limits this endpoint per IP so it cannot
+   * be used to probe many addresses quickly.
+   */
   async forgotPassword(workspace: string, email: string) {
-    const tenant = await this.resolveTenant(workspace).catch(() => null);
-    if (!tenant) return; // do not reveal whether the workspace/user exists
+    const tenant = await this.resolveTenant(workspace); // 404 "No workspace found at that address", like sign-in
     const user = await this.prisma.raw.user.findUnique({ where: { tenantId_email: { tenantId: tenant.id, email } }, include: { employee: { select: { deletedAt: true, status: true } } } });
-    // No reset mail for a deleted, disabled or exited account: it could not sign in anyway.
-    if (!user || user.status === 'DISABLED' || user.employee?.deletedAt || user.employee?.status === 'EXITED') return;
+    // A deleted employee's email counts as not registered (same as sign-in).
+    if (!user || user.employee?.deletedAt) {
+      throw new AppError(404, 'EMAIL_NOT_FOUND', 'This email is not registered in this workspace. Check the address or contact your HR team.');
+    }
+    // No reset mail for a disabled or exited account: it could not sign in anyway.
+    if (user.status === 'DISABLED') throw new AppError(403, 'ACCOUNT_DISABLED', 'Your account is disabled. Contact your HR team.');
+    if (user.employee?.status === 'EXITED') throw new AppError(403, 'ACCOUNT_EXITED', 'Your employment has ended, so this account cannot be reset.');
     const token = randomToken(32);
     await this.prisma.raw.passwordResetToken.create({
       data: { tenantId: tenant.id, userId: user.id, tokenHash: sha256(token), expiresAt: new Date(Date.now() + 3600_000) },

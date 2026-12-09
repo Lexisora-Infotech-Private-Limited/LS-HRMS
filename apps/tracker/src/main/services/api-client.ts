@@ -14,6 +14,9 @@ import type {
   TrackerPolicyResponse,
   TrackerPunchInput,
   TrackerPunchResult,
+  TrackerHandoverInput,
+  TrackerSwitchInput,
+  TrackerSwitchResponse,
   TrackerTask,
   TrackerToday,
 } from '@lexisora/shared';
@@ -46,7 +49,13 @@ export class ApiError extends Error {
 /** Optional server endpoint (not part of the core contract): GET /tracker/releases/latest. */
 export type LatestRelease = { version: string; url?: string; downloadUrl?: string; notes?: string; mandatory?: boolean };
 
-type RequestOpts = { token?: string | null; timeoutMs?: number; form?: FormData };
+type RequestOpts = {
+  token?: string | null;
+  timeoutMs?: number;
+  form?: FormData;
+  /** A 401 here is about the request (e.g. a wrong password), not this device's credential. */
+  keepAuthOn401?: boolean;
+};
 
 export class ApiClient {
   baseUrl: string;
@@ -114,7 +123,7 @@ export class ApiClient {
         false,
         json?.details,
       );
-      if (res.status === 401 && token && token === this.token) this.onUnauthorized?.(err);
+      if (res.status === 401 && token && token === this.token && !(opts.keepAuthOn401 && err.code === 'INVALID_CREDENTIALS')) this.onUnauthorized?.(err);
       throw err;
     }
     return json as T;
@@ -179,6 +188,17 @@ export class ApiClient {
   /** "Sign out & unpair". `awayBreak`: signed out while punched in → on break until back (the session stays open). */
   unpair(awayBreak = false) {
     return this.request<{ ok: true }>('POST', '/tracker/unpair', awayBreak ? { awayBreak: true } : {}, { timeoutMs: 8_000 });
+  }
+
+  /** "Switch account": another employee takes this paired device over (no pairing code). Uses the current device token. */
+  switchAccount(input: TrackerSwitchInput) {
+    // A wrong password answers 401 INVALID_CREDENTIALS: that must not sign the current person out.
+    return this.request<TrackerSwitchResponse>('POST', '/tracker/device/switch', input, { timeoutMs: 20_000, keepAuthOn401: true });
+  }
+
+  /** Web hand-over: move this paired device to whoever signed in on the web on this PC (one-time code). */
+  handover(input: TrackerHandoverInput) {
+    return this.request<TrackerSwitchResponse>('POST', '/tracker/device/handover', input, { timeoutMs: 20_000 });
   }
 
   /** Optional endpoint; resolves null when the server doesn't provide it (404/405/501). */

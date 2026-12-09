@@ -142,6 +142,8 @@ export type AttendanceToday = {
   webPunchAllowed: boolean;
   canPunchOut: boolean;
   blockReason: string | null;
+  /** Web punch-in is blocked only because no desktop tracker is paired (policy "Desktop tracker required"). */
+  trackerNotPaired?: boolean;
   modeNote: string;
   modeChip: string;
   trackerRequired: boolean;

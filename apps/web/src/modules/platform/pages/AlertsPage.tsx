@@ -6,7 +6,7 @@ import { ErrorBlock, Loading } from '@/components/ui';
 import { Icon, type IconName } from '@/components/icons';
 import { useAction } from '@/lib/query';
 import { useToast } from '@/lib/toast';
-import { alertsApi, useAlerts } from '../api';
+import { alertsApi, useAlertCounts, useAlerts } from '../api';
 import '../platform.css';
 
 function upcomingLast(list: AlertDto[], now = Date.now()): AlertDto[] {
@@ -21,28 +21,17 @@ export default function AlertsPage() {
   const nav = useNavigate();
   const qc = useQueryClient();
   const { toastError } = useToast();
-  const alerts = useAlerts();
   const [tab, setTab] = useState<AlertTab>('all');
+  // The server filters by tab and counts over ALL alerts, so the chips match the header badge
+  // and "Load more" pages through the whole tab (not just the first 50 alerts).
+  const alerts = useAlerts(tab);
+  const tabCounts = useAlertCounts();
   const readAll = useAction(() => alertsApi.readAll(), { success: 'All alerts marked as read', invalidate: [['notifications']] });
 
   // Newest first; alerts dated in the future (upcoming birthdays, events) follow, soonest first.
   const loaded = useMemo(() => alerts.data?.pages.flatMap((p) => p.items) ?? [], [alerts.data]);
-  const rows = useMemo(() => upcomingLast(loaded), [loaded]);
-  const cat = useMemo(() => new Map(rows.map((a) => [a.id, alertCategory(a.type, a.link, a.title)])), [rows]);
-  const counts = {
-    all: rows.length,
-    unread: rows.filter((a) => !a.readAt).length,
-    approvals: rows.filter((a) => cat.get(a.id) === 'approval').length,
-    reminders: rows.filter((a) => cat.get(a.id) === 'reminder').length,
-    other: rows.filter((a) => cat.get(a.id) === 'info').length,
-  };
-  const shown = rows.filter((a) => {
-    if (tab === 'all') return true;
-    if (tab === 'unread') return !a.readAt;
-    if (tab === 'approvals') return cat.get(a.id) === 'approval';
-    if (tab === 'reminders') return cat.get(a.id) === 'reminder';
-    return cat.get(a.id) === 'info';
-  });
+  const shown = useMemo(() => upcomingLast(loaded), [loaded]);
+  const counts: Partial<Record<AlertTab, number>> = tabCounts.data ?? {};
 
   async function open(a: AlertDto) {
     if (!a.readAt) {
@@ -110,7 +99,7 @@ export default function AlertsPage() {
           >
             <Icon name={t.icon} size={15} />
             <span>{t.label}</span>
-            <span className="al-count">{counts[t.value]}</span>
+            {counts[t.value] !== undefined && <span className="al-count">{counts[t.value]}</span>}
           </button>
         ))}
       </div>
@@ -122,7 +111,7 @@ export default function AlertsPage() {
       ) : shown.length ? (
         <ul className="al-list">
           {shown.map((a) => {
-            const c = cat.get(a.id) ?? 'info';
+            const c = alertCategory(a.type, a.link, a.title);
             return (
               <li key={a.id}>
                 <button type="button" className={`al-item c-${c}${a.readAt ? '' : ' unread'}`} onClick={() => void open(a)}>

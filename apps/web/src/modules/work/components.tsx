@@ -241,7 +241,9 @@ export function AddTaskModal({
   const projectQ = useQuery({ queryKey: workKeys.project(projectId), queryFn: () => workApi.project(projectId) });
   const modules = (projectQ.data?.modules ?? []).filter((m) => !m.isArchived).map((m) => ({ value: m.name, label: m.name }));
   const assignees = (canAssignOthers ? members : members.filter((m) => m.employeeId === me)).map((m) => ({ value: m.employeeId, label: m.name }));
-  const [v, setV] = useState<Record<string, string>>({ title: '', moduleName: '', assigneeEmployeeId: '', estimatedHours: '', dueDate: '' });
+  // A member adding a task for themselves gets it pre-assigned, so it lands on their tracker straight away.
+  const selfOnly = !canAssignOthers && assignees.length === 1 ? assignees[0]!.value : '';
+  const [v, setV] = useState<Record<string, string>>({ title: '', moduleName: '', assigneeEmployeeId: selfOnly, estimatedHours: '', dueDate: '' });
   const [err, setErr] = useState<string | null>(null);
   const add = useAction(workApi.createTask, {
     success: (r) => (r.warning ? `Task added · ${r.key} · ${r.warning}` : `Task added · ${r.key}`),

@@ -71,7 +71,10 @@ export const useToday = (enabled = true) =>
       return { ...t, requestedAt, receivedAt: Date.now() };
     },
     enabled,
-    refetchInterval: 120_000,
+    // Punched in: re-read every 30 s as well, so a missed realtime push (tracker break, punch) can't
+    // leave this clock apart from the tracker's for long. Realtime events refresh it right away anyway.
+    refetchInterval: (q) => (q.state.data?.state === 'IN' ? 30_000 : 120_000),
+    refetchOnWindowFocus: true,
   });
 
 export const useMonth = (employeeId: string | null, month: string) =>

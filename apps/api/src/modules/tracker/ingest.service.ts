@@ -154,12 +154,19 @@ export class IngestService {
       lastOutAt: open ? null : ((day?.lastOutAt ?? summary?.lastOutAt)?.toISOString() ?? null),
       punchSource: open?.source ?? null,
       punchDeviceId: open?.deviceId ?? null,
+      punchDeviceLive: open?.deviceId ? await this.deviceLive(open.deviceId) : false,
       timeline: (summary?.timeline as TrackerToday['timeline']) ?? [],
       confirmedAt: summary?.confirmedAt?.toISOString() ?? null,
       weekSubmitted: await this.weekSubmitted(employeeId, dateKey),
       untrackedSeconds: await this.untrackedSeconds(employeeId, date),
       ...(dateKey === trackerWorkDate(new Date()) ? { clock: await this.time.clock(employeeId), punchOutBy: await this.time.workEndToday(employeeId) } : { clock: null }),
     };
+  }
+
+  /** A paired tracker that reported in the last 3 minutes (heartbeat every minute). */
+  private async deviceLive(deviceId: string): Promise<boolean> {
+    const d = await this.prisma.trackerDevice.findFirst({ where: { id: deviceId }, select: { status: true, lastSeenAt: true } });
+    return !!d && d.status === 'ACTIVE' && !!d.lastSeenAt && Date.now() - d.lastSeenAt.getTime() < 3 * 60_000;
   }
 
   /**
@@ -388,6 +395,7 @@ export class IngestService {
     for (const r of rejected.filter((x) => x.reason === 'OVERLAP')) {
       await this.flag({ employeeId, deviceId, workDate: today, type: 'OVERLAP_REJECTED', severity: 'WARN', occurredAt: now, details: { clientId: r.clientId }, dedupeKey: `overlap:${r.clientId}` });
     }
+    const breakChanges: { type: 'BREAK_START' | 'BREAK_END'; at: string }[] = [];
     for (const e of evPart.fresh) {
       const at = fix(e.at);
       if (e.type === 'APP_QUIT') {
@@ -397,8 +405,7 @@ export class IngestService {
       } else if (e.type === 'BREAK_END' || e.type === 'BREAK_START') {
         // Ended the break in the tracker: a sign-out break that was running ends there too.
         if (e.type === 'BREAK_END') await this.time.endAwayBreak(employeeId, at);
-        // The web clock pauses / resumes with the tracker's break right away.
-        this.events.emit('tracker.breakChanged', { employeeId, type: e.type, at: at.toISOString() });
+        breakChanges.push({ type: e.type, at: at.toISOString() });
       } else if (e.type === 'CLOCK_CHANGE') {
         const drift = Number((e.payload as any)?.driftSec ?? 0);
         await this.flag({
@@ -421,6 +428,9 @@ export class IngestService {
     // 5. projections + downstream
     for (const wd of workDates) await this.projectDay(employeeId, wd);
     for (const wd of confirmDates) await this.markConfirmed(employeeId, wd);
+    // The web clock pauses / resumes with the tracker's break right away. Sent only after the day is
+    // re-projected, so the web's refetch already sees the finished break in the totals (no jump).
+    for (const b of breakChanges) this.events.emit('tracker.breakChanged', { employeeId, ...b });
     await this.prisma.trackerDevice.update({
       where: { id: deviceId },
       data: { lastSeenAt: now, lastSyncAt: now, lastSkewSec: skew, ...(batch.queueDepth !== undefined ? { queueDepth: batch.queueDepth } : {}) },

@@ -8,6 +8,9 @@ import { Modal, StatusTag, Tag } from '@/components/ui';
 import { ago, DEVICE_STATUS_LABEL, trackerApi } from './api';
 import './tracker.css';
 
+/** The 6 code digits in any text: "796017", "7 9 6 0 1 7", one digit per line (copied from the tracker's boxes). */
+export const codeDigits = (text: string) => text.replace(/\D/g, '').slice(0, 6);
+
 /** Six code boxes backed by one numeric input (paste-friendly). */
 export function CodeInput({ value, onChange, invalid, autoFocus }: { value: string; onChange: (v: string) => void; invalid?: boolean; autoFocus?: boolean }) {
   const ref = useRef<HTMLInputElement>(null);
@@ -18,16 +21,22 @@ export function CodeInput({ value, onChange, invalid, autoFocus }: { value: stri
   const digits = value.padEnd(6, ' ').slice(0, 6).split('');
   return (
     <div className={`trk-code${invalid ? ' invalid' : ''}`} onClick={() => ref.current?.focus()}>
+      {/* No maxLength: the browser would cut a pasted "7 9 6 0 1 7" to "7 9 6 " (3 digits) before onChange. */}
       <input
         ref={ref}
         inputMode="numeric"
         autoComplete="one-time-code"
         aria-label="6-digit pairing code"
         value={value}
-        maxLength={6}
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
-        onChange={(e) => onChange(e.target.value.replace(/\D/g, '').slice(0, 6))}
+        onPaste={(e) => {
+          const pasted = codeDigits(e.clipboardData.getData('text'));
+          if (!pasted) return;
+          e.preventDefault();
+          onChange(pasted);
+        }}
+        onChange={(e) => onChange(codeDigits(e.target.value))}
       />
       {digits.map((d, i) => (
         <span key={i} className={`box${d.trim() ? ' filled' : ''}${focused && i === Math.min(value.length, 5) ? ' caret' : ''}`} aria-hidden>
