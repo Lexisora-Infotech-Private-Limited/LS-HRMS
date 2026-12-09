@@ -14,7 +14,10 @@
     radial-gradient(circle at 0 0, color-mix(in srgb, var(--color-accent) 10%, transparent), transparent 40%),
     radial-gradient(circle at 100% 100%, color-mix(in srgb, #7c3aed 6%, transparent), transparent 45%),
     linear-gradient(180deg, #f8faff, #f1f5fc);
-  border-right: 1px solid var(--color-neutral-200);
+  /* Floats as an outlined card, matching the Spotlight header beside it (branding accent). */
+  margin: 10px 0 10px 10px; border-radius: 16px;
+  border: 1px solid color-mix(in srgb, var(--color-accent) 24%, #fff);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 5%, transparent), 0 8px 22px color-mix(in srgb, var(--color-accent-900) 8%, transparent);
 }
 /* Heading band: filled with the accent blue (matches the buttons and active states) */
 .wp-rail-top {
@@ -46,7 +49,7 @@
 .wp-rail-label { display: inline-flex; align-items: center; gap: 10px; min-width: 0; overflow: hidden; }
 .wp-rail-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wp-rail-ic { position: relative; width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; flex: none; font-size: 11px; font-weight: 700; color: var(--color-accent-700); background: var(--color-accent-100); }
-.wp-rail-item.is-active .wp-rail-ic { color: #fff; background: linear-gradient(135deg, #6366f1, var(--color-accent-700)); box-shadow: 0 4px 10px rgba(79, 70, 229, 0.3); }
+.wp-rail-item.is-active .wp-rail-ic { color: #fff; background: linear-gradient(135deg, var(--color-accent-500), var(--color-accent-800)); box-shadow: 0 4px 10px color-mix(in srgb, var(--color-accent) 30%, transparent); }
 .wp-rail-ic.private { color: #b45309; background: #fef3c7; }
 .wp-rail-ic.dm { border-radius: 50%; color: #fff; background: linear-gradient(135deg, #818cf8, #4338ca); }
 /* Avatar tones per person (no greens: green is the online dot) */
@@ -68,7 +71,19 @@
 @keyframes wp-pulse { 50% { opacity: .35; } }
 
 /* Pane */
-.wp-chat-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; background: linear-gradient(180deg, color-mix(in srgb, var(--color-accent) 3%, #fff), #fff 30%); }
+.wp-chat-main {
+  display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; overflow: hidden;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--color-accent) 3%, #fff), #fff 30%);
+  /* Outlined card, same edge as the channel rail */
+  margin: 10px; border-radius: 16px; border: 1px solid color-mix(in srgb, var(--color-accent) 24%, #fff);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 5%, transparent), 0 8px 22px color-mix(in srgb, var(--color-accent-900) 8%, transparent);
+}
+/* Profile photos in avatars (messages, DMs, member stack) */
+.wp-msg-avatar.has-photo, .wp-rail-ic.dm.has-photo, .wp-stack-av.has-photo { background: var(--color-neutral-100); }
+.wp-msg-avatar img, .wp-rail-ic.dm img, .wp-stack-av img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; display: block; }
+/* Channels / Direct messages headings carry an icon */
+.wp-rail-head-lbl { display: inline-flex; align-items: center; gap: 8px; }
+.wp-rail-head-ic { width: 22px; height: 22px; border-radius: 7px; display: grid; place-items: center; color: var(--color-accent-700); background: var(--color-accent-100); border: 1px solid var(--color-accent-200); }
 .wp-chat-empty { display: grid; place-items: center; }
 .wp-chat-head {
   display: flex; align-items: center; gap: 12px; padding: 12px 18px; flex-wrap: wrap; border-bottom: 1px solid var(--color-neutral-200);
@@ -104,6 +119,31 @@
 .wp-call-btn.k-screen { --cc: #7c3aed; }
 .wp-call-btn:hover:not(:disabled) { background: var(--cc); color: #fff; transform: translateY(-1px); }
 .wp-call-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+/* Spotlight header: dark band built from the branding accent, glass controls on top. */
+.wp-chat-head {
+  margin: 8px 8px 0; padding: 16px 20px; border: 0; border-radius: 13px; color: #fff; backdrop-filter: none;
+  background:
+    radial-gradient(circle at 100% 0, color-mix(in srgb, var(--color-accent-400) 45%, transparent), transparent 45%),
+    linear-gradient(135deg, var(--color-accent-700), var(--color-accent-900));
+  box-shadow: 0 12px 26px color-mix(in srgb, var(--color-accent-900) 26%, transparent);
+}
+.wp-chat-head .menu { color: var(--color-text); }
+.wp-chat-head .wp-chat-title { color: #fff; }
+.wp-chat-head .wp-chat-meta { color: rgba(255, 255, 255, 0.74); }
+.wp-chat-head .wp-rail-ic.lg { background: rgba(255, 255, 255, 0.13); border: 1px solid rgba(255, 255, 255, 0.26); box-shadow: none; }
+.wp-chat-head .wp-rail-ic.lg .wp-presence { border-color: var(--color-accent-800); }
+.wp-chat-head .wp-head-people { background: rgba(255, 255, 255, 0.08); border-color: rgba(255, 255, 255, 0.18); }
+.wp-chat-head .wp-head-people:hover { border-color: rgba(255, 255, 255, 0.4); }
+.wp-chat-head .wp-stack-av { border-color: var(--color-accent-800); }
+.wp-chat-head .wp-stack-av.more { background: rgba(255, 255, 255, 0.9); color: var(--color-accent-800); }
+.wp-chat-head .wp-online { color: #86efac; }
+.wp-chat-head .wp-call-btn { color: #fff; background: rgba(255, 255, 255, 0.1); border-color: rgba(255, 255, 255, 0.24); }
+.wp-chat-head .wp-call-btn:hover:not(:disabled) { background: #fff; color: var(--cc); }
+.wp-chat-head .wp-call-btn.k-video { --cc: var(--color-accent-700); }
+.wp-chat-head .wp-call-btn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.wp-chat-head .db-icon-btn { background: transparent; border-color: rgba(255, 255, 255, 0.24); color: rgba(255, 255, 255, 0.85); }
+.wp-chat-head .db-icon-btn:hover { background: rgba(255, 255, 255, 0.15); color: #fff; border-color: rgba(255, 255, 255, 0.4); }
 .wp-archived-banner, .wp-live-banner { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 9px 18px; font-size: 13px; }
 .wp-archived-banner { background: var(--color-neutral-100); color: var(--color-neutral-700); border-bottom: 1px solid var(--color-neutral-200); }
 .wp-live-banner { color: #065f46; background: linear-gradient(90deg, #d1fae5, #ecfdf5); border-bottom: 1px solid #a7f3d0; }
@@ -178,30 +218,37 @@
 .wp-typing-dots i:nth-child(3) { animation-delay: .3s; }
 @keyframes wp-dot { 0%, 80%, 100% { transform: translateY(0); opacity: .5; } 40% { transform: translateY(-3px); opacity: 1; } }
 
-/* Composer */
-.wp-composer-box { padding: 10px 16px 14px; display: flex; flex-direction: column; gap: 8px; position: relative; }
-.wp-composer-row { display: flex; gap: 10px; align-items: flex-end; }
-.wp-composer-field {
-  flex: 1; min-width: 0; display: flex; flex-direction: column; border-radius: 16px; background: var(--color-bg);
-  border: 1.5px solid var(--color-neutral-200); box-shadow: 0 4px 14px rgba(15, 23, 42, 0.06); transition: border-color .15s ease, box-shadow .15s ease;
+/* Composer: an outlined dock in the branding accent, with the field and a brand-coloured Send inside */
+.wp-composer-box {
+  margin: 4px 10px 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px; position: relative; border-radius: 18px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--color-accent) 4%, #fff), color-mix(in srgb, var(--color-accent) 9%, #fff));
+  border: 1px solid color-mix(in srgb, var(--color-accent) 24%, #fff);
+  box-shadow: inset 0 1px 0 #fff, 0 6px 18px color-mix(in srgb, var(--color-accent-900) 7%, transparent);
 }
-.wp-composer-field:focus-within { border-color: var(--color-accent-400); box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-accent) 10%, transparent), 0 4px 14px rgba(15, 23, 42, 0.06); }
+.wp-composer-row { display: flex; gap: 10px; align-items: stretch; }
+.wp-composer-field {
+  flex: 1; min-width: 0; display: flex; flex-direction: column; border-radius: 14px; background: var(--color-bg);
+  border: 1px solid color-mix(in srgb, var(--color-accent) 18%, #fff); box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05); transition: border-color .15s ease, box-shadow .15s ease;
+}
+.wp-composer-field:focus-within { border-color: var(--color-accent-400); box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-accent) 12%, transparent), 0 4px 14px rgba(15, 23, 42, 0.06); }
 .wp-composer-field textarea { resize: none; min-height: 44px; max-height: 140px; border: 0; background: transparent; padding: 10px 14px; font-size: 14.5px; box-shadow: none; }
 .wp-composer-field textarea:focus-visible { box-shadow: none; outline: none; }
-.wp-fmt { display: flex; align-items: center; gap: 2px; padding: 6px 8px 0; flex-wrap: wrap; }
-.wp-fmt button { font: inherit; width: 30px; height: 28px; border-radius: 8px; border: 0; background: transparent; cursor: pointer; color: var(--color-neutral-700); display: grid; place-items: center; font-size: 13.5px; }
+.wp-fmt { display: flex; align-items: center; gap: 2px; padding: 6px 8px; flex-wrap: wrap; border-bottom: 1px solid color-mix(in srgb, var(--color-accent) 10%, #fff); background: color-mix(in srgb, var(--color-accent) 3%, #fff); border-radius: 14px 14px 0 0; }
+.wp-fmt button { font: inherit; width: 30px; height: 28px; border-radius: 8px; border: 0; background: transparent; cursor: pointer; color: var(--color-neutral-700); display: grid; place-items: center; font-size: 13.5px; transition: background-color .15s ease, color .15s ease; }
 .wp-fmt button:hover, .wp-fmt button.on { background: var(--color-accent-100); color: var(--color-accent-700); }
-.wp-fmt-sep { width: 1px; height: 18px; background: var(--color-neutral-200); margin: 0 4px; }
+.wp-fmt-sep { width: 1px; height: 18px; background: color-mix(in srgb, var(--color-accent) 18%, #fff); margin: 0 4px; }
 .wp-fmt-hint { margin-left: auto; font-size: 11px; color: var(--color-neutral-500); padding-right: 4px; }
 .wp-send {
-  font: inherit; display: inline-flex; align-items: center; gap: 8px; height: 48px; padding: 0 20px; border-radius: 16px; border: 0; cursor: pointer;
-  font-weight: 700; font-size: 14px; color: #fff; text-shadow: 0 1px 1px rgba(120, 53, 15, 0.45);
-  background: linear-gradient(135deg, #fcd34d, #f59e0b 45%, #b45309);
-  box-shadow: 0 3px 0 #92400e, 0 8px 18px rgba(217, 119, 6, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.4); transition: transform .12s ease, box-shadow .12s ease, opacity .15s ease;
+  font: inherit; display: inline-flex; align-items: center; align-self: flex-end; gap: 8px; height: 48px; padding: 0 22px; border-radius: 14px; border: 0; cursor: pointer;
+  font-weight: 700; font-size: 14px; color: #fff;
+  background: radial-gradient(circle at 30% 0, rgba(255, 255, 255, 0.28), transparent 60%), linear-gradient(135deg, var(--color-accent-500), var(--color-accent-800));
+  box-shadow: 0 3px 0 var(--color-accent-900), 0 8px 18px color-mix(in srgb, var(--color-accent-800) 35%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+  transition: transform .12s ease, box-shadow .12s ease, opacity .15s ease;
 }
-.wp-send:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 4px 0 #92400e, 0 10px 22px rgba(217, 119, 6, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.4); }
-.wp-send:active:not(:disabled) { transform: translateY(3px); box-shadow: 0 0 0 #92400e, inset 0 1px 0 rgba(255, 255, 255, 0.4); }
-.wp-send:disabled { opacity: 0.45; cursor: not-allowed; }
+.wp-send:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 4px 0 var(--color-accent-900), 0 10px 22px color-mix(in srgb, var(--color-accent-800) 42%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.3); }
+.wp-send:active:not(:disabled) { transform: translateY(3px); box-shadow: 0 0 0 var(--color-accent-900), inset 0 1px 0 rgba(255, 255, 255, 0.3); }
+.wp-send:disabled { opacity: 0.55; cursor: not-allowed; }
+.wp-send:focus-visible { outline: 2px solid var(--color-accent-400); outline-offset: 3px; }
 .wp-readonly { font-size: 13px; color: var(--color-neutral-600); text-align: center; padding: 14px; margin: 10px 16px 14px; border-radius: 12px; background: var(--color-neutral-100); border: 1px dashed var(--color-neutral-300); }
 .wp-reply-bar { font-size: 12.5px; color: var(--color-neutral-700); display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 12px; border-radius: 12px; background: color-mix(in srgb, var(--color-accent) 6%, #fff); border-left: 3px solid var(--color-accent-400); }
 .wp-reply-bar > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -228,7 +275,9 @@
 }
 @media (max-width: 720px) {
   .wp-chat { grid-template-columns: 1fr; height: auto; }
-  .wp-chat-rail { max-height: 230px; }
+  .wp-chat-rail { max-height: 230px; margin: 10px 10px 0; }
+  .wp-chat-main { margin: 10px; }
+  .wp-composer-box { margin: 4px 6px 6px; padding: 8px; }
   .wp-chat-main { min-height: 560px; }
   .wp-msg-body { max-width: 88%; }
   .wp-send span { display: none; }

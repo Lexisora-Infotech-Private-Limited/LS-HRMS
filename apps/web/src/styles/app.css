@@ -295,15 +295,16 @@
 .shell-col.shell-col-full { height: 100vh; }
 .main.main-full { padding: 16px; flex: 1; min-height: 0; }
 @media (max-width: 860px) { .shell-col.shell-col-full { height: auto; min-height: 100vh; } .main.main-full { padding: 10px; } }
+/* Comms hub hides the top bar on desktop; phones keep it for the menu button. */
+@media (min-width: 861px) { .topbar.topbar-off { display: none; } }
 .topbar-punch { font-size: 15px; padding: 7px 14px; }
-/* Topbar Punch in: green 3D pill (rose when it says Punch out), matching the dashboard's round punch button. */
+/* Topbar Punch in / out: 3D pill in the punch colour (green, or the published brand), matching the dashboard's round punch button. */
 .btn.tb-punch {
-  --pc1: #34d399; --pc2: #059669; --pcb: #04694a;
+  --pc1: var(--punch-1); --pc2: var(--punch-2); --pcb: var(--punch-3);
   border: 0; border-radius: 999px; padding: 9px 18px; font-family: var(--font-body); font-weight: 700; font-size: 14px; color: #fff;
   background: linear-gradient(180deg, var(--pc1), var(--pc2));
   box-shadow: 0 3px 0 var(--pcb), 0 8px 16px color-mix(in srgb, var(--pc2) 28%, transparent);
 }
-.btn.tb-punch.out { --pc1: #fb7185; --pc2: #e11d48; --pcb: #9f1239; }
 .btn.tb-punch:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 4px 0 var(--pcb), 0 10px 20px color-mix(in srgb, var(--pc2) 34%, transparent); }
 .btn.tb-punch:active:not(:disabled) { transform: translateY(3px); box-shadow: 0 0 0 var(--pcb), 0 4px 8px color-mix(in srgb, var(--pc2) 25%, transparent); }
 /* Alerts: white pill with a floating red count. */
@@ -501,28 +502,42 @@
 .legend span { display: flex; gap: 6px; align-items: center; }
 .legend i { width: 12px; height: 12px; display: inline-block; }
 
-/* — login split — */
-/* Brand tones lifted from the Lexisora Infotech logo (pink ribbon + teal ribbon). */
-.login { --lg-pink: #e9559b; --lg-teal: #2ec4d6; min-height: 100vh; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); }
-/* Left: the app's sidebar blue, logo on a white tile (it has a white ground), pink + teal ribbon waves along the bottom. */
+/* — login (Branding → Login page) — */
+/* Default tones lifted from the Lexisora Infotech logo (pink + teal ribbon); a workspace's login design
+   overrides the --lg-* variables inline (lib/login-branding.ts loginVars), so every layout follows it. */
+.login {
+  --lg-pink: #e9559b; --lg-teal: #2ec4d6; --lg-panel: var(--color-sidebar-bg); --lg-panel-fg: #ffffff; --lg-bg: #eef2fa; --lg-btn: #0b47a8;
+  min-height: 100vh; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+}
+/* Brand panel: logo on a white tile (it has a white ground), decor (ribbon waves or glow) along the bottom. */
 .login-left {
   position: relative; overflow: hidden; isolation: isolate;
-  background: var(--color-sidebar-bg); color: #eef3fb;
+  background: var(--lg-panel); color: var(--lg-panel-fg);
   padding: 56px; display: flex; flex-direction: column; justify-content: space-between; gap: 32px;
 }
 .lg-ribbons { position: absolute; z-index: -1; pointer-events: none; right: 0; bottom: 0; width: 100%; height: 46%; }
-.login-left .kicker { color: #ff9cc9; letter-spacing: .16em; }
+.lg-glow {
+  position: absolute; z-index: -1; inset: 0; pointer-events: none;
+  background:
+    radial-gradient(45% 40% at 85% 90%, color-mix(in srgb, var(--lg-teal) 55%, transparent), transparent 70%),
+    radial-gradient(40% 36% at 10% 100%, color-mix(in srgb, var(--lg-pink) 45%, transparent), transparent 70%),
+    radial-gradient(35% 30% at 90% 5%, color-mix(in srgb, var(--lg-teal) 22%, transparent), transparent 70%);
+}
+.login-left .kicker { color: color-mix(in srgb, var(--lg-pink) 55%, var(--lg-panel-fg)); letter-spacing: .16em; }
 .lg-brand { display: flex; align-items: center; gap: 16px; }
 .lg-logo-card {
   display: grid; place-items: center; flex: none; padding: 8px 10px; border-radius: 18px; background: #fff;
   box-shadow: 0 0 0 6px rgba(255, 255, 255, .07), 0 14px 34px rgba(0, 0, 0, .35);
 }
-.lg-logo-card img { width: 110px; height: auto; display: block; }
+.lg-logo-bare { display: grid; place-items: center; flex: none; }
+.lg-logo-img { width: 110px; max-height: 96px; height: auto; display: block; object-fit: contain; }
+.lg-logo-img.lg-wordmark { width: auto; max-width: 180px; padding: 6px 8px; font-family: var(--font-heading); font-size: 22px; font-weight: 700; color: #0f1b33; }
+.lg-logo-bare .lg-wordmark { color: var(--lg-panel-fg); }
 .lg-brand-text { display: flex; flex-direction: column; gap: 3px; }
-.lg-brand-name { font-size: 28px; font-weight: 600; line-height: 1; color: #fff; }
+.lg-brand-name { font-size: 28px; font-weight: 600; line-height: 1; color: var(--lg-panel-fg); }
 .lg-hero { display: flex; flex-direction: column; gap: 18px; max-width: 500px; }
-.lg-title { font-size: clamp(38px, 4.2vw, 56px); font-weight: 400; margin: 0; line-height: 1.05; letter-spacing: -.01em; color: #fff; }
-.lg-lede { margin: 0; font-size: 16px; line-height: 1.65; color: rgba(226, 234, 246, .78); text-align: justify; }
+.lg-title { font-size: clamp(38px, 4.2vw, 56px); font-weight: 400; margin: 0; line-height: 1.05; letter-spacing: -.01em; color: var(--lg-panel-fg); }
+.lg-lede { margin: 0; font-size: 16px; line-height: 1.65; color: color-mix(in srgb, var(--lg-panel-fg) 78%, transparent); text-align: justify; }
 .lg-foot {
   align-self: flex-start; display: inline-flex; align-items: center; gap: 10px; font-size: 12.5px; color: #eef3fb;
   padding: 8px 14px; border-radius: 999px; background: rgba(4, 11, 32, .6); border: 1px solid rgba(255, 255, 255, .14);
@@ -530,17 +545,17 @@
 }
 .lg-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--lg-teal); box-shadow: 0 0 0 4px color-mix(in srgb, var(--lg-teal) 25%, transparent); }
 
-/* Right: frosted glass card floating over pink, teal and blue colour blobs, logo on top. */
+/* Sign-in side: frosted glass card floating over colour blobs in the accents, logo on top. */
 .login-right {
-  position: relative; display: flex; align-items: center; justify-content: center; padding: 56px;
+  position: relative; overflow: hidden; isolation: isolate; display: flex; align-items: center; justify-content: center; padding: 56px;
   background:
-    radial-gradient(38% 34% at 82% 18%, rgba(233, 85, 155, .55), transparent 70%),
-    radial-gradient(42% 36% at 16% 84%, rgba(46, 196, 214, .6), transparent 70%),
-    radial-gradient(30% 30% at 20% 20%, rgba(11, 71, 168, .25), transparent 70%),
-    #eef2fa;
+    radial-gradient(38% 34% at 82% 18%, color-mix(in srgb, var(--lg-pink) 55%, transparent), transparent 70%),
+    radial-gradient(42% 36% at 16% 84%, color-mix(in srgb, var(--lg-teal) 60%, transparent), transparent 70%),
+    radial-gradient(30% 30% at 20% 20%, color-mix(in srgb, var(--lg-btn) 25%, transparent), transparent 70%),
+    var(--lg-bg);
 }
 .lg-card {
-  width: min(420px, 100%); gap: 15px; padding: 30px 30px 26px; border-radius: 24px;
+  position: relative; width: min(420px, 100%); gap: 15px; padding: 30px 30px 26px; border-radius: 24px;
   background: rgba(255, 255, 255, .5); border: 1px solid rgba(255, 255, 255, .8);
   backdrop-filter: blur(20px) saturate(1.3); -webkit-backdrop-filter: blur(20px) saturate(1.3);
   box-shadow: 0 30px 70px -25px rgba(20, 30, 70, .35), inset 0 1px 0 rgba(255, 255, 255, .9);
@@ -548,7 +563,8 @@
 }
 @keyframes lg-rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .lg-card { animation: none; } }
-.lg-card-logo { width: 92px; height: auto; align-self: center; border-radius: 14px; }
+.lg-card-logo { width: 92px; max-height: 80px; height: auto; object-fit: contain; align-self: center; border-radius: 14px; }
+.lg-card-logo.lg-wordmark { width: auto; max-width: 100%; font-family: var(--font-heading); font-size: 26px; font-weight: 700; text-align: center; color: #0f1b33; }
 .lg-card-title { margin: 0; font-size: 26px; }
 .lg-card-sub { margin: -4px 0 0; font-size: 13.5px; line-height: 1.5; color: var(--color-neutral-700); }
 .lg-sent { display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px; border-radius: 14px; font-size: 13.5px; line-height: 1.5; color: #14532d; background: #effaf3; border: 1px solid #c8ecd5; }
@@ -557,18 +573,30 @@
 .lg-card .field label { font-weight: 600; font-size: 12.5px; letter-spacing: .02em; }
 .lg-card .field label { color: #51607a; }
 .lg-card .input { height: 44px; border-radius: 11px; padding-left: 14px; background: rgba(255, 255, 255, .72); border-color: rgba(255, 255, 255, .95); transition: border-color .15s ease, box-shadow .15s ease; }
-.lg-card .input:focus { border-color: var(--color-accent-500); box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-accent-500) 16%, transparent); outline: none; }
+.lg-card .input:focus { border-color: var(--lg-btn); box-shadow: 0 0 0 4px color-mix(in srgb, var(--lg-btn) 16%, transparent); outline: none; }
 .lg-demo .btn { border-radius: 999px; background: rgba(255, 255, 255, .72); border-color: rgba(255, 255, 255, .95); transition: transform .15s ease, border-color .15s ease, color .15s ease; }
-.lg-demo .btn:hover { transform: translateY(-1px); border-color: var(--color-accent-300); color: var(--color-accent-700); }
+.lg-demo .btn:hover { transform: translateY(-1px); border-color: color-mix(in srgb, var(--lg-btn) 40%, #fff); color: var(--lg-btn); }
 .lg-submit {
   height: 46px; border-radius: 12px; font-weight: 700; letter-spacing: .02em; border: 0;
-  background: linear-gradient(135deg, #1aa6c0, #0b47a8);
-  box-shadow: 0 10px 22px -8px color-mix(in srgb, var(--color-accent-800) 70%, transparent), inset 0 1px 0 rgba(255, 255, 255, .2);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--lg-teal) 85%, #000), var(--lg-btn));
+  box-shadow: 0 10px 22px -8px color-mix(in srgb, var(--lg-btn) 70%, transparent), inset 0 1px 0 rgba(255, 255, 255, .2);
   transition: transform .15s ease, box-shadow .15s ease, filter .15s ease;
 }
-.lg-submit:hover:not(:disabled) { transform: translateY(-1px); filter: brightness(1.06); box-shadow: 0 14px 28px -8px color-mix(in srgb, var(--color-accent-800) 75%, transparent), inset 0 1px 0 rgba(255, 255, 255, .2); }
-.lg-links a { color: #0b47a8; font-weight: 600; text-decoration: none; }
+.lg-submit:hover:not(:disabled) { transform: translateY(-1px); filter: brightness(1.06); box-shadow: 0 14px 28px -8px color-mix(in srgb, var(--lg-btn) 75%, transparent), inset 0 1px 0 rgba(255, 255, 255, .2); }
+.lg-links a { color: var(--lg-btn); font-weight: 600; text-decoration: none; }
 .lg-links a:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+/* Layouts. Split · brand right: the panel moves to the right. */
+.login.lg-l-split-reverse { grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); }
+.login.lg-l-split-reverse .login-left { order: 2; }
+/* Spotlight: one full-colour backdrop in the panel colour with the decor, the card in the centre. */
+.login.lg-l-spotlight, .login.lg-l-minimal { grid-template-columns: 1fr; }
+.login.lg-l-spotlight .login-right { background: radial-gradient(60% 60% at 50% 40%, color-mix(in srgb, var(--lg-btn) 35%, transparent), transparent 75%), var(--lg-panel); }
+.login.lg-l-spotlight .lg-ribbons { height: 55%; }
+.login.lg-l-spotlight .lg-card { background: rgba(255, 255, 255, .9); box-shadow: 0 40px 90px -30px rgba(0, 0, 0, .6); }
+/* Minimal: the light background only, a solid white card. */
+.login.lg-l-minimal .login-right { background: radial-gradient(50% 40% at 50% 0%, color-mix(in srgb, var(--lg-btn) 10%, transparent), transparent 70%), var(--lg-bg); }
+.login.lg-l-minimal .lg-card { background: #fff; border-color: color-mix(in srgb, var(--lg-btn) 10%, #e5e9f0); backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: 0 24px 60px -30px rgba(15, 23, 42, .35); }
 @media (max-width: 1100px) { .login-left, .login-right { padding: 40px; } }
 @media (max-width: 860px) {
   .login { grid-template-columns: 1fr; }

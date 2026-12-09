@@ -121,14 +121,16 @@ export function AppShell() {
       </aside>
 
       <div className={`shell-col${fullHeight ? ' shell-col-full' : ''}`}>
-        <header className="topbar">
+        {/* Background watchers live outside the top bar so they keep running where the bar is hidden. */}
+        <LatePunchDialog />
+        <IdleWatcher />
+        <PresenceSync />
+        {/* Comms hub: no top bar on desktop, so the chat gets the full height (phones keep it for the menu button). */}
+        <header className={`topbar${fullHeight ? ' topbar-off' : ''}`}>
           <button className="btn btn-secondary btn-icon mobile-nav-toggle" aria-label="Menu" onClick={() => setOpen((o) => !o)}>☰</button>
           <GlobalSearch />
           <div className="topbar-spacer" style={{ marginLeft: 'auto' }} />
           <PunchButton />
-          <LatePunchDialog />
-          <IdleWatcher />
-          <PresenceSync />
           <button className="btn topbar-alerts tb-al" onClick={() => nav('/alerts')}>
             <Icon name="bell" size={16} />
             <span>Alerts</span>

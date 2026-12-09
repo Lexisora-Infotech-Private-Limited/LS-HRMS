@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Post, Req, Res } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Post, Query, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import {
@@ -64,6 +64,13 @@ export class AuthController {
   async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response, @Body() body: { refreshToken?: string }) {
     await this.auth.logout(req.cookies?.[COOKIE] ?? body?.refreshToken);
     res.clearCookie(COOKIE, { path: '/api/v1/auth' });
+  }
+
+  /** Login page branding for a workspace (public: shown before sign-in). */
+  @Public()
+  @Get('login-branding')
+  loginBranding(@Query('workspace') workspace: string | undefined) {
+    return this.auth.loginBranding(workspace ?? '');
   }
 
   @Get('me')

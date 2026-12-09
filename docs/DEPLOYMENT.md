@@ -137,6 +137,46 @@ COOKIE_SECURE=false
 then `docker compose -f docker-compose.prod.yml --env-file .env.prod up -d`. For internet access put
 an HTTPS reverse proxy (e.g. Caddy) in front of port 8080 and set `COOKIE_SECURE=true`.
 
+### Calls in the Comms hub (audio, video, screen share) — optional, free
+
+Calls use a self-hosted LiveKit server, and browsers allow the camera, microphone and screen sharing
+only on **https://** pages (or `localhost`). Both run as the optional `calls` profile: without it
+nothing new starts and the call buttons stay disabled, so a fresh clone or a server without these
+settings behaves exactly as before.
+
+**Linux server — one command:** `cd /opt/lexisora-hrms && bash deploy/enable-calls.sh` (add the IP
+colleagues use as an argument if the detected one is wrong). It writes the settings below with new
+random keys, opens the ports in ufw, starts the services, and saves the certificate plus
+`install-hrms-cert.cmd` to `deploy/certs/`. Then do step 6. Safe to run again.
+
+**Windows server PC — by hand:**
+
+1. Give the server PC a fixed IP (DHCP reservation in the router), e.g. `192.168.1.44`.
+2. Add to `.env.prod` (generate your own key and a 40+ character random secret):
+
+   ```
+   COMPOSE_PROFILES=calls
+   LIVEKIT_NODE_IP=192.168.1.44
+   LIVEKIT_URL=wss://192.168.1.44/livekit
+   LIVEKIT_SERVER_URL=http://livekit:7880
+   LIVEKIT_API_KEY=<key, e.g. APIxxxxxxxx>
+   LIVEKIT_API_SECRET=<secret>
+   LIVEKIT_KEYS=<key>: <secret>
+   ```
+
+3. `docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build` — starts `livekit`
+   (media on 7881/TCP and 7882/UDP) and `caddy` (HTTPS on 443 with its own certificate authority).
+4. Right-click `deploy\open-hrms-firewall.cmd` → **Run as administrator** (opens 443, 7881, 7882).
+5. `powershell -ExecutionPolicy Bypass -File deploy\export-hrms-cert.ps1` — saves the root certificate
+   to `deploy\certs\` (git-ignored) and trusts it on the server PC.
+6. On every office PC, run `install-hrms-cert.cmd` from that folder once (no admin needed), restart
+   the browser, and open **https://192.168.1.44**.
+
+Plain `http://` keeps working for everything else (biometric devices on `/iclock`, the tracker on
+port 4000, old bookmarks); only calls need the https address, and the app says so if someone tries a
+call on http. Keep the `caddy_data` volume: the PCs trust the certificate authority stored in it.
+To turn calls off, remove `COMPOSE_PROFILES=calls` and the `LIVEKIT_*` lines and run `up -d` again.
+
 ## 7. Real email
 
 Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` and `MAIL_FROM` in `.env.prod` (e.g. Google

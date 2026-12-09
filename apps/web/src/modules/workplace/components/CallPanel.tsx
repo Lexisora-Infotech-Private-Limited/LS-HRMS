@@ -86,6 +86,10 @@ export function CallPanel({ call: initial, onClose }: Props) {
     let cancelled = false;
     (async () => {
       try {
+        // Browsers allow camera / mic / screen share only on https:// (or localhost).
+        if (!window.isSecureContext || !navigator.mediaDevices) {
+          throw new Error(`Calls need the secure address. Open https://${location.hostname}${location.pathname}${location.search} and try again.`);
+        }
         if (live) {
           const room = new Room({ adaptiveStream: true, dynacast: true });
           roomRef.current = room;
