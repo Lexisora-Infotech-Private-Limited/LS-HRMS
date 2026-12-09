@@ -104,9 +104,11 @@ export class LeavepayModule implements OnModuleInit {
     this.approvals.register(async (ctx) => {
       if (!ctx.employeeId) return null;
       const can = ctx.permissions.has('leave.approve') || ctx.permissions.has('leave.manage');
-      const count = await this.requests.pendingCountFor(ctx.employeeId);
+      // HR also counts requests at the HR step of two-level approval.
+      const hr = ctx.permissions.has('*') || ctx.permissions.has('leave.manage');
+      const count = await this.requests.pendingCountFor(ctx.employeeId, hr);
       if (!can && !count) return null;
-      return { key: 'leave', label: 'Time-off requests', count, link: '/leave?tab=team', oldestAt: count ? await this.requests.pendingOldestFor(ctx.employeeId) : null };
+      return { key: 'leave', label: 'Time-off requests', count, link: '/leave?tab=team', oldestAt: count ? await this.requests.pendingOldestFor(ctx.employeeId, hr) : null };
     });
 
     this.search.register('Payslips', async (q, ctx) => {

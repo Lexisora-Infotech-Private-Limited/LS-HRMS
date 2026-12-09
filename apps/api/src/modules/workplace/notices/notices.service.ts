@@ -411,7 +411,7 @@ export class NoticesService {
     }
     const publishAt = live ? n.publishAt : dto.publishAt ? new Date(dto.publishAt) : null;
     const expiresAt = dto.expiresAt ? new Date(dto.expiresAt) : null;
-    const err = datesError(live ? null : publishAt, expiresAt, new Date());
+    const err = datesError(live ? null : publishAt, expiresAt, new Date(), n.publishAt);
     if (err) throw badRequest(err, 'NOTICE_DATES');
     const bodyHtml = sanitizeHtml(dto.bodyHtml);
     const files = await this.fileRows(dto.attachmentFileIds, n.attachments.map((a) => a.fileId));

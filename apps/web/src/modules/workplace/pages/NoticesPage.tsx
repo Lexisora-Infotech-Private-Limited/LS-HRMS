@@ -208,14 +208,23 @@ function NoticeCard({ r, onOpen }: { r: NoticeRow; onOpen: () => void }) {
 
 // ── Events (company events + birthdays & anniversaries) ───────────────────
 
-const EVENT_FIELDS: FieldDef[] = [
+/** `min` (a datetime-local value) greys out past days and times in the Starts / Ends pickers. */
+const eventFields = (min: string): FieldDef[] => [
   { name: 'title', label: 'Event', type: 'text', span: 2, required: true, placeholder: 'e.g. Town hall' },
   { name: 'kind', label: 'Type', type: 'select', required: true, options: WP_EVENT_KINDS.map((k) => ({ value: k, label: WP_EVENT_KIND_LABEL[k] })) },
   { name: 'location', label: 'Where', type: 'text', placeholder: 'e.g. Terrace · Mumbai HQ' },
-  { name: 'startsAt', label: 'Starts', type: 'datetime', required: true },
-  { name: 'endsAt', label: 'Ends', type: 'datetime' },
+  { name: 'startsAt', label: 'Starts', type: 'datetime', required: true, min },
+  { name: 'endsAt', label: 'Ends', type: 'datetime', min },
   { name: 'description', label: 'Details', type: 'area' },
 ];
+
+/** No past dates for a new event. Editing keeps an already-saved start (an event that began earlier can still be corrected). */
+function checkEventDates(v: { startsAt?: string; endsAt?: string }, savedStart: string | null) {
+  const now = toLocalInput(new Date().toISOString());
+  if (v.startsAt && v.startsAt < now && v.startsAt !== savedStart) throw new Error('The start date and time cannot be in the past');
+  if (v.endsAt && v.endsAt < now) throw new Error('The end date and time cannot be in the past');
+  if (v.startsAt && v.endsAt && v.endsAt <= v.startsAt) throw new Error('The event must end after it starts');
+}
 
 function EventsTab({ focusId }: { focusId: string | null }) {
   const can = useCan();
@@ -321,19 +330,20 @@ function EventsTab({ focusId }: { focusId: string | null }) {
       {form && (
         <FormModal
           title={form.row ? 'Edit event' : 'Add event'}
-          fields={EVENT_FIELDS}
+          fields={eventFields(form.row ? [toLocalInput(form.row.startsAt), toLocalInput(new Date().toISOString())].sort()[0]! : toLocalInput(new Date().toISOString()))}
           submitLabel={form.row ? 'Save' : 'Add event'}
           initial={
             form.row
               ? { title: form.row.title, kind: form.row.kind, location: form.row.location ?? '', startsAt: toLocalInput(form.row.startsAt), endsAt: toLocalInput(form.row.endsAt), description: form.row.description ?? '' }
               : { kind: 'TOWN_HALL' }
           }
-          onSubmit={(v) =>
-            save.mutateAsync({
+          onSubmit={(v) => {
+            checkEventDates(v, form.row ? toLocalInput(form.row.startsAt) : null);
+            return save.mutateAsync({
               id: form.row?.id,
               body: { title: v.title, kind: v.kind, location: v.location, description: v.description, startsAt: fromLocalInput(v.startsAt) ?? '', endsAt: fromLocalInput(v.endsAt) },
-            })
-          }
+            });
+          }}
           onClose={() => setForm(null)}
         />
       )}

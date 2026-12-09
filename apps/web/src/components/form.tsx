@@ -251,7 +251,7 @@ export function FieldInput({ f, value, onChange, onBlur, file, onFile, invalid }
     case 'money':
       return <input className="input" {...common} inputMode="decimal" placeholder={f.placeholder ? moneyText(f.placeholder) : currencySymbol()} value={value ?? ''} onChange={(e) => onChange(e.target.value)} />;
     case 'datetime':
-      return <input className="input" {...common} type="datetime-local" value={value ?? ''} onChange={(e) => onChange(e.target.value)} />;
+      return <input className="input" {...common} type="datetime-local" min={f.min} max={f.max} value={value ?? ''} onChange={(e) => onChange(e.target.value)} />;
     default:
       return (
         <input
@@ -273,18 +273,24 @@ export function FieldInput({ f, value, onChange, onBlur, file, onFile, invalid }
   }
 }
 
-export function MultiSelect({ options, value, onChange }: { options: Option[]; value: string[]; onChange: (v: string[]) => void }) {
+/** `locked`: always-included entries shown first as tags without a remove × (e.g. the leave approver). */
+export function MultiSelect({ options, value, onChange, locked = [] }: { options: Option[]; value: string[]; onChange: (v: string[]) => void; locked?: Option[] }) {
   const [q, setQ] = useState('');
   const shown = options.filter((o) => o.label.toLowerCase().includes(q.toLowerCase()));
   return (
     <div className="input" style={{ padding: 6, display: 'flex', flexDirection: 'column', gap: 6 }}>
       <div className="row" style={{ gap: 4 }}>
+        {locked.map((o) => (
+          <span key={o.value} className="tag tag-accent" title="Always notified">
+            {o.label}
+          </span>
+        ))}
         {value.map((v) => (
           <span key={v} className="tag tag-accent" style={{ cursor: 'pointer' }} onClick={() => onChange(value.filter((x) => x !== v))}>
             {options.find((o) => o.value === v)?.label ?? v} ×
           </span>
         ))}
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={value.length ? '' : 'Search and pick…'} style={{ border: 0, outline: 0, background: 'transparent', font: 'inherit', fontSize: 13, flex: 1, minWidth: 80 }} />
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={value.length ? '' : locked.length ? 'Add people…' : 'Search and pick…'} style={{ border: 0, outline: 0, background: 'transparent', font: 'inherit', fontSize: 13, flex: 1, minWidth: 80 }} />
       </div>
       {q && (
         <div style={{ maxHeight: 150, overflow: 'auto', borderTop: '1px solid var(--color-divider)' }}>

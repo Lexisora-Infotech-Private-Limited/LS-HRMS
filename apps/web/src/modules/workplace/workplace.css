@@ -448,6 +448,8 @@
   width: min(600px, 100%); height: 100%; background: var(--color-bg); border-left: 1px solid var(--color-divider);
   box-shadow: var(--shadow-lg, 0 10px 30px rgba(0, 0, 0, 0.2)); overflow-y: auto; padding: 22px; display: flex; flex-direction: column; gap: 16px;
 }
+/* The drawer scrolls as a whole: its sections keep their full height instead of being squeezed (which clipped the notice header). */
+.wp-drawer > * { flex-shrink: 0; }
 .wp-drawer-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
 .wp-drawer-head h3 { margin: 4px 0 0; }
 .wp-prose { font-size: 14.5px; line-height: 1.6; overflow-wrap: anywhere; }

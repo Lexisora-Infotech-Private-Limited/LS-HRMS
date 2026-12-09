@@ -73,6 +73,13 @@ export class LeaveController {
     return this.requests.onLeave(this.org.myEmployeeId());
   }
 
+  /** Who my time-off requests go to (the apply form shows it in "Notify" before any dates are picked). */
+  @Get('me/approver')
+  @RequirePerm('leave.self')
+  myApprover() {
+    return this.requests.myApprover(this.org.myEmployeeId());
+  }
+
   @Get('me/comp-offs')
   @RequirePerm('leave.self')
   myCompOffs() {

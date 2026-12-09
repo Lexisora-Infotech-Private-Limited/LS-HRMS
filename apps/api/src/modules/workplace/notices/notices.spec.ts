@@ -53,6 +53,14 @@ describe('notice state machine', () => {
     expect(datesError(mins(60), mins(120), now)).toBeNull();
     expect(datesError(new Date('nope'), null, now)).toBe('Publish at is not a valid date');
   });
+
+  it('rejects a backdated publish time, but allows the current minute and an unchanged saved value', () => {
+    const past = 'Publish time cannot be in the past. Leave it empty to publish now';
+    expect(datesError(mins(-60), null, now)).toBe(past);
+    expect(datesError(mins(-1), null, now)).toBeNull();
+    expect(datesError(mins(-60), null, now, mins(-60))).toBeNull();
+    expect(datesError(mins(-60), null, now, mins(-30))).toBe(past);
+  });
 });
 
 describe('team scope for publishers without "any team"', () => {
