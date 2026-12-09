@@ -93,13 +93,12 @@
 .db-status.in i { background: #4ade80; box-shadow: 0 0 0 3px rgba(74, 222, 128, 0.25); }
 .db-clock { font-family: var(--font-heading); font-weight: 600; font-size: 48px; line-height: 1; letter-spacing: 0.04em; font-feature-settings: 'tnum'; }
 .db-punch {
-  --pc1: #4ade80; --pc2: #059669; --pcb: #04694a;
+  --pc1: var(--punch-1); --pc2: var(--punch-2); --pcb: var(--punch-3);
   position: relative; width: 112px; height: 112px; margin-top: 6px; border-radius: 50%; border: 0; cursor: pointer; display: grid; place-items: center;
   background: radial-gradient(circle at 35% 28%, var(--pc1), var(--pc2) 72%); color: #fff; font: 700 15px var(--font-body);
   box-shadow: 0 6px 0 var(--pcb), 0 16px 30px color-mix(in srgb, var(--pc2) 45%, transparent), inset 0 2px 0 rgba(255, 255, 255, 0.35);
   transition: transform .12s ease, box-shadow .12s ease;
 }
-.db-punch.out { --pc1: #fb7185; --pc2: #e11d48; --pcb: #9f1239; }
 .db-punch::before { content: ''; position: absolute; inset: -9px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--pc1) 55%, transparent); animation: db-pulse 2.2s ease-out infinite; }
 .db-punch > span { display: flex; flex-direction: column; align-items: center; gap: 5px; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.2); }
 .db-punch:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 8px 0 var(--pcb), 0 18px 34px color-mix(in srgb, var(--pc2) 50%, transparent), inset 0 2px 0 rgba(255, 255, 255, 0.35); }

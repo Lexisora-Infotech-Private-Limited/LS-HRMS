@@ -90,9 +90,42 @@ services:
       LIVEKIT_URL: ${LIVEKIT_URL:-}
       LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-}
       LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-}
+      # API → LiveKit server-to-server (end a room); the browser uses LIVEKIT_URL.
+      LIVEKIT_SERVER_URL: ${LIVEKIT_SERVER_URL:-}
       CCTV_GATEWAY_URL: ${CCTV_GATEWAY_URL:-}
     volumes:
       - storage:/data/storage
+
+  # ── Comms hub calls (optional) ──────────────────────────────────────────────────────────
+  # Off by default. Turned on by COMPOSE_PROFILES=calls in .env.prod (see docs/DEPLOYMENT.md
+  # "Calls"). Without it these two services never start and the call buttons stay disabled.
+  livekit:
+    image: livekit/livekit-server:v1.13
+    profiles: ["calls"]
+    restart: unless-stopped
+    command: ["--config", "/etc/livekit.yaml", "--node-ip", "${LIVEKIT_NODE_IP:-127.0.0.1}"]
+    environment:
+      LIVEKIT_KEYS: ${LIVEKIT_KEYS:-}
+    volumes:
+      - ./deploy/livekit.yaml:/etc/livekit.yaml:ro
+    # Media only; signalling (7880) is reached through Caddy at wss://<host>/livekit.
+    ports:
+      - "7881:7881"
+      - "7882:7882/udp"
+
+  # HTTPS for the office network (browsers allow camera / mic / screen share only on HTTPS).
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["calls"]
+    restart: unless-stopped
+    depends_on: [web, livekit]
+    environment:
+      HRMS_HOST: ${LIVEKIT_NODE_IP:-localhost}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    ports:
+      - "443:443"
 
   web:
     build:
@@ -109,3 +142,4 @@ services:
 volumes:
   pgdata:
   storage:
+  caddy_data:   # Caddy's certificate authority (keep it: PCs trust this root certificate)

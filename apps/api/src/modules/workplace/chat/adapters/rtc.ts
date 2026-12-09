@@ -19,6 +19,8 @@ export class LiveKitProvider implements RtcProvider {
     readonly url: string,
     private readonly key: string,
     private readonly secret: string,
+    /** Where the API itself reaches LiveKit (inside Docker: http://livekit:7880); the browser uses `url`. */
+    private readonly serverUrl: string = url,
   ) {}
 
   async issueToken(p: { room: string; identity: string; name: string; ttlSec?: number }): Promise<string> {
@@ -29,7 +31,7 @@ export class LiveKitProvider implements RtcProvider {
 
   async endRoom(room: string): Promise<void> {
     try {
-      const http = this.url.replace(/^ws/, 'http');
+      const http = this.serverUrl.replace(/^ws/, 'http');
       await new RoomServiceClient(http, this.key, this.secret).deleteRoom(room);
     } catch (e) {
       this.log.debug(`deleteRoom ${room}: ${(e as Error).message}`);
@@ -50,6 +52,6 @@ export class LocalRtcProvider implements RtcProvider {
 }
 
 export function rtcProviderFromEnv(): RtcProvider {
-  if (env.LIVEKIT_URL && env.LIVEKIT_API_KEY && env.LIVEKIT_API_SECRET) return new LiveKitProvider(env.LIVEKIT_URL, env.LIVEKIT_API_KEY, env.LIVEKIT_API_SECRET);
+  if (env.LIVEKIT_URL && env.LIVEKIT_API_KEY && env.LIVEKIT_API_SECRET) return new LiveKitProvider(env.LIVEKIT_URL, env.LIVEKIT_API_KEY, env.LIVEKIT_API_SECRET, env.LIVEKIT_SERVER_URL || env.LIVEKIT_URL);
   return new LocalRtcProvider();
 }

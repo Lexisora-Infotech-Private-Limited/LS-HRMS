@@ -466,6 +466,10 @@ export type ChatChannelRow = {
   memberCount: number;
   lastMessageAt: string | null;
   dmUserId: string | null;
+  /** DM: the other person's profile photo (null when none is uploaded). */
+  dmPhotoFileId?: string | null;
+  /** What the channel is tied to (COMPANY_GENERAL, COMPANY_ANNOUNCEMENTS, DEPARTMENT, PROJECT) — picks its icon. */
+  linkedType?: string | null;
   /** Audience-managed membership (department / project / company): mute only, cannot leave. */
   managed: boolean;
   canManage: boolean;
@@ -489,6 +493,8 @@ export type ChatMessageRow = {
   senderUserId: string | null;
   who: string;
   init: string;
+  /** Sender's profile photo (null when none is uploaded). */
+  photoFileId?: string | null;
   t: string;
   body: string | null;
   attachments: ChatAttachment[];
@@ -515,7 +521,7 @@ export type ChatChannelsResponse = {
 };
 export type ChatBrowseRow = { id: string; name: string; label: string; topic: string | null; memberCount: number; joined: boolean; kind: string };
 export type ChatMessagesPage = { items: ChatMessageRow[]; hasMore: boolean; lastReadSeq: number; lastSeq: number };
-export type ChatMemberRow = { userId: string; name: string; initials: string; title: string | null; role: string; managed: boolean; online: boolean };
+export type ChatMemberRow = { userId: string; name: string; initials: string; photoFileId?: string | null; title: string | null; role: string; managed: boolean; online: boolean };
 export type ChatSearchHit = { messageId: string; channelId: string; channelLabel: string; seq: number; who: string; t: string; date: string; body: string };
 export const channelReadSchema = z.object({ seq: z.number().int().min(0) });
 export const channelMeSchema = z.object({ muted: z.boolean() });

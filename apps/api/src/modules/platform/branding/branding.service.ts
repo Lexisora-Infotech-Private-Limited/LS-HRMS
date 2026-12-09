@@ -1,5 +1,10 @@
 import { Body, Controller, Get, HttpCode, Injectable, Param, Post, Query } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import {
+  DEFAULT_LOGIN_BRANDING,
+  LOGIN_LAYOUTS,
+  loginBrandingOf,
+  type LoginBranding,
   DEFAULT_FONT_KEY,
   FIXED_PALETTES,
   LEGACY_PALETTES,
@@ -35,6 +40,8 @@ import { checkLogo, presetFor } from './branding.logic';
 type Palette = { id: string; name: string; primary: string; secondary: string };
 
 const publicLogoUrl = (id: string | null) => (id ? `/api/v1/files/${id}/public` : null);
+/** "Split · brand left" (default) for the audit trail. */
+const layoutName = (l: LoginBranding | null) => `${LOGIN_LAYOUTS.find((x) => x.key === (l ?? DEFAULT_LOGIN_BRANDING).layout)?.name ?? 'Split'}${l ? '' : ' (default)'}`;
 
 /**
  * White-label theme (`branding.manage`, Growth+): palette, logo, product name and login domain.
@@ -97,6 +104,9 @@ export class BrandingService {
       productName: t.brandName,
       tenantName: t.name,
       domain: t.domain,
+      login: loginBrandingOf(t.brandLogin),
+      loginIsDefault: t.brandLogin === null,
+      loginLogoUrl: publicLogoUrl(loginBrandingOf(t.brandLogin).logoFileId ?? null),
       version: current?.version ?? null,
       publishedAt: current?.publishedAt.toISOString() ?? null,
       publishedByName: current?.publishedByName ?? null,
@@ -115,6 +125,8 @@ export class BrandingService {
         publishedAt: v.publishedAt.toISOString(),
         publishedByName: v.publishedByName,
         paletteName: this.paletteName(v.presetKey, v.primaryHex, v.secondaryHex),
+        login: v.login === null ? null : loginBrandingOf(v.login),
+        hasLogo: !!v.logoFileId,
       })),
       palettes: this.paletteList(),
     };
@@ -164,14 +176,22 @@ export class BrandingService {
     const presetKey = preset?.id ?? null;
     // Font pairing: left out keeps the current one; the built-in classic pair is stored as null.
     const fontKey = input.fontKey === undefined ? t.brandFont : input.fontKey && input.fontKey !== DEFAULT_FONT_KEY ? input.fontKey : null;
+    // Login design: left out keeps the current one, null resets to the default; its logo is made public like the app logo.
+    const currentLogin = t.brandLogin === null ? null : loginBrandingOf(t.brandLogin);
+    let login: LoginBranding | null = input.login === undefined ? currentLogin : input.login;
+    if (login?.logoFileId && login.logoFileId !== currentLogin?.logoFileId) login = { ...login, logoFileId: await this.publicLogo(login.logoFileId) };
+    const loginJson = (login ?? undefined) as Prisma.InputJsonValue | undefined;
     const last =await this.prisma.brandingVersion.findFirst({ orderBy: { version: 'desc' }, select: { version: true } });
     const version = (last?.version ?? 0) + 1;
     await this.prisma.raw.$transaction([
       this.prisma.raw.brandingVersion.updateMany({ where: { tenantId: t.id, status: 'PUBLISHED' }, data: { status: 'ARCHIVED' } }),
       this.prisma.raw.brandingVersion.create({
-        data: { tenantId: t.id, version, status: 'PUBLISHED', presetKey, primaryHex: primary, secondaryHex: secondary, fontKey, logoFileId, productName, domain: input.domain, publishedById: ctx.userId ?? null, publishedByName: ctx.userName ?? null },
+        data: { tenantId: t.id, version, status: 'PUBLISHED', presetKey, primaryHex: primary, secondaryHex: secondary, fontKey, logoFileId, productName, domain: input.domain, login: loginJson, publishedById: ctx.userId ?? null, publishedByName: ctx.userName ?? null },
       }),
-      this.prisma.raw.tenant.update({ where: { id: t.id }, data: { brandAccent: primary, brandAccent2: secondary, brandFont: fontKey, logoFileId, brandName: productName, domain: input.domain, slug: d.slug! } }),
+      this.prisma.raw.tenant.update({
+        where: { id: t.id },
+        data: { brandAccent: primary, brandAccent2: secondary, brandFont: fontKey, logoFileId, brandName: productName, domain: input.domain, slug: d.slug!, brandLogin: loginJson ?? Prisma.DbNull },
+      }),
     ]);
 
     const presetName = preset?.name ?? `Custom ${primary} / ${secondary}`;
@@ -188,6 +208,7 @@ export class BrandingService {
           logo: [t.logoFileId ? 'set' : 'none', logoFileId ? (logoFileId === t.logoFileId ? 'unchanged' : 'new') : 'none'],
           productName: [t.brandName, productName],
           domain: [t.domain, input.domain],
+          loginLayout: [layoutName(currentLogin), layoutName(login)],
         },
       },
     });
@@ -215,7 +236,16 @@ export class BrandingService {
     if (!v) throw notFound('Theme version');
     const t = await this.tenant();
     return this.publish(
-      { presetKey: v.presetKey, primaryHex: v.primaryHex, secondaryHex: v.secondaryHex, fontKey: v.fontKey, logoFileId: v.logoFileId, productName: v.productName, domain: t.domain },
+      {
+        presetKey: v.presetKey,
+        primaryHex: v.primaryHex,
+        secondaryHex: v.secondaryHex,
+        fontKey: v.fontKey,
+        logoFileId: v.logoFileId,
+        productName: v.productName,
+        domain: t.domain,
+        login: v.login === null ? null : loginBrandingOf(v.login),
+      },
       `Restored v${v.version} as`,
     );
   }

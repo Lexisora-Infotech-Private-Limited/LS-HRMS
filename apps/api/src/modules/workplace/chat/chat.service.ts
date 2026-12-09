@@ -32,7 +32,7 @@ import { PresenceService } from '../presence/presence.service';
 import { outOfScope } from '../notices/notices.rules';
 import { callSummaryText, canDeleteMessage, canEditMessage, canPostIn, canStartCallIn, channelLabel, COMPANY_CHANNEL_LINKS, dmKeyFor, isDmKind, normalizeBody, resolveMentions } from './chat.rules';
 
-type UserBrief = { userId: string; name: string; initials: string; title: string | null; employeeId: string | null; active: boolean };
+type UserBrief = { userId: string; name: string; initials: string; title: string | null; employeeId: string | null; photoFileId: string | null; active: boolean };
 type ChannelWithMembers = ChatChannel & { members: ChatMember[] };
 
 type ChannelCreateBody = ChannelCreateInput;
@@ -87,12 +87,12 @@ export class ChatService {
     if (!ids.length) return new Map();
     const rows = await this.prisma.user.findMany({
       where: { id: { in: ids } },
-      select: { id: true, name: true, status: true, employee: { select: { id: true, fullName: true, status: true, designation: { select: { name: true } } } } },
+      select: { id: true, name: true, status: true, employee: { select: { id: true, fullName: true, status: true, photoFileId: true, designation: { select: { name: true } } } } },
     });
     return new Map(
       rows.map((u) => {
         const name = u.employee?.fullName ?? u.name;
-        return [u.id, { userId: u.id, name, initials: initialsOf(name), title: u.employee?.designation?.name ?? null, employeeId: u.employee?.id ?? null, active: u.status !== 'DISABLED' && u.employee?.status !== 'EXITED' }];
+        return [u.id, { userId: u.id, name, initials: initialsOf(name), title: u.employee?.designation?.name ?? null, employeeId: u.employee?.id ?? null, photoFileId: u.employee?.photoFileId ?? null, active: u.status !== 'DISABLED' && u.employee?.status !== 'EXITED' }];
       }),
     );
   }
@@ -268,6 +268,8 @@ export class ChatService {
         memberCount: c.members.length,
         lastMessageAt: c.lastMessageAt?.toISOString() ?? null,
         dmUserId: c.kind === 'DM' ? (others[0]?.userId ?? userId) : null,
+        dmPhotoFileId: c.kind === 'DM' ? (others[0]?.photoFileId ?? null) : null,
+        linkedType: c.linkedType ?? null,
         managed: !!c.linkedType && AUDIENCE_LINKS.includes(c.linkedType) && c.me.managedBy === 'AUDIENCE',
         canManage: !dm && this.canManage(ctx, c.me),
         online: dm && others.length === 1 ? online.has(others[0]!.userId) : dm && !others.length ? true : null,
@@ -292,7 +294,7 @@ export class ChatService {
   async browse(): Promise<ChatBrowseRow[]> {
     const { userId } = this.me();
     const rows = await this.prisma.chatChannel.findMany({ where: { kind: 'PUBLIC', archivedAt: null }, include: { members: { select: { userId: true } } }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] });
-    return rows.map((c) => ({ id: c.id, name: c.name ?? '', label: `# ${c.name}`, topic: c.topic, memberCount: c.members.length, joined: c.members.some((m) => m.userId === userId), kind: c.kind }));
+    return rows.map((c) => ({ id: c.id, name: c.name ?? '', label: c.name ?? '', topic: c.topic, memberCount: c.members.length, joined: c.members.some((m) => m.userId === userId), kind: c.kind }));
   }
 
   async createChannel(dto: ChannelCreateBody): Promise<ChatChannelRow> {
@@ -366,7 +368,7 @@ export class ChatService {
     return rows
       .map((r) => {
         const b = briefs.get(r.userId);
-        return { userId: r.userId, name: b?.name ?? 'Former user', initials: b?.initials ?? '?', title: b?.title ?? null, role: r.role, managed: r.managedBy === 'AUDIENCE', online: online.has(r.userId) };
+        return { userId: r.userId, name: b?.name ?? 'Former user', initials: b?.initials ?? '?', photoFileId: b?.photoFileId ?? null, title: b?.title ?? null, role: r.role, managed: r.managedBy === 'AUDIENCE', online: online.has(r.userId) };
       })
       .sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
   }
@@ -473,6 +475,7 @@ export class ChatService {
         senderUserId: m.senderUserId,
         who: m.kind === 'USER' ? (b?.name ?? 'Former user') : 'Lexisora',
         init: m.kind === 'USER' ? (b?.initials ?? '?') : 'LX',
+        photoFileId: m.kind === 'USER' ? (b?.photoFileId ?? null) : null,
         t: hhmm(m.createdAt),
         body: deleted ? null : m.body,
         attachments: deleted ? [] : ((m.attachments as ChatAttachment[]) ?? []),

@@ -39,6 +39,12 @@
 
   --color-btn-primary: #0047ab;
 
+  /* Punch in / out buttons (topbar pill + dashboard round button): green in the built-in theme,
+     the brand's primary colour when a theme is published (lib/branding.ts). Same colour both ways. */
+  --punch-1: #34d399;
+  --punch-2: #059669;
+  --punch-3: #04694a;
+
   --color-sidebar-bg: #061533;
   --color-sidebar-border: color-mix(in srgb, #ffffff 8%, transparent);
   --color-sidebar-text: #e9eefb;

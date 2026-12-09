@@ -96,8 +96,16 @@ export default function ChatPage() {
     return () => offs.forEach((o) => o());
   }, [qc, patchChannel, myUserId]);
 
+  /** Camera / mic / screen share work only on https:// (or localhost): say so before ringing anyone. */
+  function secureOrWarn(): boolean {
+    if (window.isSecureContext && navigator.mediaDevices) return true;
+    toastError(new Error(`Calls need the secure address: open https://${location.hostname}${location.pathname}${location.search}`));
+    return false;
+  }
+
   async function startCall(kind: 'AUDIO' | 'VIDEO' | 'SCREEN') {
     if (!active || !list.data?.callsEnabled) return;
+    if (!secureOrWarn()) return;
     try {
       const c = active.liveCall ? await hubApi.joinCall(active.liveCall.callId) : await hubApi.startCall(active.id, kind);
       setCall(c);
@@ -109,6 +117,7 @@ export default function ChatPage() {
 
   async function joinRing() {
     if (!ring) return;
+    if (!secureOrWarn()) return;
     try {
       setCall(await hubApi.joinCall(ring.callId));
       open(ring.channelId);
@@ -131,7 +140,7 @@ export default function ChatPage() {
         <div className="wp-rail-top">
           <div className="wp-rail-brand">
             <span className="wp-rail-brand-ic" aria-hidden="true">
-              <Icon name="chat" size={17} />
+              <Icon name="commsHub" size={20} />
             </span>
             <span>Comms hub</span>
           </div>
@@ -141,14 +150,14 @@ export default function ChatPage() {
           </label>
         </div>
         <div className="wp-rail-head">
-          <span>Channels</span>
+          <span className="wp-rail-head-lbl"><span className="wp-rail-head-ic" aria-hidden="true"><Icon name="layers" size={12} /></span>Channels</span>
           <button className="wp-rail-add" onClick={() => setBrowse(true)} aria-label="Browse or create channels" title="Browse or create channels">
             <Icon name="plus" size={14} />
           </button>
         </div>
         {chans.map((c) => <RailItem key={c.id} c={c} active={c.id === activeId} onPick={() => open(c.id)} />)}
         <div className="wp-rail-head" style={{ marginTop: 10 }}>
-          <span>Direct messages</span>
+          <span className="wp-rail-head-lbl"><span className="wp-rail-head-ic" aria-hidden="true"><Icon name="users" size={12} /></span>Direct messages</span>
           <button className="wp-rail-add" onClick={() => setNewDm(true)} aria-label="New message" title="New message">
             <Icon name="plus" size={14} />
           </button>
@@ -285,19 +294,42 @@ function OnlineCount({ members }: { members: { userId: string; online: boolean }
   return <>{n}</>;
 }
 
-/** Channel glyph: # for public, a lock for private; DMs get the person's initials with a presence dot. */
+/** A channel's icon (no "#"): company-wide, announcements, department, project, private or a plain topic channel. */
+const channelIcon = (c: Pick<ChatChannelRow, 'kind' | 'linkedType'>): IconName =>
+  c.kind === 'PRIVATE'
+    ? 'lock'
+    : c.linkedType === 'COMPANY_GENERAL'
+      ? 'building'
+      : c.linkedType === 'COMPANY_ANNOUNCEMENTS'
+        ? 'megaphone'
+        : c.linkedType === 'DEPARTMENT'
+          ? 'briefcase'
+          : c.linkedType === 'PROJECT'
+            ? 'folder'
+            : 'chat';
+
+/** A person's round avatar: their profile photo when uploaded, otherwise initials on a steady colour. */
+function PersonFace({ name, initials, photoFileId, className = '' }: { name: string; initials: string; photoFileId?: string | null; className?: string }) {
+  return (
+    <span className={`${className} ${photoFileId ? 'has-photo' : toneOf(name)}`} aria-hidden="true">
+      {photoFileId ? <img src={fileUrl(photoFileId)} alt="" loading="lazy" /> : initials}
+    </span>
+  );
+}
+
+/** Channel glyph: an icon per channel type; DMs get the person's photo (or initials) with a presence ring. */
 function ChannelGlyph({ c, size = 'sm' }: { c: ChatChannelRow; size?: 'sm' | 'lg' }) {
   const dm = c.kind === 'DM' || c.kind === 'GROUP_DM';
   if (dm)
     return (
-      <span className={`wp-rail-ic dm ${size} ${toneOf(c.label)}`} aria-hidden="true">
-        {c.kind === 'GROUP_DM' ? <Icon name="users" size={size === 'lg' ? 18 : 13} /> : initialsOf(c.label)}
+      <span className={`wp-rail-ic dm ${size} ${c.dmPhotoFileId ? 'has-photo' : toneOf(c.label)}`} aria-hidden="true">
+        {c.kind === 'GROUP_DM' ? <Icon name="users" size={size === 'lg' ? 18 : 13} /> : c.dmPhotoFileId ? <img src={fileUrl(c.dmPhotoFileId)} alt="" loading="lazy" /> : initialsOf(c.label)}
         {c.kind === 'DM' && <ChatPresence userId={c.dmUserId} online={!!c.online} />}
       </span>
     );
   return (
     <span className={`wp-rail-ic ${c.kind === 'PRIVATE' ? 'private' : ''} ${size}`} aria-hidden="true">
-      <Icon name={c.kind === 'PRIVATE' ? 'lock' : 'hash'} size={size === 'lg' ? 18 : 13} />
+      <Icon name={channelIcon(c)} size={size === 'lg' ? 18 : 14} />
     </span>
   );
 }
@@ -708,9 +740,7 @@ function ChannelPane({ channel, myUserId, callsEnabled, onStartCall, onLeft, onO
           <button className="wp-head-people" onClick={() => setPanel('members')} title="Members">
             <span className="wp-stack" aria-hidden="true">
               {members.data.slice(0, 4).map((p) => (
-                <span key={p.userId} className="wp-stack-av">
-                  {p.initials}
-                </span>
+                <PersonFace key={p.userId} className="wp-stack-av" name={p.name} initials={p.initials} photoFileId={p.photoFileId} />
               ))}
               {members.data.length > 4 && <span className="wp-stack-av more">+{members.data.length - 4}</span>}
             </span>
@@ -785,7 +815,7 @@ function ChannelPane({ channel, myUserId, callsEnabled, onStartCall, onLeft, onO
                     </div>
                   ) : (
                     <div className={`wp-msg${f.mine ? ' is-mine' : ''}${grouped(i) ? ' is-grouped' : ''}${m.mentions.includes(myUserId) ? ' is-mention' : ''}${flash === m.seq ? ' is-linked' : ''}`} data-seq={m.seq}>
-                      {grouped(i) ? <span className="wp-msg-avatar ghost" aria-hidden /> : <span className={`wp-msg-avatar ${toneOf(m.who)}`} aria-hidden>{m.init}</span>}
+                      {grouped(i) ? <span className="wp-msg-avatar ghost" aria-hidden /> : <PersonFace className="wp-msg-avatar" name={m.who} initials={m.init} photoFileId={m.photoFileId} />}
                       <div className="wp-msg-body">
                         {!grouped(i) && <div className="wp-msg-head"><strong>{m.who}</strong> <span className="muted">{m.t}</span>{m.editedAt && !m.deleted && <span className="muted"> · edited</span>}</div>}
                         {grouped(i) && m.editedAt && !m.deleted && <div className="wp-msg-head"><span className="muted">edited</span></div>}
@@ -976,7 +1006,7 @@ function MembersModal({ channel, onClose }: { channel: ChatChannelRow; me: strin
         <div className="wp-member-list wp-pick-list">
           {(members.data ?? []).map((m) => (
             <div key={m.userId} className="wp-pick person">
-              <span className={`wp-rail-ic dm ${toneOf(m.name)}`} aria-hidden="true">{initialsOf(m.name)}<ChatPresence userId={m.userId} online={m.online} /></span>
+              <span className={`wp-rail-ic dm ${m.photoFileId ? 'has-photo' : toneOf(m.name)}`} aria-hidden="true">{m.photoFileId ? <img src={fileUrl(m.photoFileId)} alt="" loading="lazy" /> : initialsOf(m.name)}<ChatPresence userId={m.userId} online={m.online} /></span>
               <span className="wp-pick-main">
                 <strong>{m.name}</strong>
                 <span className="muted">{m.title ?? ''}</span>
@@ -1024,7 +1054,7 @@ function SearchModal({ channel, onClose, onOpen }: { channel: ChatChannelRow; on
         {term.length < 2 ? <div className="wp-modal-note"><Icon name="search" size={14} />Type at least 2 characters.</div> : res.isLoading ? <Loading /> : res.error ? <ErrorBlock error={res.error} /> : !res.data?.length ? <Empty>No messages match “{term}”.</Empty> : (
           res.data.map((h) => (
             <button key={h.messageId} className="wp-search-hit" onClick={() => onOpen(h.channelId)}>
-              <span className="wp-hit-meta"><span className="wp-hit-chan"><Icon name="hash" size={11} />{bareName(h.channelLabel)}</span>{h.date} {h.t}</span>
+              <span className="wp-hit-meta"><span className="wp-hit-chan"><Icon name="chat" size={11} />{bareName(h.channelLabel)}</span>{h.date} {h.t}</span>
               <span><strong>{h.who}</strong> {h.body}</span>
             </button>
           ))
@@ -1072,7 +1102,7 @@ function BrowseModal({ canCreate, onClose, onOpen }: { canCreate: boolean; onClo
 
   return (
     <Modal
-      title={<><span className="wp-modal-ic" aria-hidden="true"><Icon name="hash" size={18} /></span><span>Channels</span></>}
+      title={<><span className="wp-modal-ic" aria-hidden="true"><Icon name="layers" size={18} /></span><span>Channels</span></>}
       onClose={onClose}
       wide
       actions={tab === 'create' ? <><button className="btn btn-secondary" onClick={onClose}>Cancel</button><button className="btn btn-primary" disabled={busy || form.name.trim().length < 2 || (!!form.link && !form.linkedId)} onClick={() => void create()}><Icon name="plus" size={15} />{busy ? 'Creating…' : 'Create channel'}</button></> : <button className="btn btn-secondary" onClick={onClose}>Close</button>}
@@ -1086,7 +1116,7 @@ function BrowseModal({ canCreate, onClose, onOpen }: { canCreate: boolean; onClo
           <div className="wp-pick-list">
             {(rows.data ?? []).map((c) => (
               <div key={c.id} className={`wp-pick${c.joined ? ' joined' : ''}`}>
-                <span className="wp-rail-ic" aria-hidden="true"><Icon name="hash" size={15} /></span>
+                <span className={`wp-rail-ic${c.kind === 'PRIVATE' ? ' private' : ''}`} aria-hidden="true"><Icon name={channelIcon({ kind: c.kind, linkedType: null })} size={15} /></span>
                 <span className="wp-pick-main">
                   <strong>{c.label}</strong>
                   <span className="muted">{c.topic ?? ''}</span>

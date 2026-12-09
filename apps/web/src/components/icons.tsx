@@ -9,6 +9,8 @@ const P: Record<string, string> = {
   feed: 'M4 22h14a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-2 2Zm0 0a2 2 0 0 1-2-2v-9c0-1.1.9-2 2-2h2M18 14h-8M15 18h-5M10 6h8v4h-8z',
   megaphone: 'm3 11 18-5v12L3 14v-3zM11.6 16.8a3 3 0 1 1-5.8-1.6',
   chat: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z',
+  /** Comms hub: two overlapping speech bubbles, the front one "typing". */
+  commsHub: 'M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2zM18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1M5.5 6.5h.01M8 6.5h.01M10.5 6.5h.01',
   calendarCheck: 'M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM16 2v4M8 2v4M3 10h18M9 16l2 2 4-4',
   calendarPlus: 'M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM16 2v4M8 2v4M3 10h18M12 14v4M10 16h4',
   calendar: 'M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM16 2v4M8 2v4M3 10h18',
@@ -148,7 +150,7 @@ export function IconTile({ name, size = 30 }: { name: IconName | string; size?: 
 
 /** Sidebar glyph per nav item id (see packages/shared/src/nav.ts). Unknown ids get a dot. */
 export const NAV_ICONS: Record<string, IconName> = {
-  dashboard: 'grid', feed: 'feed', notices: 'megaphone', chat: 'chat',
+  dashboard: 'grid', feed: 'feed', notices: 'megaphone', chat: 'commsHub',
   attendance: 'calendarCheck', timesheet: 'clock', approvals: 'checkCircle', leave: 'sun', idcompliance: 'shield',
   projects: 'folder', clients: 'building', kanban: 'kanban', archive: 'archive', interns: 'graduation',
   employees: 'users', 'right-to-work': 'shield', onboarding: 'userPlus', shifts: 'clock', locations: 'mapPin',

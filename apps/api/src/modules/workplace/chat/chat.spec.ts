@@ -16,7 +16,7 @@ describe('comms hub rules', () => {
     expect(dmKeyFor(['me'])).toBe('me');
   });
   it('labels channels and DMs', () => {
-    expect(channelLabel('PUBLIC', 'general')).toBe('# general');
+    expect(channelLabel('PUBLIC', 'general')).toBe('general');
     expect(channelLabel('DM', null, ['Neha Kapoor'])).toBe('Neha Kapoor');
     expect(channelLabel('GROUP_DM', null, ['Neha Kapoor', 'Rahul Desai'])).toBe('Neha Kapoor, Rahul Desai');
     expect(channelLabel('DM', null, [])).toBe('Notes to self');

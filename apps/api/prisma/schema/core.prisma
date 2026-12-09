@@ -37,6 +37,8 @@ model Tenant {
   /// Font pairing key (FONT_PAIRS); null = Lexisora classic.
   brandFont   String?
   logoFileId  String?
+  /// Login page design (shared LoginBranding: layout, side colours, decor, own logo, panel text); null = the default Lexisora login.
+  brandLogin  Json?
   createdAt   DateTime        @default(now())
   updatedAt   DateTime        @updatedAt
 }

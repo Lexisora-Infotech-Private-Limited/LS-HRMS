@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import bcrypt from 'bcryptjs';
-import type { LoginInput, LoginResponse, SessionUser } from '@lexisora/shared';
-import { initialsOf, withoutPlatformOnly } from '@lexisora/shared';
+import type { LoginBrandingPublic, LoginInput, LoginResponse, SessionUser } from '@lexisora/shared';
+import { fontPairOf, initialsOf, loginBrandingOf, withoutPlatformOnly } from '@lexisora/shared';
 import { env } from '../../config/env';
 import { PrismaService } from '../prisma/prisma.service';
 import { AppError, badRequest } from '../http/errors';
@@ -34,6 +34,28 @@ export class AuthService {
     if (!t) throw new AppError(404, 'WORKSPACE_NOT_FOUND', 'No workspace found at that address');
     if (t.status === 'SUSPENDED') throw new AppError(403, 'WORKSPACE_SUSPENDED', 'This workspace is suspended');
     return t;
+  }
+
+  /**
+   * The login page's look for a workspace, before anyone signs in. Only what the page shows (name,
+   * public logo, font, colours, layout, panel text) and only once the workspace published a theme or a
+   * login design; otherwise null and the page keeps the default Lexisora look. An unknown workspace
+   * also gets null, the same as one that never branded its login page.
+   */
+  async loginBranding(workspace: string): Promise<LoginBrandingPublic | null> {
+    if (!workspace.trim()) return null;
+    const t = await this.resolveTenant(workspace).catch(() => null);
+    if (!t) return null;
+    const published = (await this.prisma.raw.brandingVersion.count({ where: { tenantId: t.id, status: 'PUBLISHED', OR: [{ publishedById: { not: null } }, { version: { gt: 1 } }] } })) > 0;
+    if (!published && t.brandLogin === null) return null;
+    const { logoFileId, ...login } = loginBrandingOf(t.brandLogin);
+    const logo = logoFileId ?? t.logoFileId;
+    return {
+      productName: t.brandName ?? t.name,
+      logoUrl: logo ? `/api/v1/files/${logo}/public` : null,
+      fontKey: fontPairOf(t.brandFont).key,
+      login,
+    };
   }
 
   async login(input: LoginInput, meta: ClientMeta): Promise<LoginResponse & { refreshToken: string }> {

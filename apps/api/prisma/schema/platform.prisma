@@ -228,6 +228,8 @@ model BrandingVersion {
   logoFileId      String?
   productName     String?
   domain          String
+  /// Login page design published with this version (LoginBranding); null = the default at the time.
+  login           Json?
   publishedById   String?
   publishedByName String?
   publishedAt     DateTime  @default(now())

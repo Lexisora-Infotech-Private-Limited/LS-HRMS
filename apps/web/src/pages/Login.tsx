@@ -3,8 +3,8 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/lib/auth';
 import { HttpError, post } from '@/lib/api';
 import { PasswordInput } from '@/components/form';
-import logoUrl from '@/assets/lexisora-logo.png';
-import { AuthAside } from './AuthShell';
+import { savedWorkspace, useLoginBranding } from '@/lib/login-branding';
+import { LoginFrame } from './AuthShell';
 
 const DEMO = [
   ['priya.sharma@lexisora.com', 'Employee'],
@@ -14,18 +14,6 @@ const DEMO = [
   ['rohit.verma@lexisora.com', 'Admin / CEO'],
 ] as const;
 const SHOW_DEMO = import.meta.env.VITE_DEMO_LOGINS !== 'false';
-
-function savedWorkspace() {
-  // A link from an invite email (/login?workspace=ridex.hrms.app) wins over the last one used.
-  const fromLink = new URLSearchParams(window.location.search).get('workspace')?.trim();
-  if (fromLink) return fromLink;
-  // No default: every customer signs in on this page, so prefilling Lexisora's workspace misleads them.
-  try {
-    return localStorage.getItem('lx.workspace') ?? '';
-  } catch {
-    return '';
-  }
-}
 
 /** Workspace of the demo accounts below. */
 const DEMO_WORKSPACE = 'lexisora.hrms.app';
@@ -40,6 +28,8 @@ export function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // The workspace's own login design (layout, colours, logo, words), followed as the workspace field changes.
+  const brand = useLoginBranding(workspace);
 
   async function submit(e?: React.FormEvent, override?: { workspace: string; email: string; password: string }) {
     e?.preventDefault();
@@ -65,15 +55,13 @@ export function LoginPage() {
   }
 
   return (
-    <div className="login" data-screen-label="Login">
-      <AuthAside
-        title="Attendance, projects, payroll and people in one ledger."
-        lede="Sign in to your company workspace. Your role decides which modules you see; the desktop tracker handles punch, breaks and idle time on your laptop."
-        foot="Mobile access is enabled only for CEO, Admin and HR roles."
-      />
-      <div className="login-right">
+    <LoginFrame
+      brand={brand}
+      label="Login"
+      aside={{ foot: 'Mobile access is enabled only for CEO, Admin and HR roles.' }}
+      card={(logo) => (
         <form className="lg-card stack" onSubmit={submit}>
-          <img className="lg-card-logo" src={logoUrl} alt="Lexisora Infotech" />
+          {logo}
           <div className="stack" style={{ gap: 4 }}>
             <h3 className="lg-card-title">Sign in</h3>
             <span className="lg-card-bar" aria-hidden="true" />
@@ -120,7 +108,7 @@ export function LoginPage() {
             <a href="#" onClick={(e) => { e.preventDefault(); void sso(); }}>Use SSO</a>
           </div>
         </form>
-      </div>
-    </div>
+      )}
+    />
   );
 }
