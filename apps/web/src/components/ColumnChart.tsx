@@ -2,6 +2,18 @@ import { useEffect, useRef, useState } from 'react';
 
 export type ChartPoint = { month: string; value: number };
 
+/** Topic colours for single-series charts (validated: >= 3:1 on white, inside the lightness band). */
+export type ChartTone = 'accent' | 'blue' | 'teal' | 'violet' | 'amber' | 'green' | 'rose';
+export const CHART_TONES: Record<ChartTone, { main: string; dark: string; light: string }> = {
+  accent: { main: 'var(--color-accent-600)', dark: 'var(--color-accent-800)', light: 'var(--color-accent-200)' },
+  blue: { main: '#2563eb', dark: '#1e3a8a', light: '#bfdbfe' },
+  teal: { main: '#0d9488', dark: '#134e4a', light: '#99f6e4' },
+  violet: { main: '#7c3aed', dark: '#4c1d95', light: '#ddd6fe' },
+  amber: { main: '#d97706', dark: '#78350f', light: '#fde68a' },
+  green: { main: '#16a34a', dark: '#14532d', light: '#bbf7d0' },
+  rose: { main: '#e11d48', dark: '#881337', light: '#fecdd3' },
+};
+
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 /** "2026-03" → "Mar" (or "Mar 2026" with the year). */
 export function monthLabel(m: string, withYear = false): string {
@@ -11,14 +23,14 @@ export function monthLabel(m: string, withYear = false): string {
 }
 
 /** Clean axis maximum (a round step × a power of ten), at least the data max, never far above it. */
-function niceMax(v: number): number {
+export function niceMax(v: number): number {
   if (v <= 0) return 1;
   const p = 10 ** Math.floor(Math.log10(v));
   for (const m of [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (m * p >= v) return m * p;
   return 10 * p;
 }
 
-function useWidth<T extends HTMLElement>() {
+export function useWidth<T extends HTMLElement>() {
   const ref = useRef<T>(null);
   const [w, setW] = useState(0);
   useEffect(() => {
@@ -33,7 +45,7 @@ function useWidth<T extends HTMLElement>() {
 }
 
 /** A column with a 4px rounded data-end and a square baseline. */
-function columnPath(x: number, y: number, w: number, h: number): string {
+export function columnPath(x: number, y: number, w: number, h: number): string {
   const r = Math.min(4, w / 2, h);
   return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`;
 }
@@ -43,7 +55,8 @@ function columnPath(x: number, y: number, w: number, h: number): string {
  * the accent, trend estimates in a lighter step of the same ramp. Hover or focus a month for its
  * value; only the latest actual month is labelled directly. The page offers a table view too.
  */
-export function ColumnChart({ points, estimates = [], format = (v) => v.toLocaleString(), height = 168, label }: { points: ChartPoint[]; estimates?: ChartPoint[]; format?: (v: number) => string; height?: number; label: string }) {
+export function ColumnChart({ points, estimates = [], format = (v) => v.toLocaleString(), height = 168, label, tone = 'accent' }: { points: ChartPoint[]; estimates?: ChartPoint[]; format?: (v: number) => string; height?: number; label: string; tone?: ChartTone }) {
+  const c = CHART_TONES[tone];
   const [ref, width] = useWidth<HTMLDivElement>();
   const [hover, setHover] = useState<number | null>(null);
   const all = [...points.map((p) => ({ ...p, est: false })), ...estimates.map((p) => ({ ...p, est: true }))];
@@ -58,7 +71,7 @@ export function ColumnChart({ points, estimates = [], format = (v) => v.toLocale
   const plotW = Math.max(0, width - left - 4);
   const plotH = height - top - bottom;
   const band = all.length ? plotW / all.length : 0;
-  const barW = Math.max(4, Math.min(24, band - 2, band * 0.6));
+  const barW = Math.max(4, Math.min(26, band - 2, band * 0.6));
   const yOf = (v: number) => top + plotH - (v / max) * plotH;
   const lastActual = points.length - 1;
   const h = hover === null ? null : all[hover];
@@ -89,7 +102,7 @@ export function ColumnChart({ points, estimates = [], format = (v) => v.toLocale
             const active = hover === i;
             return (
               <g key={p.month}>
-                {bh > 0 && <path d={columnPath(x, y, barW, bh)} fill={p.est ? 'var(--color-accent-200)' : active ? 'var(--color-accent-800)' : 'var(--color-accent-600)'} />}
+                {bh > 0 && <path d={columnPath(x, y, barW, bh)} fill={p.est ? c.light : active ? c.dark : c.main} />}
                 {i === lastActual && hover === null && (
                   <text x={x + barW / 2} y={y - 5} textAnchor="middle" fontSize={11} fontWeight={600} fill="var(--color-text)">
                     {format(p.value)}

@@ -152,6 +152,7 @@ export class TrackerContextService {
       shiftName: shift?.name ?? null,
       breakAllowanceMin: shift?.breakMinutes ?? 60,
       modeMessage: message,
+      punchExempt: await this.attendance.isPunchExempt(e.userId),
       updatedAt: p.updatedAt.toISOString(),
       serverTime: new Date().toISOString(),
     };

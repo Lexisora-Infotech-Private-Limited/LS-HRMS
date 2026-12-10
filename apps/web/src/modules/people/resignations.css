@@ -1,0 +1,22 @@
+/* Resignations page (premium): layer on top of components/premium.css. Prefix rs-. */
+
+.rs-who { font: inherit; color: inherit; text-align: left; background: none; border: 0; padding: 2px 4px; margin: -2px -4px; border-radius: 8px; cursor: pointer; min-width: 0; max-width: 100%; }
+.rs-who:hover .wk-person-name { color: var(--color-accent-700); text-decoration: underline; text-underline-offset: 2px; }
+.rs-who:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.rs-date { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.rs-date > .icon { color: var(--color-accent-500); }
+.rs-notice { font-style: italic; color: var(--color-neutral-600); }
+.rs-reason { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 12.5px; color: var(--color-neutral-700); max-width: 38ch; overflow-wrap: anywhere; }
+.rs-actions { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+
+/* Empty state */
+.rs-empty { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 6px; padding: 26px 12px; }
+.rs-empty-ic { width: 52px; height: 52px; border-radius: 16px; display: grid; place-items: center; margin-bottom: 6px; color: var(--color-accent-600); background: radial-gradient(circle at 30% 25%, #fff, var(--color-accent-100)); border: 1px solid var(--color-accent-200); }
+.rs-empty.is-good .rs-empty-ic { color: #16a34a; background: radial-gradient(circle at 30% 25%, #fff, #dcfce7); border-color: #bbf7d0; }
+.rs-empty-title { font-family: var(--font-heading); font-weight: 700; font-size: 17px; color: var(--color-text); }
+.rs-empty-sub { font-size: 13px; color: var(--color-neutral-600); max-width: 46ch; }
+
+@media (max-width: 600px) {
+  .rs-reason { max-width: none; }
+  .rs-actions { justify-content: flex-start; }
+}

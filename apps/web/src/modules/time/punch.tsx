@@ -1,4 +1,4 @@
-import { regionText } from '@lexisora/shared';
+import { isPunchExemptRole, regionText } from '@lexisora/shared';
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { AttendanceToday, LatePrompt, PunchResult } from '@lexisora/shared';
@@ -132,7 +132,8 @@ export function timedToday(t: AttendanceToday, requestedAt: number): TodayTimed 
 
 export function usePunch() {
   const { user } = useAuth();
-  const enabled = !!user?.employeeId && (user?.permissions ?? []).includes('attendance.self');
+  // Admin / CEO don't punch in: no punch button or Today card.
+  const enabled = !!user?.employeeId && (user?.permissions ?? []).includes('attendance.self') && !isPunchExemptRole(user?.roleKey);
   const q = useToday(enabled);
   const qc = useQueryClient();
   const { toast, toastError } = useToast();
@@ -277,7 +278,7 @@ export function PunchButton() {
       aria-disabled={!!why}
       title={why ?? (p.punchedIn ? `Worked ${p.elapsed}` : `Shift ${p.today.shift.start} · late after ${p.today.late.lateAfter}`)}
     >
-      <Icon name={p.punchedIn ? 'logout' : 'login'} size={15} />
+      {p.punchedIn ? <Icon name="stop" size={15} className="icon-stop" /> : <Icon name="login" size={15} />}
       {p.punchedIn ? `${p.label} · ${p.elapsed}` : p.label}
     </button>
   );
@@ -376,6 +377,21 @@ function BlockNote({ t, outElsewhere }: { t: AttendanceToday; outElsewhere: bool
   );
 }
 
+/**
+ * Round punch button. Punched out it is plain; punched in a ring in the brand's punch colour
+ * circles it and the power icon becomes a stop square, so the state shows on the button itself.
+ */
+function PunchOrb({ p, disabled }: { p: ReturnType<typeof usePunch>; disabled: boolean }) {
+  return (
+    <button type="button" className={`db-punch${p.punchedIn ? ' out' : ''}`} onClick={() => void p.toggle()} disabled={disabled || p.busy} aria-pressed={p.punchedIn}>
+      <span>
+        {p.punchedIn ? <Icon name="stop" size={28} className="icon-stop" /> : <Icon name="power" size={30} />}
+        {p.busy ? 'Saving…' : p.label}
+      </span>
+    </button>
+  );
+}
+
 /** Dashboard "Today" card: state, live timer, shift + mode note, punch button. */
 export function PunchCard({ showSource = false, compact = false }: { showSource?: boolean; compact?: boolean } = {}) {
   const p = usePunch();
@@ -394,12 +410,7 @@ export function PunchCard({ showSource = false, compact = false }: { showSource?
         ) : t && (p.blocked || p.outElsewhere) ? (
           <BlockNote t={t} outElsewhere={p.outElsewhere} />
         ) : (
-          <button type="button" className={`db-punch${p.punchedIn ? ' out' : ''}`} onClick={() => void p.toggle()} disabled={!t || p.busy}>
-            <span>
-              <Icon name="power" size={30} />
-              {p.busy ? 'Saving…' : p.label}
-            </span>
-          </button>
+          <PunchOrb p={p} disabled={!t} />
         )}
         {late && <div className="db-today-note">{late}{t?.late.reason ? ` · “${t.late.reason}”` : ''}</div>}
       </section>
@@ -436,12 +447,7 @@ export function PunchCard({ showSource = false, compact = false }: { showSource?
         ) : t && (p.blocked || p.outElsewhere) ? (
           <BlockNote t={t} outElsewhere={p.outElsewhere} />
         ) : (
-          <button type="button" className={`db-punch${p.punchedIn ? ' out' : ''}`} onClick={() => void p.toggle()} disabled={!t || p.busy}>
-            <span>
-              <Icon name="power" size={30} />
-              {p.busy ? 'Saving…' : p.label}
-            </span>
-          </button>
+          <PunchOrb p={p} disabled={!t} />
         )}
       </div>
       <div className="db-chips">

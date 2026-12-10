@@ -92,6 +92,8 @@ export type DayInput = {
   /** This day's place among the month's late arrivals if it is late (1 = first); see `lateOrdinal`. */
   lateOrdinal?: number;
   policy: PolicyLike;
+  /** Admin / CEO (isPunchExemptRole): never late or absent; a working day counts as present. */
+  punchExempt?: boolean;
 };
 
 export type DayResult = {
@@ -307,12 +309,13 @@ export function computeDay(input: DayInput): DayResult {
   const outEnd = plannedSecond ? secondHalfStart(expectedStart, shift) : expectedEnd;
   let isLate = false;
   let lateByMinutes = 0;
-  if (firstInAt && !offDay) ({ isLate, lateByMinutes } = lateMark(firstInAt, lateStart, shift.graceMinutes));
+  const exempt = !!input.punchExempt;
+  if (firstInAt && !offDay && !exempt) ({ isLate, lateByMinutes } = lateMark(firstInAt, lateStart, shift.graceMinutes));
   const chargeable = isLate && !input.lateExcused && !plannedFirst;
   const lateOverLimit = chargeable && isOverLateLimit(input.lateOrdinal ?? 0, date, shift);
   let lateHalfDay = chargeable && (isLateHalfDay(lateByMinutes, shift) || lateOverLimit);
   let isEarlyOut = false;
-  if (lastOutAt && !hasOpen && !offDay && (isPast || now > expectedEnd)) {
+  if (lastOutAt && !hasOpen && !offDay && !exempt && (isPast || now > expectedEnd)) {
     isEarlyOut = lastOutAt.getTime() < outEnd.getTime() - shift.earlyOutGraceMinutes * 60_000;
     if (isEarlyOut && policy.earlyOutCountsAsLate) isLate = true;
   }
@@ -347,6 +350,18 @@ export function computeDay(input: DayInput): DayResult {
     presentFraction = 0.5;
   } else {
     status = 'ABSENT';
+  }
+  // Admin / CEO don't punch: a working day up to today (that isn't leave) counts as present.
+  if (exempt && !offDay && !leaveFull && date <= today) {
+    if (leaveHalf) {
+      status = 'HALF_DAY_LEAVE';
+      leaveFraction = 0.5;
+      presentFraction = 0.5;
+    } else {
+      status = 'PRESENT';
+      presentFraction = 1;
+      leaveFraction = 0;
+    }
   }
   // A finished day without even a half day of presence (Absent, or the booked late half-day leave with
   // nothing worked in the other half) has no worked half to charge: no late half day — it would book /

@@ -19,7 +19,10 @@ import { useAction } from '@/lib/query';
 import { FormModal } from '@/components/form';
 import { opts, useLookups } from '@/components/lookups';
 import { DataTable, type Column } from '@/components/table';
-import { Card, ErrorBlock, Kpis, Loading, Modal, PageHeader, Pills, Tabs, Tag, type Tone } from '@/components/ui';
+import { ErrorBlock, Loading, Modal } from '@/components/ui';
+import { Icon, type IconName } from '@/components/icons';
+import { DialogTitle, HealthPill, Person, PillTabs, SectionHead, StatTiles, WorkHero, type Health } from '@/components/premium';
+import '../workforce.css';
 
 type Tab = 'mine' | 'team' | 'swaps' | 'working-time';
 const wk = {
@@ -31,7 +34,23 @@ const wk = {
   policy: ['time', 'workforce', 'ot-policy'] as const,
 };
 const mins = (m: number) => formatHm(m * 60);
-const OT_TONE: Record<OvertimeRow['status'], Tone> = { PENDING: 'accent', APPROVED: 'neutral', REJECTED: 'danger' };
+const OT_PILL: Record<OvertimeRow['status'], { kind: Health; label: string }> = {
+  PENDING: { kind: 'warn', label: 'Waiting' },
+  APPROVED: { kind: 'good', label: 'Approved' },
+  REJECTED: { kind: 'bad', label: 'Not approved' },
+};
+const SWAP_PILL: Record<ShiftSwapRow['status'], Health> = { PENDING_PEER: 'warn', PENDING_MANAGER: 'warn', APPROVED: 'good', DECLINED: 'bad', CANCELLED: 'idle' };
+
+/** Centred icon + title + short sub, shown instead of an empty table. */
+function Empty({ icon, title, sub, good }: { icon: IconName; title: string; sub?: string; good?: boolean }) {
+  return (
+    <div className={`wf-empty${good ? ' is-good' : ''}`}>
+      <span className="wf-empty-ic" aria-hidden="true"><Icon name={icon} size={24} /></span>
+      <div className="wf-empty-title">{title}</div>
+      {sub && <div className="wf-empty-sub">{sub}</div>}
+    </div>
+  );
+}
 
 /**
  * Overtime (found from finished days, approved by the manager, paid through payroll when the
@@ -44,24 +63,33 @@ export default function WorkforcePage() {
   const approver = can(['attendance.regularize.approve', 'attendance.manage']);
   const hr = can('attendance.manage');
   const [params, setParams] = useSearchParams();
-  const tabs = [
-    ...(self ? [{ value: 'mine' as Tab, label: 'My overtime' }] : []),
-    ...(approver ? [{ value: 'team' as Tab, label: 'Overtime to approve' }] : []),
-    { value: 'swaps' as Tab, label: 'Shift swaps' },
-    ...(hr ? [{ value: 'working-time' as Tab, label: 'Working time' }] : []),
+  const tabs: { value: Tab; label: string; icon: IconName }[] = [
+    ...(self ? [{ value: 'mine' as Tab, label: 'My overtime', icon: 'clock' as IconName }] : []),
+    ...(approver ? [{ value: 'team' as Tab, label: 'Overtime to approve', icon: 'checkCircle' as IconName }] : []),
+    { value: 'swaps' as Tab, label: 'Shift swaps', icon: 'refresh' as IconName },
+    ...(hr ? [{ value: 'working-time' as Tab, label: 'Working time', icon: 'activity' as IconName }] : []),
   ];
   const want = params.get('tab') as Tab | null;
   const tab: Tab = tabs.some((t) => t.value === want) ? want! : tabs[0]!.value;
   const [policy, setPolicy] = useState(false);
 
   return (
-    <div data-screen-label="Overtime & shift swaps" className="stack" style={{ gap: 18 }}>
-      <PageHeader
+    <div data-screen-label="Overtime & shift swaps" className="stack wf-page" style={{ gap: 18 }}>
+      <WorkHero
+        icon="hourglass"
+        kicker="Time & attendance"
         title="Overtime & shift swaps"
         sub="Extra hours are picked up from your finished attendance days. Swap a shift with a colleague; your manager approves."
-        actions={hr && <button className="btn btn-secondary" onClick={() => setPolicy(true)}>Overtime policy</button>}
+        actions={
+          hr && (
+            <button className="btn btn-secondary" onClick={() => setPolicy(true)}>
+              <Icon name="settings" size={15} />
+              Overtime policy
+            </button>
+          )
+        }
       />
-      <Tabs tabs={tabs} value={tab} onChange={(t) => setParams({ tab: t }, { replace: true })} />
+      <PillTabs label="Overtime & shift swaps" tabs={tabs} value={tab} onChange={(t) => setParams({ tab: t }, { replace: true })} />
       {tab === 'mine' && <MyOvertime />}
       {tab === 'team' && <TeamOvertime />}
       {tab === 'swaps' && <Swaps self={self} />}
@@ -72,19 +100,39 @@ export default function WorkforcePage() {
 }
 
 function PolicyNote({ p }: { p: OvertimePolicy }) {
-  if (!p.enabled) return <div className="note">Overtime tracking is off for your company. HR can turn it on in Overtime policy.</div>;
+  if (!p.enabled)
+    return (
+      <div className="wk-banner is-warn" role="status">
+        <Icon name="alert" size={17} />
+        <span>Overtime tracking is off for your company. HR can turn it on in Overtime policy.</span>
+      </div>
+    );
   const pay = p.payMode === 'NONE' ? 'tracked and approved (not paid through payroll)' : p.payMode === 'FLAT' ? `paid at ${formatINR(p.flatHourlyPaise, { decimals: true })} an hour` : `paid at ${p.multiplier}× your hourly rate (${p.offDayMultiplier}× on weekly offs and holidays)`;
-  return <div className="faint" style={{ fontSize: 12.5 }}>Overtime counts from {p.minMinutes} minutes beyond your shift, rounded down to {p.roundDownTo} minutes, and is {pay}.</div>;
+  return (
+    <div className="wk-hint">
+      <Icon name="clock" size={15} />
+      <span>Overtime counts from {p.minMinutes} minutes beyond your shift, rounded down to {p.roundDownTo} minutes, and is {pay}.</span>
+    </div>
+  );
 }
 
 function otColumns(team: boolean, onOpen: (r: OvertimeRow) => void): Column<OvertimeRow>[] {
   return [
-    ...(team ? [{ key: 'who', header: 'Employee', render: (r: OvertimeRow) => r.employeeName }] : []),
-    { key: 'date', header: 'Day', render: (r) => <div><div>{formatDate(r.date)}</div><div className="faint" style={{ fontSize: 12 }}>{r.kindLabel}</div></div> },
-    { key: 'worked', header: 'Worked', num: true, render: (r) => mins(r.workedMinutes) },
-    { key: 'ot', header: 'Overtime', num: true, render: (r) => <b>{mins(r.approvedMinutes ?? r.overtimeMinutes)}</b> },
-    { key: 'status', header: 'Status', render: (r) => <div><Tag tone={OT_TONE[r.status]}>{r.status === 'PENDING' ? 'Waiting' : r.status === 'APPROVED' ? 'Approved' : 'Not approved'}</Tag>{r.status === 'PENDING' && r.approverName && <div className="faint" style={{ fontSize: 11.5 }}>with {r.approverName}</div>}</div> },
-    { key: 'act', header: '', render: (r) => <button className="btn btn-ghost btn-sm" onClick={(e) => { e.stopPropagation(); onOpen(r); }}>{r.canDecide ? 'Review' : 'Details'}</button> },
+    ...(team ? [{ key: 'who', header: 'Employee', render: (r: OvertimeRow) => <Person name={r.employeeName} /> }] : []),
+    { key: 'date', header: 'Day', render: (r) => <div className="wf-day"><b>{formatDate(r.date)}</b><span className="wf-cell-sub">{r.kindLabel}</span></div> },
+    { key: 'worked', header: 'Worked', num: true, render: (r) => <span className="tnum">{mins(r.workedMinutes)}</span> },
+    { key: 'ot', header: 'Overtime', num: true, render: (r) => <span className="wf-ot tnum">{mins(r.approvedMinutes ?? r.overtimeMinutes)}</span> },
+    {
+      key: 'status',
+      header: 'Status',
+      render: (r) => (
+        <div className="wf-status">
+          <HealthPill kind={OT_PILL[r.status].kind}>{OT_PILL[r.status].label}</HealthPill>
+          {r.status === 'PENDING' && r.approverName && <span className="wf-cell-sub">with {r.approverName}</span>}
+        </div>
+      ),
+    },
+    { key: 'act', header: '', render: (r) => <div className="wf-acts"><button className={`btn btn-sm ${r.canDecide ? 'btn-primary' : 'btn-ghost'}`} onClick={(e) => { e.stopPropagation(); onOpen(r); }}>{r.canDecide ? 'Review' : 'Details'}</button></div> },
   ];
 }
 
@@ -99,12 +147,34 @@ function MyOvertime() {
   return (
     <>
       <PolicyNote p={d.policy} />
-      <Kpis items={[{ label: 'Waiting for approval', value: mins(d.pendingMinutes) }, { label: 'Approved', value: mins(d.approvedMinutes) }, { label: 'Days with overtime', value: d.rows.length }]} />
-      <DataTable columns={otColumns(false, setOpen)} rows={d.rows} rowKey={(r) => r.id} mobileCards empty="No overtime recorded." />
+      <StatTiles
+        items={[
+          { label: 'Waiting for approval', value: mins(d.pendingMinutes), icon: 'hourglass', tone: 'amber', sub: 'with your manager' },
+          { label: 'Approved', value: mins(d.approvedMinutes), icon: 'checkCircle', tone: 'green', sub: 'overtime signed off' },
+          { label: 'Days with overtime', value: d.rows.length, icon: 'calendarCheck', tone: 'blue', sub: 'from finished attendance days' },
+        ]}
+      />
+      <section className="pcard">
+        <SectionHead icon="clock" title="My overtime days" count={d.rows.length} />
+        {d.rows.length === 0 ? (
+          <Empty icon="clock" title="No overtime recorded." sub="Extra time beyond your shift shows up here once the attendance day is finished." />
+        ) : (
+          <div className="ptable wk-ptable">
+            <DataTable columns={otColumns(false, setOpen)} rows={d.rows} rowKey={(r) => r.id} mobileCards empty="No overtime recorded." />
+          </div>
+        )}
+      </section>
       {open && <OvertimeModal r={open} mine onClose={() => setOpen(null)} />}
     </>
   );
 }
+
+const TEAM_FILTERS = [
+  { value: 'PENDING', label: 'Waiting' },
+  { value: 'APPROVED', label: 'Approved' },
+  { value: 'REJECTED', label: 'Not approved' },
+  { value: 'ALL', label: 'All' },
+] as const;
 
 function TeamOvertime() {
   const [status, setStatus] = useState<'PENDING' | 'APPROVED' | 'REJECTED' | 'ALL'>('PENDING');
@@ -112,11 +182,31 @@ function TeamOvertime() {
   const [open, setOpen] = useState<OvertimeRow | null>(null);
   if (q.isLoading) return <Loading />;
   if (q.error || !q.data) return <ErrorBlock error={q.error} retry={() => void q.refetch()} />;
+  const rows = q.data.rows;
   return (
     <>
       <PolicyNote p={q.data.policy} />
-      <Pills options={[{ value: 'PENDING', label: 'Waiting' }, { value: 'APPROVED', label: 'Approved' }, { value: 'REJECTED', label: 'Not approved' }, { value: 'ALL', label: 'All' }]} value={status} onChange={setStatus} />
-      <DataTable columns={otColumns(true, setOpen)} rows={q.data.rows} rowKey={(r) => r.id} onRowClick={setOpen} mobileCards empty={status === 'PENDING' ? 'No overtime waiting for you.' : 'Nothing here.'} />
+      <section className="pcard">
+        <SectionHead icon="users" title="Team overtime" count={rows.length} />
+        <div className="wf-seg" role="group" aria-label="Filter by status">
+          {TEAM_FILTERS.map((f) => (
+            <button key={f.value} type="button" aria-pressed={status === f.value} onClick={() => setStatus(f.value)}>
+              {f.label}
+            </button>
+          ))}
+        </div>
+        {rows.length === 0 ? (
+          status === 'PENDING' ? (
+            <Empty good icon="check" title="No overtime waiting for you." sub="When your team works beyond their shift, the extra time lands here for your decision." />
+          ) : (
+            <Empty icon="layers" title="Nothing here." sub="No overtime matches this filter." />
+          )
+        ) : (
+          <div className="ptable wk-ptable">
+            <DataTable columns={otColumns(true, setOpen)} rows={rows} rowKey={(r) => r.id} onRowClick={setOpen} mobileCards empty={status === 'PENDING' ? 'No overtime waiting for you.' : 'Nothing here.'} />
+          </div>
+        )}
+      </section>
       {open && <OvertimeModal r={open} onClose={() => setOpen(null)} />}
     </>
   );
@@ -129,7 +219,7 @@ function OvertimeModal({ r, mine, onClose }: { r: OvertimeRow; mine?: boolean; o
   const note = useAction(() => put<OvertimeRow>(`/workforce/overtime/${r.id}/note`, { note: comment }), { success: 'Note saved', invalidate: [wk.all], onSuccess: onClose });
   return (
     <Modal
-      title={`Overtime · ${formatDate(r.date)}`}
+      title={<DialogTitle icon="clock">{`Overtime · ${formatDate(r.date)}`}</DialogTitle>}
       onClose={onClose}
       actions={
         <>
@@ -174,15 +264,34 @@ function Swaps({ self }: { self: boolean }) {
   if (q.isLoading) return <Loading />;
   if (q.error || !q.data) return <ErrorBlock error={q.error} retry={() => void q.refetch()} />;
   const cols: Column<ShiftSwapRow>[] = [
-    { key: 'date', header: 'Day', render: (r) => formatDate(r.date) },
-    { key: 'who', header: 'Swap', render: (r) => <div><div>{r.requesterName} ↔ {r.peerName}</div><div className="faint" style={{ fontSize: 12 }}>{r.requesterShift} ↔ {r.peerShift}</div></div> },
+    { key: 'date', header: 'Day', render: (r) => <div className="wf-day"><b>{formatDate(r.date)}</b></div> },
+    {
+      key: 'who',
+      header: 'Swap',
+      render: (r) => (
+        <div className="wf-swap">
+          <Person name={r.requesterName} sub={r.requesterShift} size={26} />
+          <span className="wf-swap-arrow" aria-label="swaps with"><Icon name="refresh" size={15} /></span>
+          <Person name={r.peerName} sub={r.peerShift} size={26} />
+        </div>
+      ),
+    },
     { key: 'reason', header: 'Reason', render: (r) => r.reason ?? <span className="faint">—</span> },
-    { key: 'status', header: 'Status', render: (r) => <div><Tag tone={r.status === 'APPROVED' ? 'neutral' : r.status === 'DECLINED' ? 'danger' : r.status === 'CANCELLED' ? 'neutral' : 'accent'}>{r.statusLabel}</Tag>{r.approverName && <div className="faint" style={{ fontSize: 11.5 }}>{r.status === 'PENDING_MANAGER' ? `with ${r.approverName}` : r.approverName}</div>}</div> },
+    {
+      key: 'status',
+      header: 'Status',
+      render: (r) => (
+        <div className="wf-status">
+          <HealthPill kind={SWAP_PILL[r.status]}>{r.statusLabel}</HealthPill>
+          {r.approverName && <span className="wf-cell-sub">{r.status === 'PENDING_MANAGER' ? `with ${r.approverName}` : r.approverName}</span>}
+        </div>
+      ),
+    },
     {
       key: 'act',
       header: '',
       render: (r) => (
-        <div className="row" style={{ gap: 6 }}>
+        <div className="wf-acts">
           {r.can.respond && <><button className="btn btn-primary btn-sm" onClick={() => act.mutate({ id: r.id, path: 'respond', body: { accept: true }, msg: 'You agreed · sent for approval' })}>Agree</button><button className="btn btn-ghost btn-sm" onClick={() => act.mutate({ id: r.id, path: 'respond', body: { accept: false }, msg: 'Swap declined' })}>Decline</button></>}
           {r.can.decide && <><button className="btn btn-primary btn-sm" onClick={() => act.mutate({ id: r.id, path: 'decide', body: { decision: 'APPROVE' }, msg: 'Swap approved · both shifts updated' })}>Approve</button><button className="btn btn-ghost btn-sm" onClick={() => act.mutate({ id: r.id, path: 'decide', body: { decision: 'DECLINE' }, msg: 'Swap declined' })}>Decline</button></>}
           {r.can.cancel && <button className="btn btn-ghost btn-sm" onClick={() => act.mutate({ id: r.id, path: 'cancel', msg: 'Swap request cancelled' })}>Cancel</button>}
@@ -190,15 +299,47 @@ function Swaps({ self }: { self: boolean }) {
       ),
     },
   ];
+  const rows = q.data;
+  const needsYou = rows.filter((r) => r.can.respond || r.can.decide).length;
+  const waiting = rows.filter((r) => r.status === 'PENDING_PEER' || r.status === 'PENDING_MANAGER').length;
+  const approved = rows.filter((r) => r.status === 'APPROVED').length;
   return (
     <>
-      {self && (
-        <div className="row-between" style={{ gap: 10 }}>
-          <span className="faint" style={{ fontSize: 13 }}>Swap your shift with a colleague for one day. They agree first, then your manager approves.</span>
-          <button className="btn btn-primary" onClick={() => setAsk(true)}>Ask to swap</button>
-        </div>
-      )}
-      <DataTable columns={cols} rows={q.data} rowKey={(r) => r.id} mobileCards empty="No shift swaps." />
+      <StatTiles
+        items={[
+          { label: 'Needs you', value: needsYou, icon: 'alert', tone: needsYou ? 'amber' : 'green', sub: needsYou ? 'to agree or approve' : 'nothing to do' },
+          { label: 'In progress', value: waiting, icon: 'hourglass', tone: 'violet', sub: 'waiting for a colleague or manager' },
+          { label: 'Approved', value: approved, icon: 'calendarCheck', tone: 'blue', sub: 'shifts updated' },
+        ]}
+      />
+      <section className="pcard">
+        <SectionHead
+          icon="refresh"
+          title="Shift swaps"
+          count={rows.length}
+          end={
+            self && (
+              <button className="btn btn-primary" onClick={() => setAsk(true)}>
+                <Icon name="plus" size={15} />
+                Ask to swap
+              </button>
+            )
+          }
+        />
+        {self && (
+          <div className="wk-hint">
+            <Icon name="users" size={15} />
+            <span>Swap your shift with a colleague for one day. They agree first, then your manager approves.</span>
+          </div>
+        )}
+        {rows.length === 0 ? (
+          <Empty icon="calendar" title="No shift swaps." sub={self ? 'Need a different shift for a day? Ask a colleague to swap with you.' : undefined} />
+        ) : (
+          <div className="ptable wk-ptable">
+            <DataTable columns={cols} rows={rows} rowKey={(r) => r.id} mobileCards empty="No shift swaps." />
+          </div>
+        )}
+      </section>
       {ask && <SwapModal onClose={() => setAsk(false)} />}
     </>
   );
@@ -233,39 +374,109 @@ function WorkingTime() {
   if (q.error || !q.data) return <ErrorBlock error={q.error} retry={() => void q.refetch()} />;
   const d = q.data;
   const cols: Column<WorkingTimeDto['rows'][number]>[] = [
-    { key: 'who', header: 'Employee', render: (r) => r.employeeName },
-    { key: 'avg', header: `Avg / week (${d.settings.referenceWeeks} wk)`, num: true, render: (r) => `${r.averageWeeklyHours} h` },
-    { key: 'opt', header: 'Opt-out', render: (r) => (r.optedOut ? <Tag tone="outline">Signed</Tag> : <span className="faint">—</span>) },
+    { key: 'who', header: 'Employee', render: (r) => <Person name={r.employeeName} /> },
+    { key: 'avg', header: `Avg / week (${d.settings.referenceWeeks} wk)`, num: true, render: (r) => <b className="tnum">{r.averageWeeklyHours} h</b> },
+    { key: 'opt', header: 'Opt-out', render: (r) => (r.optedOut ? <HealthPill kind="done">Signed</HealthPill> : <span className="faint">—</span>) },
     { key: 'rest', header: 'Short rests', num: true, render: (r) => r.shortRests || '—' },
     { key: 'run', header: 'Longest run', num: true, render: (r) => `${r.longestRun} d` },
-    { key: 'sev', header: '', render: (r) => (r.severity === 'ok' ? <span className="faint">OK</span> : <div><Tag tone={r.severity === 'overdue' ? 'danger' : 'accent'}>{r.severity === 'overdue' ? 'Over limit' : 'Check'}</Tag><div className="faint" style={{ fontSize: 11.5 }}>{r.notes.join(' · ')}</div></div>) },
+    {
+      key: 'sev',
+      header: '',
+      render: (r) =>
+        r.severity === 'ok' ? (
+          <HealthPill kind="good">OK</HealthPill>
+        ) : (
+          <div className="wf-status">
+            <HealthPill kind={r.severity === 'overdue' ? 'bad' : 'warn'}>{r.severity === 'overdue' ? 'Over limit' : 'Check'}</HealthPill>
+            <span className="wf-cell-sub">{r.notes.join(' · ')}</span>
+          </div>
+        ),
+    },
   ];
+  const over = d.rows.filter((r) => r.severity === 'overdue').length;
+  const check = d.rows.filter((r) => r.severity === 'due').length;
+  const activeOptOuts = d.optOuts.filter((o) => !o.withdrawnOn).length;
   return (
     <>
-      <div className="row-between" style={{ gap: 10, flexWrap: 'wrap' }}>
-        <div className="faint" style={{ fontSize: 12.5, maxWidth: 680 }}>
-          {d.settings.enabled ? `Average weekly hours from attendance, ${formatDate(d.periodFrom)} – ${formatDate(d.periodTo)}. Days without attendance count as 0 h, so treat this as an estimate. Rest checks cover the last 30 days.` : 'Working-time monitoring is off. Turn it on in Settings.'} This is information for HR to act on with the employee; nothing happens automatically.
-        </div>
-        <div className="row" style={{ gap: 8 }}>
-          <button className="btn btn-secondary btn-sm" onClick={() => setSettings(true)}>Settings</button>
-          <button className="btn btn-secondary btn-sm" onClick={() => setOptOut(true)}>Record opt-out</button>
-        </div>
-      </div>
-      {d.settings.enabled && <DataTable columns={cols} rows={d.rows} rowKey={(r) => r.employeeId} mobileCards empty="No attendance in this period." />}
-      <Card kicker="Written agreements" title="Weekly limit opt-outs">
-        {d.optOuts.length === 0 ? (
-          <div className="faint" style={{ fontSize: 13 }}>No opt-outs on file.</div>
+      {d.settings.enabled && (
+        <StatTiles
+          items={[
+            { label: 'Employees', value: d.rows.length, icon: 'users', tone: 'blue', sub: `${formatDate(d.periodFrom)} – ${formatDate(d.periodTo)}` },
+            { label: 'Over limit', value: over, icon: 'alert', tone: over ? 'amber' : 'green', sub: `above ${d.settings.weeklyLimitHours} h a week on average` },
+            { label: 'To check', value: check, icon: 'activity', tone: 'violet', sub: 'close to a limit or short rests' },
+            { label: 'Opt-outs on file', value: activeOptOuts, icon: 'fileText', tone: 'slate', sub: 'signed and not withdrawn' },
+          ]}
+        />
+      )}
+      <section className="pcard">
+        <SectionHead
+          icon="activity"
+          title="Weekly hours"
+          count={d.settings.enabled ? d.rows.length : undefined}
+          end={
+            <span className="wf-head-actions">
+              <button className="btn btn-secondary btn-sm" onClick={() => setSettings(true)}>
+                <Icon name="settings" size={14} />
+                Settings
+              </button>
+              <button className="btn btn-secondary btn-sm" onClick={() => setOptOut(true)}>
+                <Icon name="plus" size={14} />
+                Record opt-out
+              </button>
+            </span>
+          }
+        />
+        {d.settings.enabled ? (
+          <div className="wk-hint">
+            <Icon name="calendar" size={15} />
+            <span>Average weekly hours from attendance, {formatDate(d.periodFrom)} – {formatDate(d.periodTo)}. Days without attendance count as 0 h, so treat this as an estimate. Rest checks cover the last 30 days. This is information for HR to act on with the employee; nothing happens automatically.</span>
+          </div>
         ) : (
-          <div className="stack" style={{ gap: 6 }}>
+          <div className="wk-banner is-warn" role="status">
+            <Icon name="alert" size={17} />
+            <span>Working-time monitoring is off. Turn it on in Settings. This is information for HR to act on with the employee; nothing happens automatically.</span>
+          </div>
+        )}
+        {d.settings.enabled &&
+          (d.rows.length === 0 ? (
+            <Empty icon="clock" title="No attendance in this period." sub="Weekly averages appear once attendance is recorded." />
+          ) : (
+            <div className="ptable wk-ptable">
+              <DataTable columns={cols} rows={d.rows} rowKey={(r) => r.employeeId} mobileCards empty="No attendance in this period." />
+            </div>
+          ))}
+      </section>
+      <section className="pcard">
+        <SectionHead icon="fileText" title="Weekly limit opt-outs" count={d.optOuts.length} />
+        <div className="wf-sec-sub">Written agreements</div>
+        {d.optOuts.length === 0 ? (
+          <Empty icon="fileText" title="No opt-outs on file." sub="Record one only with the worker's signed, voluntary written agreement." />
+        ) : (
+          <div className="wf-list">
             {d.optOuts.map((o) => (
-              <div key={o.id} className="row-between" style={{ gap: 8 }}>
-                <span>{o.employeeName} · signed {formatDate(o.signedOn)}{o.withdrawnOn ? ` · withdrawn ${formatDate(o.withdrawnOn)}` : ''}{o.note ? ` · ${o.note}` : ''}</span>
-                {!o.withdrawnOn && <button className="btn btn-ghost btn-sm" onClick={() => withdraw.mutate(o.id)}>Withdraw</button>}
+              <div key={o.id} className="wf-row">
+                <div className="wf-row-main">
+                  <Person name={o.employeeName} sub={`signed ${formatDate(o.signedOn)}`} />
+                </div>
+                <div className="wf-row-end">
+                  <HealthPill kind={o.withdrawnOn ? 'idle' : 'good'}>{o.withdrawnOn ? `Withdrawn ${formatDate(o.withdrawnOn)}` : 'Active'}</HealthPill>
+                  {!o.withdrawnOn && (
+                    <button className="btn btn-ghost btn-sm wk-danger-ghost" onClick={() => withdraw.mutate(o.id)}>
+                      Withdraw
+                    </button>
+                  )}
+                </div>
+                {o.note && (
+                  <div className="wf-row-meta">
+                    <Icon name="pen" size={13} />
+                    {o.note}
+                  </div>
+                )}
               </div>
             ))}
           </div>
         )}
-      </Card>
+      </section>
       {settings && <WtSettingsModal s={d.settings} onClose={() => setSettings(false)} />}
       {optOut && <OptOutModal onClose={() => setOptOut(false)} />}
     </>

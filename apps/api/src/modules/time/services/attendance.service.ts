@@ -16,7 +16,7 @@ import type {
   TimelineSegment,
   TimeDayStatus,
 } from '@lexisora/shared';
-import { DAY_STATUS_LABEL } from '@lexisora/shared';
+import { DAY_STATUS_LABEL, isPunchExemptRole, PUNCH_EXEMPT_ROLE_KEYS } from '@lexisora/shared';
 import { PrismaService } from '../../../core/prisma/prisma.service';
 import { AuditService } from '../../../core/audit/audit.service';
 import { EventsService } from '../../../core/registry/events.service';
@@ -380,6 +380,13 @@ export class AttendanceService {
     return `Late mark ${marks} this month · ${rule} ${from2}, settled when payroll runs.`;
   }
 
+  /** Admin / CEO don't punch in (isPunchExemptRole): no reminders, never late or absent. */
+  async isPunchExempt(userId: string | null | undefined): Promise<boolean> {
+    if (!userId) return false;
+    const u = await this.prisma.user.findFirst({ where: { id: userId }, select: { role: { select: { key: true } } } });
+    return isPunchExemptRole(u?.role?.key);
+  }
+
   /** Holidays follow the employee's work location (as in timesheets, leave and payroll). */
   private holidayLocation(emp: EmployeeLite, r: { location: { id: string } | null }): string | null {
     return emp.workLocationId ?? r.location?.id ?? null;
@@ -435,7 +442,7 @@ export class AttendanceService {
     const day = await this.recomputeDay(open.employeeId, date);
     if (open.source !== 'DESKTOP') {
       const userId = await this.org.userIdOf(open.employeeId);
-      if (userId) {
+      if (userId && !(await this.isPunchExempt(userId))) {
         await this.notifications.notify({ userIds: [userId], type: 'attendance.missedPunch', title: `Missed punch on ${dayLabel(date)}`, body: 'You did not punch out. Request a correction before the period is locked.', link: '/attendance', email: true });
       }
     }
@@ -455,12 +462,13 @@ export class AttendanceService {
 
     const sessions = await this.prisma.workSession.findMany({ where: { employeeId, attendanceDate: dateOf(key) }, orderBy: { startedAt: 'asc' } });
     const r = await this.resolve(emp, key, { biometricToday: sessions.some((s) => s.source === 'BIOMETRIC') });
-    const [holidays, leaveRows, tracker, excuse, idleSpans] = await Promise.all([
+    const [holidays, leaveRows, tracker, excuse, idleSpans, punchExempt] = await Promise.all([
       this.policies.holidaysBetween(key, key),
       this.cross.leaveDays([employeeId], key, key),
       this.cross.daySummary(employeeId, key),
       this.prisma.attendanceRegularization.findFirst({ where: { employeeId, date: dateOf(key), type: 'LATE_EXCUSE', status: 'APPROVED' }, select: { id: true } }),
       this.prisma.attendanceIdleSpan.findMany({ where: { employeeId, attendanceDate: dateOf(key) }, select: { startedAt: true, endedAt: true, reason: true } }),
+      this.isPunchExempt(emp.userId),
     ]);
     // Web idle by the reason picked on return: Meeting = work, Break = break, anything else = idle.
     const spanMin = (reason: (r: string) => boolean) =>
@@ -481,8 +489,9 @@ export class AttendanceService {
       webIdle,
       untrackedBreakMinutes,
       lateExcused: !!excuse,
-      lateOrdinal: limited && sessions.length ? await this.lateOrdinal(employeeId, key) : 0,
+      lateOrdinal: limited && sessions.length && !punchExempt ? await this.lateOrdinal(employeeId, key) : 0,
       policy: r.policy,
+      punchExempt,
     });
     const overridden = !!existing?.overriddenByName;
     const data = {
@@ -1370,7 +1379,11 @@ export class AttendanceService {
    */
   async punchInReminders(now = new Date()): Promise<number> {
     const today = istKeyOf(now);
-    const emps = (await this.prisma.employee.findMany({ where: { status: { in: ACTIVE_STATUSES as any }, userId: { not: null } }, select: EMP_SELECT })) as EmployeeLite[];
+    // Admin / CEO don't punch in: never reminded.
+    const emps = (await this.prisma.employee.findMany({
+      where: { status: { in: ACTIVE_STATUSES as any }, userId: { not: null }, user: { role: { key: { notIn: [...PUNCH_EXEMPT_ROLE_KEYS] } } } },
+      select: EMP_SELECT,
+    })) as EmployeeLite[];
     if (!emps.length) return 0;
     const [sessions, leaves, holidays, sent] = await Promise.all([
       this.prisma.workSession.findMany({ where: { attendanceDate: dateOf(today) }, select: { employeeId: true } }),

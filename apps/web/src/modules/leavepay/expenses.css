@@ -1,0 +1,52 @@
+/* Expenses page (premium): layer on top of components/premium.css. Prefix ex-. */
+
+/* Claim cell: receipt tile + title + meta */
+.ex-claim { display: flex; align-items: center; gap: 11px; min-width: 200px; }
+.ex-claim-ic { width: 34px; height: 34px; flex: none; border-radius: 10px; display: grid; place-items: center; color: var(--color-accent-700); background: var(--color-accent-100); border: 1px solid var(--color-accent-200); }
+.ex-claim-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
+.ex-claim-title { font-weight: 600; font-size: 14px; color: var(--color-text); overflow-wrap: anywhere; }
+.ex-claim-meta { font-size: 12px; color: var(--color-neutral-600); }
+.ex-amount { font-family: var(--font-heading); font-weight: 700; font-size: 15px; font-feature-settings: 'tnum'; white-space: nowrap; }
+.ex-date { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.ex-date > .icon { color: var(--color-accent-500); }
+.ex-status { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
+.ex-status-extra { font-size: 11.5px; color: var(--color-neutral-600); }
+.ex-receipt { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; white-space: nowrap; }
+
+/* Toolbar: status filter chips + month + total */
+.ex-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.ex-filters { display: flex; flex-wrap: wrap; gap: 6px; }
+.ex-chip {
+  display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 12.5px; font-weight: 600; padding: 6px 12px; border-radius: 999px; cursor: pointer;
+  border: 1px solid var(--color-neutral-200); background: var(--color-bg); color: var(--color-neutral-700); transition: border-color .15s ease, background-color .15s ease, color .15s ease;
+}
+.ex-chip:hover { border-color: var(--color-accent-300); color: var(--color-accent-700); }
+.ex-chip:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.ex-chip[aria-pressed='true'] { background: var(--color-accent-100); border-color: var(--color-accent-300); color: var(--color-accent-800); }
+.ex-chip-n { min-width: 20px; height: 19px; padding: 0 6px; border-radius: 999px; display: inline-grid; place-items: center; font-size: 11px; font-weight: 700; font-feature-settings: 'tnum'; background: var(--color-neutral-100); color: var(--color-neutral-700); }
+.ex-chip[aria-pressed='true'] .ex-chip-n { background: var(--color-bg); color: var(--color-accent-800); }
+.ex-tools-end { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ex-month { width: auto; min-height: 38px; border-radius: 10px; }
+.ex-total { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--color-neutral-700); padding: 6px 12px; border-radius: 999px; background: var(--color-neutral-100); border: 1px solid var(--color-neutral-200); white-space: nowrap; }
+.ex-total b { font-family: var(--font-heading); color: var(--color-text); font-feature-settings: 'tnum'; }
+.ex-total > .icon { color: var(--color-accent-600); }
+
+/* Empty state */
+.ex-empty { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 6px; padding: 26px 12px; }
+.ex-empty-ic { width: 52px; height: 52px; border-radius: 16px; display: grid; place-items: center; margin-bottom: 6px; color: var(--color-accent-600); background: radial-gradient(circle at 30% 25%, #fff, var(--color-accent-100)); border: 1px solid var(--color-accent-200); }
+.ex-empty.is-good .ex-empty-ic { color: #16a34a; background: radial-gradient(circle at 30% 25%, #fff, #dcfce7); border-color: #bbf7d0; }
+.ex-empty-title { font-family: var(--font-heading); font-weight: 700; font-size: 17px; color: var(--color-text); }
+.ex-empty-sub { font-size: 13px; color: var(--color-neutral-600); max-width: 46ch; }
+
+/* Policy dialog */
+.ex-policy-table .table td { vertical-align: middle; }
+
+@media (max-width: 600px) {
+  .ex-toolbar, .ex-tools-end { align-items: stretch; }
+  .ex-tools-end { width: 100%; }
+  .ex-month { flex: 1; min-width: 0; }
+  .ex-claim { min-width: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ex-chip { transition: none; }
+}
