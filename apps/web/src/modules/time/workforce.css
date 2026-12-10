@@ -1,0 +1,50 @@
+/* Overtime & shift swaps (/workforce): premium layer on top of the shared kit
+   (components/premium.css: hero, stat tiles, section heads, pills, avatars). Prefix: wf-. */
+
+.wf-page .pcard-h { flex-wrap: wrap; row-gap: 8px; }
+.wf-sec-sub { margin: -8px 0 0 42px; font-size: 12.5px; color: var(--color-neutral-600); }
+.wf-head-actions { display: inline-flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+
+/* Status filter (Overtime to approve) */
+.wf-seg { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 4px; border-radius: 999px; background: var(--color-neutral-100); border: 1px solid var(--color-neutral-200); max-width: 100%; }
+.wf-seg button { font: inherit; font-size: 13px; font-weight: 600; padding: 6px 14px; border-radius: 999px; border: 0; cursor: pointer; background: transparent; color: var(--color-neutral-700); transition: background-color .15s ease, color .15s ease, box-shadow .15s ease; }
+.wf-seg button:hover { color: var(--color-accent-700); }
+.wf-seg button[aria-pressed='true'] { background: var(--color-bg); color: var(--color-accent-700); box-shadow: 0 1px 2px rgba(15, 23, 42, .08), 0 4px 10px -6px color-mix(in srgb, var(--color-accent-700) 40%, transparent); }
+.wf-seg button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
+
+/* Table cells */
+.wf-day { display: flex; flex-direction: column; line-height: 1.3; white-space: nowrap; }
+.wf-day b { font-weight: 600; }
+.wf-cell-sub { font-size: 11.5px; color: var(--color-neutral-600); margin-top: 3px; }
+.wf-status { display: flex; flex-direction: column; align-items: flex-start; }
+.wf-ot { font-family: var(--font-heading); font-weight: 700; color: var(--color-accent-700); }
+.wf-swap { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.wf-swap-arrow { display: inline-grid; place-items: center; color: var(--color-neutral-400); }
+.wf-acts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+
+/* Opt-outs list */
+.wf-list { display: flex; flex-direction: column; gap: 8px; }
+.wf-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 11px 12px; border-radius: 12px; border: 1px solid var(--color-neutral-200); background: color-mix(in srgb, var(--color-accent) 3%, var(--color-bg)); }
+.wf-row-main { flex: 1; min-width: 200px; }
+.wf-row-meta { width: 100%; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12.5px; color: var(--color-neutral-600); }
+.wf-row-end { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+
+/* Empty states */
+.wf-empty { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 6px; padding: 22px 12px; }
+.wf-empty-ic { width: 52px; height: 52px; border-radius: 16px; display: grid; place-items: center; margin-bottom: 6px; color: var(--color-accent-600); background: radial-gradient(circle at 30% 25%, #fff, var(--color-accent-100)); border: 1px solid var(--color-accent-200); }
+.wf-empty.is-good .wf-empty-ic { color: #16a34a; background: radial-gradient(circle at 30% 25%, #fff, #dcfce7); border-color: #bbf7d0; }
+.wf-empty-title { font-family: var(--font-heading); font-weight: 700; font-size: 17px; color: var(--color-text); }
+.wf-empty-sub { font-size: 13px; color: var(--color-neutral-600); max-width: 46ch; }
+
+@media (max-width: 600px) {
+  .wf-sec-sub { margin-left: 0; }
+  .wf-head-actions { width: 100%; justify-content: flex-start; }
+  .wf-seg { width: 100%; }
+  .wf-seg button { flex: 1 1 auto; }
+  .wf-row-main { min-width: 0; flex-basis: 100%; }
+  .wf-row-end { margin-left: 0; }
+  .wf-acts { justify-content: flex-start; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wf-seg button { transition: none; }
+}

@@ -74,6 +74,8 @@ export type TrackerPolicyResponse = TrackerPolicy & {
   breakAllowanceMin: number;
   /** Non-null in MONITOR_ONLY mode: copy to show instead of the Punch in button. */
   modeMessage: string | null;
+  /** Admin / CEO: never asked to punch in ("Start your day?" is not shown). */
+  punchExempt?: boolean;
   /** ISO; changes whenever HR saves the policy (compare to detect a push). */
   updatedAt: string;
   serverTime: string;

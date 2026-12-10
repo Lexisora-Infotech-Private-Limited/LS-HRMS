@@ -981,6 +981,8 @@ export class TrackerController {
   /** Show the start pop-up (opening the window) when the rules allow it. Returns true when shown. */
   private offerStart(reason: 'BOOT' | 'WAKE'): boolean {
     if (!this.creds || this.view !== 'home' || this.shuttingDown || this.startPrompt.open) return false;
+    // Admin / CEO don't punch in: never asked to.
+    if (this.cache.policy?.punchExempt) return false;
     const now = this.now();
     const day = this.dayView(now);
     const show = vm.shouldOfferStart({

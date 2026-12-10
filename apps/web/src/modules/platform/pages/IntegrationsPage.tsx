@@ -23,7 +23,10 @@ import { del, get, patch, post } from '@/lib/api';
 import { useAction } from '@/lib/query';
 import { useToast } from '@/lib/toast';
 import { FormModal } from '@/components/form';
-import { Card, ConfirmDialog, ErrorBlock, Kpis, Loading, Modal, PageHeader, Tabs, Tag, type Tone } from '@/components/ui';
+import { ConfirmDialog, ErrorBlock, Loading, Modal } from '@/components/ui';
+import { Icon, type IconName } from '@/components/icons';
+import { HealthPill, PillTabs, SectionHead, StatTiles, WorkHero, type Health } from '@/components/premium';
+import '../integrations.css';
 
 const keys = {
   overview: ['integrations', 'overview'] as const,
@@ -43,7 +46,29 @@ const api = {
 };
 const ALL = [keys.overview, keys.log, keys.hooks];
 
-const STATE_TONE: Record<IntegrationState, Tone> = { connected: 'accent', attention: 'danger', not_connected: 'outline', not_available: 'neutral' };
+const STATE_PILL: Record<IntegrationState, Health> = { connected: 'good', attention: 'warn', not_connected: 'idle', not_available: 'idle' };
+const CATEGORY_ICON: Record<IntegrationStatus['category'], IconName> = {
+  Communication: 'chat',
+  'Time & devices': 'clock',
+  Work: 'briefcase',
+  'Finance & payroll': 'wallet',
+  Government: 'shield',
+  AI: 'sparkle',
+};
+const INTEGRATION_ICON: Record<string, IconName> = {
+  email: 'send',
+  webhooks: 'link',
+  video: 'video',
+  jobs: 'server',
+  ai: 'sparkle',
+  hmrc: 'shield',
+  'statutory-in': 'shield',
+  biometric: 'idCard',
+  tracker: 'monitor',
+  gitlab: 'gitBranch',
+};
+const KIND_ICON: Record<WebhookKind, IconName> = { SLACK: 'hash', TEAMS: 'users', GENERIC: 'code' };
+const integrationIcon = (i: IntegrationStatus): IconName => INTEGRATION_ICON[i.key] ?? CATEGORY_ICON[i.category] ?? 'link';
 
 /**
  * Integration centre: the real state of every outside connection, outgoing Slack / Teams /
@@ -56,24 +81,45 @@ export default function IntegrationsPage() {
   if (q.error || !q.data) return <ErrorBlock error={q.error} retry={() => void q.refetch()} />;
   const d = q.data;
   const count = (s: IntegrationState) => d.integrations.filter((i) => i.state === s).length;
+  const attention = count('attention');
 
   return (
-    <div data-screen-label="Integrations" className="stack" style={{ gap: 18 }}>
-      <PageHeader title="Integrations" sub="What the HRMS is connected to, what it sends out, and anything that failed on the way. Statuses come from real settings and deliveries." />
-      <Kpis
+    <div data-screen-label="Integrations" className="stack ig-page" style={{ gap: 18 }}>
+      <WorkHero
+        icon="link"
+        kicker="Integration centre"
+        title="Integrations"
+        sub={
+          <>
+            What the HRMS is connected to, what it sends out, and anything that failed on the way. Statuses come from real settings and deliveries.
+            <div className="ig-hero-chips">
+              <span className={`ig-hero-chip ${attention || d.openFailures ? 'is-off' : 'is-on'}`}>
+                <span className="ig-live" />
+                {attention || d.openFailures ? `${attention} need${attention === 1 ? 's' : ''} attention · ${d.openFailures} open failure${d.openFailures === 1 ? '' : 's'}` : 'Everything is running'}
+              </span>
+              <span className="ig-hero-chip">
+                <Icon name="link" size={13} />
+                {count('connected')} of {d.integrations.length} connected
+              </span>
+            </div>
+          </>
+        }
+      />
+      <StatTiles
         items={[
-          { label: 'Connected', value: count('connected'), sub: `of ${d.integrations.length} listed` },
-          { label: 'Need attention', value: <span style={{ color: count('attention') ? 'var(--color-danger)' : undefined }}>{count('attention')}</span>, sub: 'see the details below' },
-          { label: 'Open failures', value: <span style={{ color: d.openFailures ? 'var(--color-danger)' : undefined }}>{d.openFailures}</span>, sub: 'last 30 days, not yet retried or dismissed' },
+          { label: 'Connected', icon: 'check', tone: 'green', value: count('connected'), sub: `of ${d.integrations.length} listed` },
+          { label: 'Need attention', icon: 'alert', tone: attention ? 'amber' : 'slate', value: <span className={attention ? 'ig-bad' : undefined}>{attention}</span>, sub: 'see the details below' },
+          { label: 'Open failures', icon: 'xCircle', tone: d.openFailures ? 'amber' : 'slate', value: <span className={d.openFailures ? 'ig-bad' : undefined}>{d.openFailures}</span>, sub: 'last 30 days, not yet retried or dismissed' },
         ]}
       />
-      <Tabs
+      <PillTabs
+        label="Integrations"
         value={tab}
         onChange={setTab}
         tabs={[
-          { value: 'connections', label: 'Connections' },
-          { value: 'webhooks', label: 'Slack, Teams & webhooks' },
-          { value: 'log', label: d.openFailures ? `Failures (${d.openFailures})` : 'Log' },
+          { value: 'connections', label: 'Connections', icon: 'link', count: d.integrations.length },
+          { value: 'webhooks', label: 'Slack, Teams & webhooks', icon: 'send' },
+          { value: 'log', label: d.openFailures ? 'Failures' : 'Log', icon: 'history', count: d.openFailures || null },
         ]}
       />
       {tab === 'connections' && <Connections list={d.integrations} />}
@@ -86,33 +132,48 @@ export default function IntegrationsPage() {
 function Connections({ list }: { list: IntegrationStatus[] }) {
   const groups = [...new Set(list.map((i) => i.category))];
   const now = new Date();
+  if (list.length === 0) {
+    return (
+      <section className="pcard">
+        <Empty icon="link" title="No connections listed" sub="Nothing reports a connection status yet." />
+      </section>
+    );
+  }
   return (
-    <div className="stack" style={{ gap: 14 }}>
-      {groups.map((g) => (
-        <Card key={g} kicker={g}>
-          <div className="stack" style={{ gap: 12 }}>
-            {list
-              .filter((i) => i.category === g)
-              .map((i) => (
-                <div key={i.key} className="row" style={{ gap: 12, alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap' }}>
-                  <div style={{ flex: '1 1 320px', minWidth: 0 }}>
-                    <div className="row" style={{ gap: 8, alignItems: 'center' }}>
-                      <span style={{ fontWeight: 600 }}>{i.label}</span>
-                      <Tag tone={STATE_TONE[i.state]}>{INTEGRATION_STATE_LABELS[i.state]}</Tag>
+    <div className="stack" style={{ gap: 16 }}>
+      {groups.map((g) => {
+        const items = list.filter((i) => i.category === g);
+        return (
+          <section key={g} className="pcard">
+            <SectionHead icon={CATEGORY_ICON[g] ?? 'link'} title={g} count={items.length} />
+            <div className="ig-list">
+              {items.map((i) => (
+                <div key={i.key} className={`ig-row s-${i.state}`}>
+                  <span className="ig-row-ic" aria-hidden="true"><Icon name={integrationIcon(i)} size={18} /></span>
+                  <div className="ig-row-text">
+                    <div className="ig-row-top">
+                      <span className="ig-row-title">{i.label}</span>
+                      <HealthPill kind={STATE_PILL[i.state]}>{INTEGRATION_STATE_LABELS[i.state]}</HealthPill>
                     </div>
-                    <div className="faint" style={{ fontSize: 13, marginTop: 2 }}>{i.detail}</div>
-                    {i.lastActivityAt && <div className="faint" style={{ fontSize: 12 }}>Last activity {ageLabel(i.lastActivityAt, now)} ago</div>}
+                    <div className="ig-row-sub">{i.detail}</div>
+                    {i.lastActivityAt && (
+                      <div className="ig-row-meta">
+                        <Icon name="history" size={12} />
+                        Last activity {ageLabel(i.lastActivityAt, now)} ago
+                      </div>
+                    )}
                   </div>
                   {i.link && (
-                    <Link className="btn btn-secondary btn-sm" to={i.link}>
-                      Open
+                    <Link className="btn btn-secondary btn-sm ig-row-act" to={i.link}>
+                      Open <Icon name="arrowRight" size={14} />
                     </Link>
                   )}
                 </div>
               ))}
-          </div>
-        </Card>
-      ))}
+            </div>
+          </section>
+        );
+      })}
     </div>
   );
 }
@@ -134,56 +195,69 @@ function Webhooks() {
   const now = new Date();
 
   return (
-    <Card
-      kicker="Outgoing notifications"
-      title="Slack, Teams & webhooks"
-      actions={
-        <button className="btn btn-primary btn-sm" onClick={() => setAdding(true)}>
-          Add webhook
-        </button>
-      }
-    >
-      <div className="faint" style={{ fontSize: 13, marginBottom: 12 }}>
-        Messages are short and private by design: approval alerts never include names or reasons, payroll never includes amounts, and only celebrations (welcome, kudos, employee of the month) name a person.
+    <section className="pcard">
+      <SectionHead
+        icon="send"
+        title="Slack, Teams & webhooks"
+        count={q.data.length || undefined}
+        end={
+          <button className="btn btn-primary btn-sm" onClick={() => setAdding(true)}>
+            <Icon name="plus" size={14} /> Add webhook
+          </button>
+        }
+      />
+      <div className="ig-label">Outgoing notifications</div>
+      <div className="wk-hint">
+        <Icon name="shield" size={15} />
+        <span>Messages are short and private by design: approval alerts never include names or reasons, payroll never includes amounts, and only celebrations (welcome, kudos, employee of the month) name a person.</span>
       </div>
       {q.data.length === 0 ? (
-        <div className="faint" style={{ fontSize: 13 }}>No webhooks yet. Add a Slack incoming webhook or a Teams Workflows webhook to post updates to a channel.</div>
+        <Empty icon="send" title="No webhooks yet" sub="Add a Slack incoming webhook or a Teams Workflows webhook to post updates to a channel." />
       ) : (
-        <div className="stack" style={{ gap: 10 }}>
-          {q.data.map((h) => (
-            <div key={h.id} className="card" style={{ padding: 12 }}>
-              <div className="row" style={{ gap: 8, justifyContent: 'space-between', flexWrap: 'wrap', alignItems: 'flex-start' }}>
-                <div style={{ minWidth: 0, flex: '1 1 300px' }}>
-                  <div className="row" style={{ gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                    <span style={{ fontWeight: 600 }}>{h.name}</span>
-                    <Tag tone="outline">{WEBHOOK_KIND_LABELS[h.kind]}</Tag>
-                    {!h.active ? <Tag tone="neutral">Paused</Tag> : h.failCount ? <Tag tone="danger">Failing ({h.failCount})</Tag> : null}
-                  </div>
-                  <div className="faint" style={{ fontSize: 12 }}>{h.urlHint}</div>
-                  <div style={{ fontSize: 13, marginTop: 4 }}>{h.events.map((e) => WEBHOOK_EVENTS[e].label).join(' · ')}</div>
-                  {h.lastAt && (
-                    <div className="faint" style={{ fontSize: 12, marginTop: 2 }}>
-                      Last send {ageLabel(h.lastAt, now)} ago: {h.lastStatus}
+        <div className="ig-list">
+          {q.data.map((h) => {
+            const pill: { kind: Health; label: string } = !h.active ? { kind: 'idle', label: 'Paused' } : h.failCount ? { kind: 'bad', label: `Failing (${h.failCount})` } : { kind: 'good', label: 'Active' };
+            return (
+              <div key={h.id} className="ig-hook">
+                <div className="ig-hook-main">
+                  <span className={`ig-row-ic k-${h.kind.toLowerCase()}`} aria-hidden="true"><Icon name={KIND_ICON[h.kind]} size={18} /></span>
+                  <div className="ig-row-text">
+                    <div className="ig-row-top">
+                      <span className="ig-row-title">{h.name}</span>
+                      <span className="ig-kind">{WEBHOOK_KIND_LABELS[h.kind]}</span>
+                      <HealthPill kind={pill.kind}>{pill.label}</HealthPill>
                     </div>
-                  )}
+                    <div className="ig-url">{h.urlHint}</div>
+                    <div className="ig-events">
+                      {h.events.map((e) => (
+                        <span key={e} className="ig-event">{WEBHOOK_EVENTS[e].label}</span>
+                      ))}
+                    </div>
+                    {h.lastAt && (
+                      <div className="ig-row-meta">
+                        <Icon name="history" size={12} />
+                        Last send {ageLabel(h.lastAt, now)} ago: {h.lastStatus}
+                      </div>
+                    )}
+                  </div>
                 </div>
-                <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                <div className="ig-hook-acts">
                   <button className="btn btn-secondary btn-sm" disabled={test.isPending} onClick={() => test.mutate(h.id)}>
-                    Send test
+                    <Icon name="send" size={13} /> Send test
                   </button>
                   <button className="btn btn-secondary btn-sm" onClick={() => update.mutate({ id: h.id, b: { active: !h.active } })}>
-                    {h.active ? 'Pause' : 'Turn on'}
+                    <Icon name={h.active ? 'pause' : 'play'} size={13} /> {h.active ? 'Pause' : 'Turn on'}
                   </button>
                   <button className="btn btn-secondary btn-sm" onClick={() => setEditing(h)}>
-                    Edit
+                    <Icon name="pen" size={13} /> Edit
                   </button>
-                  <button className="btn btn-secondary btn-sm" onClick={() => setRemoving(h)}>
-                    Remove
+                  <button className="btn btn-ghost btn-sm wk-danger-ghost" onClick={() => setRemoving(h)}>
+                    <Icon name="trash" size={13} /> Remove
                   </button>
                 </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
@@ -245,7 +319,7 @@ function Webhooks() {
           </p>
         </Modal>
       )}
-    </Card>
+    </section>
   );
 }
 
@@ -258,60 +332,67 @@ function LogView() {
   const now = new Date();
 
   return (
-    <Card
-      kicker="Failed jobs & deliveries"
-      title="Log"
-      actions={
-        <select className="input" value={status} onChange={(e) => setStatus(e.target.value as typeof status)} aria-label="Show">
-          <option value="open">Open failures</option>
-          <option value="FAILED">All failures</option>
-          <option value="">Everything</option>
-        </select>
-      }
-    >
-      <div className="faint" style={{ fontSize: 13, marginBottom: 10 }}>
-        Retry is offered only where running again is safe (attendance recalculation, timesheets, ID cards, certificates, webhook deliveries). Payroll is re-run from the Payroll screen, where its locks apply.
+    <section className="pcard">
+      <SectionHead
+        icon="history"
+        title="Log"
+        count={q.data?.length || undefined}
+        end={
+          <select className="input wk-inline-select" value={status} onChange={(e) => setStatus(e.target.value as typeof status)} aria-label="Show">
+            <option value="open">Open failures</option>
+            <option value="FAILED">All failures</option>
+            <option value="">Everything</option>
+          </select>
+        }
+      />
+      <div className="ig-label">Failed jobs &amp; deliveries</div>
+      <div className="wk-hint">
+        <Icon name="refresh" size={15} />
+        <span>Retry is offered only where running again is safe (attendance recalculation, timesheets, ID cards, certificates, webhook deliveries). Payroll is re-run from the Payroll screen, where its locks apply.</span>
       </div>
       {q.isLoading ? (
         <Loading />
       ) : q.error || !q.data ? (
         <ErrorBlock error={q.error} retry={() => void q.refetch()} />
       ) : q.data.length === 0 ? (
-        <div className="faint" style={{ fontSize: 13 }}>{status === 'open' ? 'Nothing has failed. All clear.' : 'No entries.'}</div>
+        status === 'open' ? <Empty good icon="check" title="All clear" sub="Nothing has failed." /> : <Empty icon="history" title="No entries" sub="Nothing to show for this filter." />
       ) : (
-        <div style={{ overflowX: 'auto' }}>
-          <table className="table">
+        <div className="ptable">
+          <table className="table ig-log">
             <thead>
               <tr>
                 <th>When</th>
                 <th>What</th>
                 <th>Result</th>
-                <th />
+                <th aria-label="Actions" />
               </tr>
             </thead>
             <tbody>
               {q.data.map((r) => (
                 <tr key={r.id}>
-                  <td style={{ whiteSpace: 'nowrap' }} title={formatDate(r.createdAt)}>{ageLabel(r.createdAt, now)} ago</td>
+                  <td className="ig-when" title={formatDate(r.createdAt)}>{ageLabel(r.createdAt, now)} ago</td>
                   <td>
-                    <div style={{ fontWeight: 600 }}>{r.action}</div>
-                    <div className="faint" style={{ fontSize: 12 }}>
+                    <div className="ig-row-title">{r.action}</div>
+                    <div className="ig-row-meta">
                       {r.integration === 'job' ? 'Background job' : r.integration === 'webhook' ? 'Webhook' : r.integration === 'mail' ? 'Email' : r.integration}
                       {r.attempts > 1 ? ` · ${r.attempts} attempts` : ''}
                     </div>
                   </td>
-                  <td style={{ maxWidth: 420 }}>
-                    <Tag tone={r.status === 'FAILED' ? 'danger' : 'accent'}>{r.status === 'FAILED' ? 'Failed' : 'OK'}</Tag> <span style={{ fontSize: 13 }}>{r.message}</span>
-                    {r.resolvedAt && <div className="faint" style={{ fontSize: 12 }}>{r.resolvedByName ?? 'Resolved'}</div>}
+                  <td className="ig-result">
+                    <div className="ig-result-top">
+                      <HealthPill kind={r.status === 'FAILED' ? 'bad' : 'good'}>{r.status === 'FAILED' ? 'Failed' : 'OK'}</HealthPill>
+                      <span className="ig-result-msg">{r.message}</span>
+                    </div>
+                    {r.resolvedAt && <div className="ig-row-meta">{r.resolvedByName ?? 'Resolved'}</div>}
                   </td>
-                  <td style={{ whiteSpace: 'nowrap', textAlign: 'right' }}>
+                  <td className="ig-acts">
                     {r.retryable && (
                       <button className="btn btn-secondary btn-sm" disabled={retry.isPending} onClick={() => retry.mutate(r.id)}>
-                        Retry
+                        <Icon name="refresh" size={13} /> Retry
                       </button>
-                    )}{' '}
+                    )}
                     {r.status === 'FAILED' && !r.resolvedAt && (
-                      <button className="btn btn-secondary btn-sm" disabled={dismiss.isPending} onClick={() => dismiss.mutate(r.id)}>
+                      <button className="btn btn-ghost btn-sm" disabled={dismiss.isPending} onClick={() => dismiss.mutate(r.id)}>
                         Dismiss
                       </button>
                     )}
@@ -322,6 +403,16 @@ function LogView() {
           </table>
         </div>
       )}
-    </Card>
+    </section>
+  );
+}
+
+function Empty({ icon, title, sub, good }: { icon: IconName; title: string; sub: string; good?: boolean }) {
+  return (
+    <div className={`ig-empty${good ? ' is-good' : ''}`}>
+      <span className="ig-empty-ic" aria-hidden="true"><Icon name={icon} size={24} /></span>
+      <div className="ig-empty-title">{title}</div>
+      <div className="ig-empty-sub">{sub}</div>
+    </div>
   );
 }

@@ -15,6 +15,7 @@ import { GlobalSearch } from '@/modules/platform/GlobalSearch';
 import { PresenceSync, usePresenceSelf } from '@/lib/presence';
 import { AlertToastProvider, alertSoundOn, setAlertSound } from '@/lib/alert-toast';
 import { selfStatus, StatusMenuSection } from '@/components/presence';
+import { SidebarNav } from './SidebarNav';
 
 export function AppShell() {
   const me = useMe();
@@ -103,20 +104,7 @@ export function AppShell() {
             ←
           </button>
         </div>
-        {groups.map((g) => (
-          <nav className="nav-group" key={g.group} aria-label={g.group}>
-            <div className="nav-group-title">{g.group}</div>
-            {g.items.map((it) => (
-              <NavLink key={it.id} to={it.path} onClick={() => setOpen(false)} className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}>
-                <span className="nav-label">
-                  <Icon name={NAV_ICONS[it.id] ?? 'dot'} size={16} />
-                  <span>{it.label}</span>
-                </span>
-                {!!badges[it.id] && <span className="nav-badge tnum">{badges[it.id]}</span>}
-              </NavLink>
-            ))}
-          </nav>
-        ))}
+        <SidebarNav groups={groups} badges={badges} onNavigate={() => setOpen(false)} />
       </aside>
 
       <div className={`shell-col${fullHeight ? ' shell-col-full' : ''}`}>
