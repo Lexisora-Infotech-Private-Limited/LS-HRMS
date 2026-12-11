@@ -347,6 +347,9 @@ export type TrackerTask = {
   todaySeconds?: number;
 };
 
+/** Idle dialog "Internal meeting" picker: GET /tracker/coworkers. */
+export type TrackerCoworker = { id: string; name: string };
+
 export type TrackerTimelineBlock = {
   kind: 'WORK' | 'BREAK' | 'IDLE';
   startAt: string;

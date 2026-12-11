@@ -9,6 +9,7 @@ import {
   type TrackerBatch,
   type TrackerBatchResult,
   type TrackerConfirmResult,
+  type TrackerCoworker,
   type TrackerPerTask,
   type TrackerPunchInput,
   type TrackerPunchResult,
@@ -121,6 +122,17 @@ export class IngestService {
       todaySeconds: perTask.get(t.id) ?? 0,
     });
     return [...live.map((t) => map(t, false)), ...standing.map((t) => map(t, true))];
+  }
+
+  /** Idle dialog "Internal meeting" picker: everyone else in the tenant, active employees only. */
+  async coworkers(employeeId: string): Promise<TrackerCoworker[]> {
+    const rows = await this.prisma.employee.findMany({
+      where: { status: { not: 'EXITED' }, id: { not: employeeId } },
+      orderBy: { fullName: 'asc' },
+      select: { id: true, fullName: true, empCode: true },
+      take: 500,
+    });
+    return rows.map((e) => ({ id: e.id, name: `${e.fullName} · ${e.empCode}` }));
   }
 
   // ── today ───────────────────────────────────────────────────────────────

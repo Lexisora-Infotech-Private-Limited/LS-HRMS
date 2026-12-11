@@ -72,6 +72,8 @@ export const commandSchema = z.discriminatedUnion('type', [
     /** "Mark as idle" with a reason: sent as a claim (resolution WORKING) of type IDLE. */
     claimType: z.enum(['WORKING', 'IDLE']).optional(),
   }),
+  /** Idle dialog "Internal meeting": fetch the coworker list for the picker. */
+  z.object({ type: z.literal('idle.coworkers') }),
   z.object({ type: z.literal('tab'), tab: z.enum(['track', 'summary', 'settings']) }),
   /** "Add to weekly timesheet": checkpoint + force sync + confirm the day. */
   z.object({ type: z.literal('sync.force') }),
@@ -124,6 +126,9 @@ export type SettingsRow = {
   disabled?: boolean;
   hint?: string;
 };
+
+/** Idle dialog "Internal meeting" picker entry (`idle.coworkers` command result). */
+export type CoworkerOption = { id: string; name: string };
 
 export type IdleDialogView = {
   cause: IdleCauseView;

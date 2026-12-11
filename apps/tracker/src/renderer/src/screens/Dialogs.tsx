@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import type { IdleDialogView, ShiftDoneView, ShutdownAskView, StartPromptView, ViewState } from '@tracker-shared/ipc';
+import type { CoworkerOption, IdleDialogView, ShiftDoneView, ShutdownAskView, StartPromptView, ViewState } from '@tracker-shared/ipc';
 import { CONFIRM_CODES, run } from '../bridge';
 
 /** Modal over the window below the title bar (wireframe: inset 34px 0 0 0, neutral-900 45 %). */
@@ -20,36 +20,47 @@ function Overlay({ children, labelledBy, onEscape }: { children: ReactNode; labe
 }
 
 /**
- * Idle dialog (spec T3 §1). Idle time stays out of the worked total until one of the three
- * choices is made:
- *   I was working → IDLE_WORK (claim, pending Project Lead review, optional ≤ 140-char note)
- *   Count it as a break → BREAK
- *   Mark as idle & resume → IDLE (deducted)
- */
-/**
- * "You were idle": three answers. Both claims ("I was working" and "Mark as idle" with a reason) go to
- * the Project Lead / RM; approved → the time counts as work, rejected or pending → deducted as idle.
- * With idle claims turned off by HR, "Mark as idle" simply deducts the time (no reason asked).
+ * "You were idle": five answers while claims are allowed —
+ *   Client meeting      → IDLE_WORK claim, note "Client meeting"
+ *   Internal meeting     → pick a coworker → IDLE_WORK claim, note "Internal meeting with <name>"
+ *   Tea break / Lunch break → BREAK
+ *   Others               → type a reason → IDLE_WORK claim with that note
+ * All claims go to the Project Lead / RM for review; approved time counts as work.
+ * With idle claims turned off by HR, only the two break buttons and a plain "Mark as idle & resume"
+ * (deducted, no review) are offered.
  */
 export function IdleDialog({ idle }: { idle: IdleDialogView }) {
-  const [claiming, setClaiming] = useState<null | 'WORKING' | 'IDLE'>(null);
+  const [step, setStep] = useState<'main' | 'internal' | 'other'>('main');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
+  const [coworkers, setCoworkers] = useState<CoworkerOption[] | null>(null);
+  const [coworkersError, setCoworkersError] = useState<string | null>(null);
+  const [q, setQ] = useState('');
 
-  const resolve = async (resolution: 'WORKING' | 'BREAK' | 'IDLE', withNote?: string, claimType?: 'WORKING' | 'IDLE') => {
+  const resolve = async (resolution: 'WORKING' | 'BREAK' | 'IDLE', withNote?: string) => {
     setBusy(true);
-    await run({ type: 'idle.resolve', resolution, ...(withNote ? { note: withNote } : {}), ...(claimType ? { claimType } : {}) });
+    await run({ type: 'idle.resolve', resolution, ...(withNote ? { note: withNote.slice(0, 140) } : {}) });
     setBusy(false);
   };
-  const idleReason = claiming === 'IDLE';
-  const canSend = !busy && (!idleReason || note.trim().length > 0);
-  const send = () => {
-    if (canSend) void resolve('WORKING', note.trim(), claiming ?? 'WORKING');
+
+  const openInternal = () => {
+    setStep('internal');
+    setQ('');
+    if (!coworkers && !busy) {
+      setCoworkersError(null);
+      void run<CoworkerOption[]>({ type: 'idle.coworkers' }).then((r) => {
+        if (r.ok) setCoworkers(r.data ?? []);
+        else setCoworkersError(r.error);
+      });
+    }
   };
-  const open = (kind: 'WORKING' | 'IDLE') => {
-    setNote('');
-    setClaiming(kind);
+
+  const canSendOther = !busy && note.trim().length > 0;
+  const sendOther = () => {
+    if (canSendOther) void resolve('WORKING', note.trim());
   };
+
+  const shown = (coworkers ?? []).filter((c) => c.name.toLowerCase().includes(q.toLowerCase()));
 
   return (
     <Overlay labelledBy="tw-idle-title">
@@ -57,49 +68,105 @@ export function IdleDialog({ idle }: { idle: IdleDialogView }) {
         {idle.title}
       </div>
       <div className="dialog-body">{idle.body}</div>
-      {claiming ? (
+      {step === 'other' ? (
         <div className="tw-stack">
           <div className="field">
-            <label htmlFor="tw-idle-note">{idleReason ? 'Why were you idle? (required)' : 'What kept you away from the keyboard? (optional)'}</label>
+            <label htmlFor="tw-idle-note">Reason (required)</label>
             <input
               id="tw-idle-note"
               className="input"
               maxLength={140}
               value={note}
               autoFocus
-              placeholder={idleReason ? 'e.g. Power cut · system restart · waiting for a task' : 'e.g. Client call about AT-101'}
+              placeholder="e.g. Waiting for a task · system update"
               onChange={(e) => setNote(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') send();
+                if (e.key === 'Enter') sendOther();
               }}
             />
             <div className="field-hint tw-row-between">
-              <span>{idleReason ? 'Your TL reviews it · approved time counts as work.' : 'Your Project Lead reviews claimed time.'}</span>
+              <span>Your Project Lead reviews claimed time.</span>
               <span className="tw-tnum">{note.length}/140</span>
             </div>
           </div>
           <div className="tw-grid-2">
-            <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setClaiming(null)}>
+            <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setStep('main')}>
               Back
             </button>
-            <button type="button" className="btn btn-primary" disabled={!canSend} onClick={send}>
+            <button type="button" className="btn btn-primary" disabled={!canSendOther} onClick={sendOther}>
               Send for review
             </button>
           </div>
         </div>
+      ) : step === 'internal' ? (
+        <div className="tw-stack">
+          <input className="input" autoFocus placeholder="Search coworkers…" value={q} onChange={(e) => setQ(e.target.value)} />
+          <div className="tw-idle-coworkers">
+            {coworkersError ? (
+              <div className="field-hint">{coworkersError}</div>
+            ) : !coworkers ? (
+              <div className="field-hint">Loading…</div>
+            ) : !shown.length ? (
+              <div className="field-hint">No matches</div>
+            ) : (
+              shown.slice(0, 50).map((c) => (
+                <button
+                  type="button"
+                  key={c.id}
+                  className="btn btn-secondary"
+                  disabled={busy}
+                  onClick={() => void resolve('WORKING', `Internal meeting with ${c.name}`)}
+                >
+                  {c.name}
+                </button>
+              ))
+            )}
+          </div>
+          <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setStep('main')}>
+            Back
+          </button>
+        </div>
       ) : (
         <div className="tw-stack">
-          {idle.claimsAllowed && (
-            <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => open('WORKING')}>
-              I was working (meeting / call)
-            </button>
+          {idle.claimsAllowed ? (
+            <>
+              <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => void resolve('WORKING', 'Client meeting')}>
+                Client meeting
+              </button>
+              <button type="button" className="btn btn-secondary" disabled={busy} onClick={openInternal}>
+                Internal meeting
+              </button>
+              <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => void resolve('BREAK')}>
+                Tea break
+              </button>
+              <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => void resolve('BREAK')}>
+                Lunch break
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={busy}
+                onClick={() => {
+                  setNote('');
+                  setStep('other');
+                }}
+              >
+                Others
+              </button>
+            </>
+          ) : (
+            <>
+              <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => void resolve('BREAK')}>
+                Tea break
+              </button>
+              <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => void resolve('BREAK')}>
+                Lunch break
+              </button>
+              <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void resolve('IDLE')}>
+                Mark as idle &amp; resume
+              </button>
+            </>
           )}
-          <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => void resolve('BREAK')}>
-            Count it as a break
-          </button>
-          <button type="button" className="btn btn-primary" disabled={busy} onClick={() => (idle.claimsAllowed ? open('IDLE') : void resolve('IDLE'))}>
-            Mark as idle &amp; resume
-          </button>
         </div>
       )}
     </Overlay>
