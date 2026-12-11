@@ -225,7 +225,7 @@ export const postCommentSchema = z.object({
   body: z.string().trim().min(1, 'Write a comment').max(2000),
   parentId: z.string().optional().nullable(),
 });
-export const returnPostSchema = z.object({ note: z.string().trim().min(3).max(500) });
+export const returnPostSchema = z.object({ note: z.string().trim().min(3, 'Tell the author what to change').max(500) });
 export type FeedPost = {
   id: string;
   kind: string;
@@ -245,6 +245,8 @@ export type FeedPost = {
   poll: FeedPoll | null;
   /** WELCOME posts: the new joiner. */
   welcome: { employeeId: string; name: string; designation: string | null; department: string | null } | null;
+  /** BIRTHDAY / ANNIVERSARY posts (India): whose day it is; `years` for anniversaries. */
+  celebration?: { employeeId: string; name: string; designation: string | null; department: string | null; photoFileId: string | null; years: number | null } | null;
   commentCount: number;
   certificateId: string | null;
   canModerate: boolean;
@@ -253,20 +255,78 @@ export type FeedPost = {
 export type FeedComment = { id: string; parentId: string | null; body: string; authorName: string; initials: string; createdAt: string; canDelete: boolean; deleted: boolean };
 export type FeedSidebar = {
   /** This month's Employee of the month (null until HR announces it). */
-  eotm: { month: string; name: string; citation: string; certificateId: string | null } | null;
+  eotm: { month: string; name: string; citation: string; certificateId: string | null; photoFileId?: string | null; designation?: string | null } | null;
   /** The most recent earlier award, shown small under "Not announced yet this month". */
   lastEotm: { month: string; name: string } | null;
-  /** Kudos given since Monday 00:00 IST (calendar week). */
+  /**
+   * India: winners before the one in `eotm` (newest first, up to two). India workspaces announce a
+   * month's winner early the next month, so `eotm` is the latest award there, not this month's.
+   */
+  previousEotm?: { month: string; name: string; photoFileId?: string | null }[];
+  /** Kudos given since Monday 00:00 IST (calendar week). Always empty in India (no kudos). */
   kudosThisWeek: { id: string; text: string }[];
 };
-export const FEED_KINDS = ['BLOG', 'MILESTONE', 'UPDATE', 'EOTM', 'KUDOS', 'POLL', 'WELCOME'] as const;
-export const FEED_KIND_LABEL: Record<(typeof FEED_KINDS)[number], string> = { BLOG: 'Blog', MILESTONE: 'Milestone', UPDATE: 'Update', EOTM: 'EOTM', KUDOS: 'Kudos', POLL: 'Poll', WELCOME: 'Welcome' };
+export const FEED_KINDS = ['BLOG', 'MILESTONE', 'UPDATE', 'EOTM', 'KUDOS', 'POLL', 'WELCOME', 'BIRTHDAY', 'ANNIVERSARY'] as const;
+export const FEED_KIND_LABEL: Record<(typeof FEED_KINDS)[number], string> = {
+  BLOG: 'Blog',
+  MILESTONE: 'Milestone',
+  UPDATE: 'Update',
+  EOTM: 'EOTM',
+  KUDOS: 'Kudos',
+  POLL: 'Poll',
+  WELCOME: 'Welcome',
+  BIRTHDAY: 'Birthday',
+  ANNIVERSARY: 'Work anniversary',
+};
 export const feedListQuery = z.object({
   kind: z.enum(FEED_KINDS).optional(),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(50).default(10),
 });
-export type FeedListResponse = { items: FeedPostView[]; total: number; page: number; pageSize: number; canPublish: boolean; drafts: number };
+export type FeedListResponse = {
+  items: FeedPostView[];
+  total: number;
+  page: number;
+  pageSize: number;
+  canPublish: boolean;
+  drafts: number;
+  /** India: employees without `feed.publish` can write posts that HR reviews before they go live. */
+  canContribute?: boolean;
+  /** Publishers: employee posts waiting for review. */
+  pendingReview?: number;
+  /** Contributors: my posts that are in review or were sent back. */
+  myOpen?: number;
+};
+/** Kinds an employee can write (polls, EOTM and system posts stay with HR). */
+export const CONTRIB_KINDS = ['BLOG', 'UPDATE', 'MILESTONE'] as const;
+export const contributionSchema = z.object({
+  title: z.string().trim().min(1, 'Title is required').max(150),
+  kind: z.enum(CONTRIB_KINDS).default('UPDATE'),
+  bodyHtml: z.string().max(100_000).default(''),
+  coverFileId: z.string().optional().nullable(),
+  /** draft = keep it to myself; submit = send to HR for review. */
+  action: z.enum(['draft', 'submit']).default('draft'),
+});
+export type ContributionInput = z.infer<typeof contributionSchema>;
+/** My post's state as the author sees it (RETURNED = sent back by HR with a note). */
+export type MyPostState = 'DRAFT' | 'IN_REVIEW' | 'RETURNED' | 'LIVE' | 'ARCHIVED';
+export type MyFeedPostRow = {
+  id: string;
+  title: string;
+  kind: string;
+  kindLabel: string;
+  state: MyPostState;
+  excerpt: string;
+  reviewNote: string | null;
+  reviewer: string | null;
+  updatedAt: string;
+  submittedAt: string | null;
+  publishedAt: string | null;
+  likeCount: number;
+  commentCount: number;
+};
+/** A post waiting in HR's review queue. */
+export type FeedReviewItem = FeedPostView & { submittedAt: string | null; authorPhotoFileId: string | null; authorDepartment: string | null };
 /** A feed post as rendered on the card (FeedPost + presentation fields). */
 export type FeedPostView = FeedPost & {
   kindLabel: string;
@@ -342,6 +402,9 @@ export type EotmRow = {
   monthLabel: string;
   employeeId: string;
   name: string;
+  /** Winner's profile / ID-card photo (null when none is uploaded). */
+  photoFileId?: string | null;
+  designation?: string | null;
   citation: string;
   announcedBy: string;
   announcedAt: string;
@@ -403,6 +466,10 @@ export type ChatChannelRow = {
   memberCount: number;
   lastMessageAt: string | null;
   dmUserId: string | null;
+  /** DM: the other person's profile photo (null when none is uploaded). */
+  dmPhotoFileId?: string | null;
+  /** What the channel is tied to (COMPANY_GENERAL, COMPANY_ANNOUNCEMENTS, DEPARTMENT, PROJECT) — picks its icon. */
+  linkedType?: string | null;
   /** Audience-managed membership (department / project / company): mute only, cannot leave. */
   managed: boolean;
   canManage: boolean;
@@ -426,6 +493,8 @@ export type ChatMessageRow = {
   senderUserId: string | null;
   who: string;
   init: string;
+  /** Sender's profile photo (null when none is uploaded). */
+  photoFileId?: string | null;
   t: string;
   body: string | null;
   attachments: ChatAttachment[];
@@ -452,7 +521,7 @@ export type ChatChannelsResponse = {
 };
 export type ChatBrowseRow = { id: string; name: string; label: string; topic: string | null; memberCount: number; joined: boolean; kind: string };
 export type ChatMessagesPage = { items: ChatMessageRow[]; hasMore: boolean; lastReadSeq: number; lastSeq: number };
-export type ChatMemberRow = { userId: string; name: string; initials: string; title: string | null; role: string; managed: boolean; online: boolean };
+export type ChatMemberRow = { userId: string; name: string; initials: string; photoFileId?: string | null; title: string | null; role: string; managed: boolean; online: boolean };
 export type ChatSearchHit = { messageId: string; channelId: string; channelLabel: string; seq: number; who: string; t: string; date: string; body: string };
 export const channelReadSchema = z.object({ seq: z.number().int().min(0) });
 export const channelMeSchema = z.object({ muted: z.boolean() });
@@ -779,6 +848,8 @@ export const policyCreateSchema = z.object({
   ackDueDays: z.number().int().min(1).max(90).default(7),
   effectiveFrom: dateStr.optional().nullable(),
   changeSummary: optStr(1000),
+  /** Who must read / acknowledge it (same rules as notices). Empty = everyone. */
+  audiences: z.array(wpAudienceRuleSchema).max(20).default([]),
 });
 export type PolicyCreateInput = z.infer<typeof policyCreateSchema>;
 export const policyVersionSchema = z.object({
@@ -786,7 +857,13 @@ export const policyVersionSchema = z.object({
   effectiveFrom: dateStr.optional().nullable(),
   changeSummary: optStr(1000),
   requiresReack: z.boolean().default(true),
+  /** Omit to keep the current audience; [] = everyone. */
+  audiences: z.array(wpAudienceRuleSchema).max(20).optional(),
 });
+/** Change who a policy applies to without publishing a new version. */
+export const policyAudienceSchema = z.object({ audiences: z.array(wpAudienceRuleSchema).max(20) });
+/** POST /policies/versions/:id/open — the server notes the first open; the ack must wait minReadSeconds from it. */
+export type PolicyOpenResult = { openedAt: string | null; minReadSeconds: number; remainingSeconds: number };
 export const policyAckSchema = z.object({ versionId: z.string().min(1), readSeconds: z.number().int().min(0).max(86_400).default(0) });
 export type PolicyRow = { id: string; title: string; category: string; updated: string; requiresAck: boolean; myState: 'ACKNOWLEDGED' | 'PENDING' | 'NA'; acknowledgedAt: string | null; versionId: string | null; version: number; fileId: string | null; compliance: string | null; isHolidayList: boolean; dueAt: string | null; overdue: boolean; status: string };
 export const WP_POLICY_CATEGORY_LABEL: Record<(typeof WP_POLICY_CATEGORIES)[number], string> = {
@@ -800,9 +877,10 @@ export const WP_POLICY_CATEGORY_LABEL: Record<(typeof WP_POLICY_CATEGORIES)[numb
   OTHER: 'Other',
 };
 export const policyListQuery = z.object({ tab: z.enum(['all', 'pending', 'archived']).default('all') });
-export type PolicyListResponse = { items: PolicyRow[]; counts: { all: number; pending: number; archived: number }; canManage: boolean };
+/** complianceScope: 'all' = HR (whole organisation), 'team' = a manager (their direct + indirect reports), null = no compliance view. */
+export type PolicyListResponse = { items: PolicyRow[]; counts: { all: number; pending: number; archived: number }; canManage: boolean; complianceScope: 'all' | 'team' | null };
 export type PolicyVersionRow = { id: string; version: number; effectiveFrom: string; changeSummary: string | null; fileId: string | null; publishedAt: string | null; publishedBy: string | null; isCurrent: boolean; requiresReack: boolean };
-export type PolicyDetail = PolicyRow & { versions: PolicyVersionRow[]; minReadSeconds: number; ackDueDays: number; changeSummary: string | null; effectiveFrom: string | null };
+export type PolicyDetail = PolicyRow & { versions: PolicyVersionRow[]; minReadSeconds: number; ackDueDays: number; changeSummary: string | null; effectiveFrom: string | null; audiences: WpAudienceRule[]; audienceLabel: string };
 export type PolicyComplianceRow = { id: string; title: string; category: string; version: number; required: number; acknowledged: number; pending: number; overdue: number; pct: number };
 export type PolicyCompliancePerson = { employeeId: string; name: string; initials: string; department: string | null; dueAt: string; acknowledgedAt: string | null; overdue: boolean; lastRemindedAt: string | null };
 export const policyComplianceQuery = z.object({ state: z.enum(['pending', 'done', 'overdue', 'all']).default('pending') });
@@ -820,10 +898,28 @@ export type GameKey = (typeof GAME_KEYS)[number];
 export const gameCompleteSchema = z.object({
   startToken: z.string().min(8),
   solution: z.unknown(),
+  /** Ignored: hints are counted server-side by POST /wellness/:game/hint. Kept for older clients. */
   hintsUsed: z.number().int().min(0).max(2).default(0),
   moves: z.number().int().min(0).max(10_000).optional(),
   revealed: z.boolean().default(false),
 });
+/** Ask the server for one hint. `state` is the board as the player has it now (queens: 0/1/2 cells; sudoku: digits; ladder: words). */
+export const gameHintSchema = z.object({
+  startToken: z.string().min(8),
+  state: z.unknown(),
+  selected: z.tuple([z.number().int().min(0).max(9), z.number().int().min(0).max(9)]).optional(),
+});
+/** One server-computed hint. queens: put a queen at row/col; sudoku: value at row/col; ladder: keep `keep` words then add `word`. */
+export type GameHint =
+  | { game: 'queens'; row: number; col: number; hintsUsed: number }
+  | { game: 'sudoku6'; row: number; col: number; value: number; hintsUsed: number }
+  | { game: 'wordladder'; keep: number; word: string; hintsUsed: number };
+/** The puzzle the player sees: no solution / example path (those stay on the server until the game is finished). */
+export type QueensBoardView = Omit<QueensPuzzle, 'solution'>;
+export type SudokuBoardView = Omit<SudokuPuzzle, 'solution'>;
+export type LadderBoardView = Omit<LadderPuzzle, 'example'>;
+/** The answer, sent only once the game is finished (solved or revealed). */
+export type GameAnswer = { queens?: number[]; sudoku?: number[][]; ladder?: string[] };
 export const GAME_INFO: Record<GameKey, { title: string; kicker: string; sub: string }> = {
   queens: { title: 'Queens', kicker: 'Daily · 3 min', sub: 'Place one queen per row, column and colour region.' },
   sudoku6: { title: 'Mini Sudoku', kicker: 'Daily · 5 min', sub: 'A 6×6 grid.' },
@@ -838,10 +934,14 @@ export type GameStart = {
   startToken: string;
   startedAt: string;
   serverNow: string;
-  queens?: QueensPuzzle;
-  sudoku?: SudokuPuzzle;
-  ladder?: LadderPuzzle;
+  queens?: QueensBoardView;
+  sudoku?: SudokuBoardView;
+  ladder?: LadderBoardView;
+  /** Hints already taken in this session (server count). */
+  hintsUsed: number;
   result: GameResult | null;
+  /** Only once `result` is set. */
+  answer: GameAnswer | null;
 };
 export const leaderboardQuery = z.object({ week: z.enum(['current', 'last']).default('current') });
 export type LeaderboardTeamRow = { departmentId: string; department: string; players: number; headcount: number; points: number; scorePerMember: number; rank: number | null; mine: boolean };

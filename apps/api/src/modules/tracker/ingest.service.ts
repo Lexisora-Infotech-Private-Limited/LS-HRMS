@@ -24,6 +24,7 @@ import { NotificationsService } from '../../core/notifications/notifications.ser
 import { StorageService } from '../../core/storage/storage.service';
 import { currentTenantId } from '../../core/context/request-context';
 import { TrackerContextService } from './tracker-context.service';
+import { TrackerAlertsService } from './tracker-alerts.service';
 import { TimePort } from './time-port';
 import {
   buildTimeline,
@@ -39,6 +40,7 @@ import {
   partitionByClientId,
   pickClaimReviewer,
   resolveSegmentKind,
+  untrackedSessionSeconds,
   validateSegments,
   weekStartOf,
 } from './tracker.rules';
@@ -75,6 +77,7 @@ export class IngestService {
     private readonly notifications: NotificationsService,
     private readonly storage: StorageService,
     private readonly time: TimePort,
+    private readonly alerts: TrackerAlertsService,
   ) {}
 
   // ── tasks ───────────────────────────────────────────────────────────────
@@ -150,10 +153,43 @@ export class IngestService {
       firstInAt: (day?.firstInAt ?? summary?.firstInAt)?.toISOString() ?? null,
       lastOutAt: open ? null : ((day?.lastOutAt ?? summary?.lastOutAt)?.toISOString() ?? null),
       punchSource: open?.source ?? null,
+      punchDeviceId: open?.deviceId ?? null,
+      punchDeviceLive: open?.deviceId ? await this.deviceLive(open.deviceId) : false,
       timeline: (summary?.timeline as TrackerToday['timeline']) ?? [],
       confirmedAt: summary?.confirmedAt?.toISOString() ?? null,
       weekSubmitted: await this.weekSubmitted(employeeId, dateKey),
+      untrackedSeconds: await this.untrackedSeconds(employeeId, date),
+      ...(dateKey === trackerWorkDate(new Date()) ? { clock: await this.time.clock(employeeId), ...(await this.time.workDayToday(employeeId)) } : { clock: null }),
     };
+  }
+
+  /** A paired tracker that reported in the last 3 minutes (heartbeat every minute). */
+  private async deviceLive(deviceId: string): Promise<boolean> {
+    const d = await this.prisma.trackerDevice.findFirst({ where: { id: deviceId }, select: { status: true, lastSeenAt: true } });
+    return !!d && d.status === 'ACTIVE' && !!d.lastSeenAt && Date.now() - d.lastSeenAt.getTime() < 3 * 60_000;
+  }
+
+  /**
+   * Closed punched-in time today that no tracker recorded (see TrackerToday.untrackedSeconds).
+   * Desktop sessions are the tracker's own (their time comes from its segments, which may still be
+   * on the way right after a punch-out), so only web / mobile / biometric sessions are looked at.
+   */
+  private async untrackedSeconds(employeeId: string, date: Date): Promise<number> {
+    const sessions = await this.prisma.workSession
+      .findMany({
+        where: { employeeId, attendanceDate: date, endedAt: { not: null }, source: { not: 'DESKTOP' } },
+        select: { startedAt: true, endedAt: true, autoClosed: true, source: true },
+      })
+      .catch(() => []);
+    if (!sessions.length) return 0;
+    const from = new Date(Math.min(...sessions.map((s) => s.startedAt.getTime())));
+    const to = new Date(Math.max(...sessions.map((s) => s.endedAt!.getTime())));
+    const [segments, webBreaks] = await Promise.all([
+      this.prisma.activitySegment.findMany({ where: { employeeId, startAt: { lt: to }, endAt: { gt: from } }, select: { startAt: true, endAt: true } }),
+      // Breaks saved on the web (signed out while punched in): break, not worked time.
+      this.prisma.attendanceIdleSpan.findMany({ where: { employeeId, reason: 'BREAK', startedAt: { lt: to }, endedAt: { gt: from } }, select: { startedAt: true, endedAt: true } }).catch(() => []),
+    ]);
+    return untrackedSessionSeconds(sessions, [...segments, ...webBreaks.map((b) => ({ startAt: b.startedAt, endAt: b.endedAt }))]);
   }
 
   private async weekSubmitted(employeeId: string, dateKey: string) {
@@ -324,6 +360,7 @@ export class IngestService {
             taskId: task?.id ?? null,
             projectId: task?.projectId ?? null,
             note: s.note ?? null,
+            claimType: s.claimType ?? 'WORKING',
             status: 'PENDING',
             reviewerEmployeeId: pickClaimReviewer({
               employeeId,
@@ -359,22 +396,17 @@ export class IngestService {
     for (const r of rejected.filter((x) => x.reason === 'OVERLAP')) {
       await this.flag({ employeeId, deviceId, workDate: today, type: 'OVERLAP_REJECTED', severity: 'WARN', occurredAt: now, details: { clientId: r.clientId }, dedupeKey: `overlap:${r.clientId}` });
     }
+    const breakChanges: { type: 'BREAK_START' | 'BREAK_END'; at: string }[] = [];
     for (const e of evPart.fresh) {
       const at = fix(e.at);
       if (e.type === 'APP_QUIT') {
         const open = await this.prisma.workSession.findFirst({ where: { employeeId, startedAt: { lte: at }, OR: [{ endedAt: null }, { endedAt: { gt: at } }] } });
-        if (open) {
-          await this.flag({
-            employeeId,
-            deviceId,
-            workDate: trackerWorkDate(at),
-            type: 'APP_QUIT_WHILE_PUNCHED_IN',
-            severity: 'INFO',
-            occurredAt: at,
-            details: { message: `Tracker closed while punched in at ${fmtHm(at)}` },
-            dedupeKey: `quit:${e.clientId}`,
-          });
-        }
+        // Flags it and tells the reporting manager / team lead (in-app).
+        if (open) await this.alerts.trackerClosed({ employeeId, deviceId, at, clientId: e.clientId }).catch((err) => this.log.warn(`quit alert: ${(err as Error).message}`));
+      } else if (e.type === 'BREAK_END' || e.type === 'BREAK_START') {
+        // Ended the break in the tracker: a sign-out break that was running ends there too.
+        if (e.type === 'BREAK_END') await this.time.endAwayBreak(employeeId, at);
+        breakChanges.push({ type: e.type, at: at.toISOString() });
       } else if (e.type === 'CLOCK_CHANGE') {
         const drift = Number((e.payload as any)?.driftSec ?? 0);
         await this.flag({
@@ -397,6 +429,9 @@ export class IngestService {
     // 5. projections + downstream
     for (const wd of workDates) await this.projectDay(employeeId, wd);
     for (const wd of confirmDates) await this.markConfirmed(employeeId, wd);
+    // The web clock pauses / resumes with the tracker's break right away. Sent only after the day is
+    // re-projected, so the web's refetch already sees the finished break in the totals (no jump).
+    for (const b of breakChanges) this.events.emit('tracker.breakChanged', { employeeId, ...b });
     await this.prisma.trackerDevice.update({
       where: { id: deviceId },
       data: { lastSeenAt: now, lastSyncAt: now, lastSkewSec: skew, ...(batch.queueDepth !== undefined ? { queueDepth: batch.queueDepth } : {}) },
@@ -441,10 +476,11 @@ export class IngestService {
       const users = await this.notifications.usersForEmployees([rid]);
       const first = list[0]!;
       const key = first.taskId ? taskById.get(first.taskId)?.key : null;
+      const what = first.claimType === 'IDLE' ? `sent a reason for ${first.minutes} min idle` : `marked ${first.minutes} min idle as working`;
       await this.notifications.notify({
         userIds: users,
         type: 'approval',
-        title: `${name.split(' ')[0]} marked ${first.minutes} min idle as working${key ? ` (${key})` : ''}`,
+        title: `${name.split(' ')[0]} ${what}${key ? ` (${key})` : ''}`,
         body: list.length > 1 ? `${list.length} idle claims awaiting review` : (first.note ?? undefined),
         link: '/approvals',
         from: name,
@@ -657,6 +693,18 @@ export class IngestService {
     }
     if (due.length) await this.audit.record({ action: 'screenshot.purged', entity: 'Screenshot', meta: { count: due.length } });
     return due.length;
+  }
+
+  /** Remove specific screenshots now (file + thumbnail deleted, row kept and marked purged). Returns how many were removed. */
+  async purgeScreenshotIds(ids: string[], now = new Date()): Promise<number> {
+    if (!ids.length) return 0;
+    const rows = await this.prisma.screenshot.findMany({ where: { id: { in: ids }, purgedAt: null } });
+    for (const s of rows) {
+      await this.storage.remove(s.fileId).catch(() => undefined);
+      if (s.thumbFileId) await this.storage.remove(s.thumbFileId).catch(() => undefined);
+      await this.prisma.screenshot.update({ where: { id: s.id }, data: { purgedAt: now, thumbFileId: null } });
+    }
+    return rows.length;
   }
 
   /** Nightly: SCREENSHOT_MISSING when ≥ 3 expected shots are missing for the day. */

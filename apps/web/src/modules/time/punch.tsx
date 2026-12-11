@@ -1,12 +1,15 @@
-import { regionText } from '@lexisora/shared';
+import { istDateKey, regionText } from '@lexisora/shared';
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { AttendanceToday, LatePrompt, PunchResult } from '@lexisora/shared';
+import { Link } from 'react-router-dom';
 import { Modal } from '@/components/ui';
 import { Icon, IconTile, type IconName } from '@/components/icons';
 import { HttpError, api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { onRealtime } from '@/lib/socket';
+import { isInstalledApp } from '@/lib/pwa';
+import { handTrackerToMe } from '@/lib/tracker-handover';
 import { useToast } from '@/lib/toast';
 import { dur, hhmmss, tk, useToday } from './api';
 import { requestIdlePermission } from './idle';
@@ -63,28 +66,91 @@ function askLate(prompt: LatePrompt): Promise<LateAnswer> {
 
 const newKey = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`);
 
-/** Seconds worked today (closed sessions + the open one), ticking every second. */
+/**
+ * Seconds worked today, ticking every second: closed sessions + the open one, minus the break and
+ * idle already recorded (as the day's worked time and the desktop tracker count it). Paused while
+ * a tracker break is running.
+ */
 function useElapsed(today: AttendanceToday | undefined): number {
   const [now, setNow] = useState(() => Date.now());
   const open = today?.openSessionStart;
+  const breakSince = today?.breakSince ?? null;
   const serverNow = today?.serverNow;
+  const ticking = !!open && !breakSince;
+  // Server-minus-client clock offset, captured once per response (half the round trip when the
+  // request time is known). Recomputing it on every render would cancel out `now` and freeze the timer.
+  const offset = useMemo(() => offsetOf(today), [serverNow]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Tick just after each whole second since the punch-in (server time), as the desktop tracker does,
+  // so both turn to the same second together.
   useEffect(() => {
-    if (!open) return;
-    setNow(Date.now());
-    const t = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(t);
-  }, [open]);
-  // Server-minus-client clock offset, captured once per response. Recomputing it on every
-  // render would cancel out `now` and freeze the timer.
-  const offset = useMemo(() => (serverNow ? Date.parse(serverNow) - Date.now() : 0), [serverNow]);
+    if (!ticking || !open) return;
+    const anchor = Date.parse(open) - offset;
+    let t = 0;
+    const tick = () => {
+      setNow(Date.now());
+      const into = (((Date.now() - anchor) % 1000) + 1000) % 1000;
+      t = window.setTimeout(tick, 1000 - into + 5);
+    };
+    tick();
+    // Browsers slow timers down in background tabs: catch up the moment the tab is seen again.
+    const wake = () => {
+      if (document.visibilityState !== 'visible') return;
+      window.clearTimeout(t);
+      tick();
+    };
+    document.addEventListener('visibilitychange', wake);
+    window.addEventListener('focus', wake);
+    return () => {
+      window.clearTimeout(t);
+      document.removeEventListener('visibilitychange', wake);
+      window.removeEventListener('focus', wake);
+    };
+  }, [ticking, open, offset]);
   if (!today) return 0;
-  const openSec = open ? Math.max(0, (now + offset - Date.parse(open)) / 1000) : 0;
-  return today.workedSecondsClosed + openSec;
+  // On a break the clock stops at breakSince. `now` may be stale (a throttled background tab, or the
+  // last tick before a break that just ended — the ticker restarts only after this render), so never
+  // read it as earlier than the server time of this response: no one-frame dip when a break ends.
+  const serverAt = serverNow ? Date.parse(serverNow) : 0;
+  const at = Math.max(now + offset, serverAt);
+  const end = breakSince ? Math.min(at, Date.parse(breakSince)) : at;
+  const openSec = open ? Math.max(0, Math.floor((end - Date.parse(open)) / 1000)) : 0;
+  return Math.max(0, today.workedSecondsClosed + openSec - (today.deductedSeconds ?? 0));
+}
+
+/** Today with the request round trip, so the server clock offset excludes the network delay. */
+type TodayTimed = AttendanceToday & { requestedAt?: number; receivedAt?: number };
+function offsetOf(t: TodayTimed | undefined): number {
+  if (!t?.serverNow) return 0;
+  const s = Date.parse(t.serverNow);
+  const local = t.requestedAt && t.receivedAt ? (t.requestedAt + t.receivedAt) / 2 : Date.now();
+  return Math.round(s - local);
+}
+/** Stamp a fetched AttendanceToday with when it was requested / received (see offsetOf). */
+export function timedToday(t: AttendanceToday, requestedAt: number): TodayTimed {
+  return { ...t, requestedAt, receivedAt: Date.now() };
+}
+
+/**
+ * My worked minutes for `dayKey`, from the same live clock as the header timer (so the Attendance
+ * table's today row and "Active hours" match it to the minute; the saved day row is only refreshed
+ * now and then). null when the clock isn't for that day: not loaded, or a shift opened on another
+ * day (a night shift still running after midnight).
+ */
+export function useLiveWorkedMinutes(dayKey: string): number | null {
+  const { user } = useAuth();
+  const enabled = !!user?.employeeId && (user?.permissions ?? []).includes('attendance.self');
+  const today = useToday(enabled).data;
+  const sec = useElapsed(today);
+  if (!today) return null;
+  if (today.openSessionStart && istDateKey(new Date(today.openSessionStart)) !== dayKey) return null;
+  return Math.floor(sec / 60);
 }
 
 export function usePunch() {
   const { user } = useAuth();
-  const enabled = !!user?.employeeId && (user?.permissions ?? []).includes('attendance.self');
+  // Admin / CEO don't punch in: no punch button or Today card.
+  // Everyone punches (managers, HR, CEO too) unless HR turned on "Punch-in not required" for them.
+  const enabled = !!user?.employeeId && (user?.permissions ?? []).includes('attendance.self') && !user?.punchExempt;
   const q = useToday(enabled);
   const qc = useQueryClient();
   const { toast, toastError } = useToast();
@@ -101,7 +167,14 @@ export function usePunch() {
       void qc.invalidateQueries({ queryKey: ['time', 'month'] });
       void qc.invalidateQueries({ queryKey: ['time', 'timeline'] });
     };
-    const offs = [onRealtime('attendance.state', refreshDays), onRealtime('attendance.day.updated', refreshDays), onRealtime('policy.updated', refreshToday)];
+    // Pairing / unpairing the tracker turns web punch-in on / off when the policy requires a tracker.
+    const offs = [
+      onRealtime('attendance.state', refreshDays),
+      onRealtime('attendance.day.updated', refreshDays),
+      onRealtime('policy.updated', refreshToday),
+      onRealtime('device.paired', refreshToday),
+      onRealtime('device.unpaired', refreshToday),
+    ];
     return () => offs.forEach((o) => o());
   }, [enabled, qc]);
 
@@ -127,16 +200,21 @@ export function usePunch() {
     setState({ busy: true });
     const direction = punchedIn ? 'OUT' : 'IN';
     const key = newKey();
+    /** When the last punch request went out (for the clock offset, see timedToday). */
+    let sentAt = Date.now();
     let geo: { lat: number; lng: number; accuracyM: number } | null = null;
     let lateReason: string | null = null;
     let lateAck = false;
     let lateAnswered = false;
-    const send = () =>
-      api<PunchResult>('/attendance/me/punch', {
+    const send = () => {
+      sentAt = Date.now();
+      return api<PunchResult>('/attendance/me/punch', {
         method: 'POST',
         headers: { 'Idempotency-Key': key },
-        body: { direction, ...(geo ?? {}), ...(lateReason ? { lateReason } : {}), ...(lateAck ? { lateAck: true } : {}) },
+        // From the installed app the server records the punch as MOBILE (only for people with mobile app access).
+        body: { direction, ...(geo ?? {}), ...(lateReason ? { lateReason } : {}), ...(lateAck ? { lateAck: true } : {}), ...(isInstalledApp() ? { client: 'mobile' } : {}) },
       });
+    };
     try {
       let res: PunchResult | null = null;
       // At most: location retry, then late reason retry.
@@ -162,11 +240,13 @@ export function usePunch() {
         }
       }
       if (!res) return false;
-      qc.setQueryData(tk.today, res.today);
+      qc.setQueryData(tk.today, timedToday(res.today, sentAt));
       void qc.invalidateQueries({ queryKey: ['time', 'month'] });
       void qc.invalidateQueries({ queryKey: ['time', 'timeline'] });
       if (res.today.late.lateHalfDay && direction === 'IN') void qc.invalidateQueries({ queryKey: ['leavepay'] });
       toast(res.message);
+      // Punched in on the web: the desktop tracker on this PC follows this person (asks there if someone else is signed in).
+      if (direction === 'IN') void handTrackerToMe();
       return true;
     } catch (e) {
       toastError(e);
@@ -215,7 +295,7 @@ export function PunchButton() {
       aria-disabled={!!why}
       title={why ?? (p.punchedIn ? `Worked ${p.elapsed}` : `Shift ${p.today.shift.start} · late after ${p.today.late.lateAfter}`)}
     >
-      <Icon name={p.punchedIn ? 'logout' : 'login'} size={15} />
+      {p.punchedIn ? <Icon name="stop" size={15} className="icon-stop" /> : <Icon name="login" size={15} />}
       {p.punchedIn ? `${p.label} · ${p.elapsed}` : p.label}
     </button>
   );
@@ -223,13 +303,23 @@ export function PunchButton() {
 
 /**
  * Shown when someone signs out while still punched in: signing out does not stop the working-hours
- * clock, so they are asked to punch out first (or, punched in on a biometric sensor, to punch out there).
+ * clock, so they are asked to punch out first (or, punched in on a biometric sensor, to punch out there),
+ * or to go on break: still punched in, timer paused until they sign in again (as the desktop tracker does).
  */
-export function PunchedInSignOutDialog({ onClose, onSignOut }: { onClose: () => void; onSignOut: () => void | Promise<void> }) {
+export function PunchedInSignOutDialog({ onClose, onSignOut }: { onClose: () => void; onSignOut: (onBreak?: boolean) => void | Promise<void> }) {
   const p = usePunch();
   const t = p.today;
   const since = t?.openSessionStart ? new Date(t.openSessionStart).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : null;
   const where = (t?.openSessionSource ?? 'device').toLowerCase();
+  const [leaving, setLeaving] = useState(false);
+  const goOnBreak = async () => {
+    setLeaving(true);
+    try {
+      await onSignOut(true);
+    } finally {
+      setLeaving(false);
+    }
+  };
   return (
     <Modal
       title={
@@ -241,7 +331,10 @@ export function PunchedInSignOutDialog({ onClose, onSignOut }: { onClose: () => 
       onClose={onClose}
       actions={
         <>
-          <button type="button" className="btn btn-secondary" onClick={onClose} disabled={p.busy}>Stay signed in</button>
+          <button type="button" className="btn btn-secondary" onClick={onClose} disabled={p.busy || leaving}>Stay signed in</button>
+          <button type="button" className="btn btn-secondary" onClick={() => void goOnBreak()} disabled={p.busy || leaving}>
+            {leaving ? regionText('Signing out…') : regionText('Go on break & sign out')}
+          </button>
           {p.outElsewhere ? (
             <button type="button" className="btn btn-danger" onClick={() => void onSignOut()}>Sign out anyway</button>
           ) : (
@@ -272,8 +365,47 @@ export function PunchedInSignOutDialog({ onClose, onSignOut }: { onClose: () => 
             <p className="faint">{regionText('Please punch out before you sign out. Otherwise your working hours keep counting and you will still show as online to your team.')}</p>
           </>
         )}
+        <p className="faint">{regionText('Coming back later? Go on break: you stay punched in, your timer pauses, and the time until you sign in again counts as break.')}</p>
       </div>
     </Modal>
+  );
+}
+
+/** Why the punch button isn't shown; "Pair the tracker" links to Profile → Devices when that is the reason. */
+function BlockNote({ t, outElsewhere }: { t: AttendanceToday; outElsewhere: boolean }) {
+  return (
+    <div className="db-today-block">
+      {regionText(t.blockReason ?? (outElsewhere ? 'Punch out where you punched in.' : 'Web punch is not allowed for you right now.'))}
+      {t.trackerNotPaired && !outElsewhere && (
+        <>
+          {' '}
+          <Link to="/me?tab=devices" style={{ color: 'inherit', fontWeight: 600, textDecoration: 'underline' }}>
+            Pair the tracker →
+          </Link>
+          {/* The tracker on this PC is already paired by someone else: it switches to me (no new pairing). */}
+          <div style={{ marginTop: 10 }}>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => void handTrackerToMe({ ask: false })}>
+              Tracker on this PC signed in as someone else? Switch it to me
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Round punch button. Punched out it is plain; punched in a ring in the brand's punch colour
+ * circles it and the power icon becomes a stop square, so the state shows on the button itself.
+ */
+function PunchOrb({ p, disabled }: { p: ReturnType<typeof usePunch>; disabled: boolean }) {
+  return (
+    <button type="button" className={`db-punch${p.punchedIn ? ' out' : ''}`} onClick={() => void p.toggle()} disabled={disabled || p.busy} aria-pressed={p.punchedIn}>
+      <span>
+        {p.punchedIn ? <Icon name="stop" size={28} className="icon-stop" /> : <Icon name="power" size={30} />}
+        {p.busy ? 'Saving…' : p.label}
+      </span>
+    </button>
   );
 }
 
@@ -293,14 +425,9 @@ export function PunchCard({ showSource = false, compact = false }: { showSource?
             Couldn't load today's attendance. <button className="btn btn-ghost btn-sm" style={{ color: '#fff' }} onClick={p.retry}>Retry</button>
           </div>
         ) : t && (p.blocked || p.outElsewhere) ? (
-          <div className="db-today-block">{regionText(t.blockReason ?? (p.outElsewhere ? 'Punch out where you punched in.' : 'Web punch is not allowed for you right now.'))}</div>
+          <BlockNote t={t} outElsewhere={p.outElsewhere} />
         ) : (
-          <button type="button" className={`db-punch${p.punchedIn ? ' out' : ''}`} onClick={() => void p.toggle()} disabled={!t || p.busy}>
-            <span>
-              <Icon name="power" size={30} />
-              {p.busy ? 'Saving…' : p.label}
-            </span>
-          </button>
+          <PunchOrb p={p} disabled={!t} />
         )}
         {late && <div className="db-today-note">{late}{t?.late.reason ? ` · “${t.late.reason}”` : ''}</div>}
       </section>
@@ -335,14 +462,9 @@ export function PunchCard({ showSource = false, compact = false }: { showSource?
             Couldn't load today's attendance. <button className="btn btn-ghost btn-sm" style={{ color: '#fff' }} onClick={p.retry}>Retry</button>
           </div>
         ) : t && (p.blocked || p.outElsewhere) ? (
-          <div className="db-today-block">{regionText(t.blockReason ?? (p.outElsewhere ? 'Punch out where you punched in.' : 'Web punch is not allowed for you right now.'))}</div>
+          <BlockNote t={t} outElsewhere={p.outElsewhere} />
         ) : (
-          <button type="button" className={`db-punch${p.punchedIn ? ' out' : ''}`} onClick={() => void p.toggle()} disabled={!t || p.busy}>
-            <span>
-              <Icon name="power" size={30} />
-              {p.busy ? 'Saving…' : p.label}
-            </span>
-          </button>
+          <PunchOrb p={p} disabled={!t} />
         )}
       </div>
       <div className="db-chips">
@@ -354,6 +476,69 @@ export function PunchCard({ showSource = false, compact = false }: { showSource?
         )) : !p.error && <span>Loading…</span>}
       </div>
     </section>
+  );
+}
+
+const SHIFT_DONE_KEY = 'lx.shiftDoneAsked';
+
+/** "8h 05m" for a number of seconds. */
+function hmText(sec: number): string {
+  const m = Math.floor(sec / 60);
+  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
+}
+
+/**
+ * "Your shift time is complete" — once a day, when today's worked time reaches the shift's required
+ * time (shift − break; half on a half-day leave). Only for a web / mobile session without the desktop
+ * tracker today (`shiftDoneOnWeb`): with the tracker, the tracker asks. Continue working, or punch out.
+ */
+export function ShiftDoneDialog() {
+  const p = usePunch();
+  const { user } = useAuth();
+  const [open, setOpen] = useState(false);
+  const t = p.today;
+  const day = istDateKey(new Date());
+  const key = `${SHIFT_DONE_KEY}:${user?.employeeId ?? ''}`;
+  const due = !!t && p.punchedIn && !t.breakSince && !!t.shiftDoneOnWeb && !!t.requiredSeconds && p.elapsedSec >= t.requiredSeconds;
+  useEffect(() => {
+    if (!due || open) return;
+    // Once a day (also across tabs and reloads).
+    if (localStorage.getItem(key) === day) return;
+    localStorage.setItem(key, day);
+    setOpen(true);
+  }, [due, open, key, day]);
+  // Punched out / went on break some other way while it was open: it's answered.
+  useEffect(() => {
+    if (open && (!p.punchedIn || t?.breakSince)) setOpen(false);
+  }, [open, p.punchedIn, t?.breakSince]);
+  if (!open || !t) return null;
+  const shift = t.shift.start && t.shift.end ? ` (${t.shift.start} – ${t.shift.end})` : '';
+  return (
+    <Modal
+      title="Your shift time is complete"
+      onClose={() => setOpen(false)}
+      actions={
+        <>
+          <button className="btn btn-secondary" autoFocus onClick={() => setOpen(false)}>Continue working</button>
+          <button
+            className="btn btn-primary"
+            disabled={p.busy}
+            onClick={async () => {
+              if (await p.toggle()) setOpen(false);
+            }}
+          >
+            {regionText(p.busy ? 'Punching out…' : 'Punch out')}
+          </button>
+        </>
+      }
+    >
+      <div className="stack" style={{ gap: 12 }}>
+        <div>
+          {regionText(`You've worked ${hmText(p.elapsedSec)} today and completed your shift${shift}. Do you want to continue working, or punch out now?`)}
+        </div>
+        <div className="note">If you continue, your time keeps being counted until you punch out.</div>
+      </div>
+    </Modal>
   );
 }
 

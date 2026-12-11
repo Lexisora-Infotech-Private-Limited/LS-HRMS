@@ -11,6 +11,7 @@ import {
   type IdleCause,
   type OpenSegment,
   type Resolution,
+  type ClaimType,
   type Segment,
   type Status,
 } from './types';
@@ -202,16 +203,22 @@ export class TrackerEngine {
     return true;
   }
 
-  punchIn(now: number, taskId: string | null, opts: { attached?: boolean } = {}): EngineOutput {
+  /**
+   * `opts.since` (attach only): the work segment starts there instead of `now`, so continuing a session
+   * opened on the web counts from its punch-in, as the attendance clock does. Clamped to the same
+   * business day and to `now`; the screenshot / idle clocks still start at `now`.
+   */
+  punchIn(now: number, taskId: string | null, opts: { attached?: boolean; since?: number } = {}): EngineOutput {
     if (this.s.status !== 'OUT') throw new EngineError('ALREADY_PUNCHED_IN', 'You are already punched in');
     this.rollDay(now);
     const out = emptyOutput();
+    const since = opts.attached && opts.since !== undefined && opts.since < now && this.deps.dayKey(opts.since) === this.s.dayKey ? opts.since : now;
     this.s.status = 'WORKING';
     this.s.attached = !!opts.attached;
     this.s.activeTaskId = taskId ?? this.s.activeTaskId;
-    this.s.open = this.seg.open('WORK', this.s.activeTaskId, now);
+    this.s.open = this.seg.open('WORK', this.s.activeTaskId, since);
     this.idle.reset();
-    this.s.firstInAt ??= now;
+    this.s.firstInAt ??= since;
     this.s.nextShotAtActiveSec = this.s.activeSec + this.cfg.screenshotIntervalSec;
     this.s.continuousWorkSec = 0;
     this.s.breakReminded = false;
@@ -248,17 +255,28 @@ export class TrackerEngine {
     return out;
   }
 
+  /**
+   * Where the open work segment really ends: `now`, or — while the PC is locked / asleep — the moment it
+   * went away (as punchOut does), so a remote break / task switch never turns locked time into work.
+   */
+  private workEndAt(now: number): number {
+    const st = this.idle.state;
+    return st.phase === 'AWAY' ? Math.min(now, Math.max(this.s.open?.startedAt ?? st.since, st.since)) : now;
+  }
+
   startBreak(now: number): EngineOutput {
     if (this.s.status === 'OUT') throw new EngineError('NOT_PUNCHED_IN', 'Punch in first');
     if (this.s.status === 'BREAK') throw new EngineError('ON_BREAK', 'You are already on a break');
     if (this.idle.prompting) throw new EngineError('IDLE_UNRESOLVED', 'Choose how to count your idle time first');
     const out = emptyOutput();
+    // Started while away (web sign-out / catch-up break on a locked PC): the break covers the away time.
+    const at = this.workEndAt(now);
     this.idle.reset();
-    if (this.s.open) this.push(out, this.seg.close(this.s.open, now));
-    this.s.open = this.seg.open('BREAK', null, now);
+    if (this.s.open) this.push(out, this.seg.close(this.s.open, at));
+    this.s.open = this.seg.open('BREAK', null, at);
     this.s.status = 'BREAK';
-    this.s.breakStartedAt = now;
-    out.events.push(this.ev({ type: 'BREAK_START', at: now, taskId: this.s.activeTaskId }));
+    this.s.breakStartedAt = at;
+    out.events.push(this.ev({ type: 'BREAK_START', at, taskId: this.s.activeTaskId }));
     return out;
   }
 
@@ -293,7 +311,8 @@ export class TrackerEngine {
     if (this.idle.prompting) throw new EngineError('IDLE_UNRESOLVED', 'Choose how to count your idle time first');
     this.s.activeTaskId = taskId;
     if (this.s.status === 'WORKING' && this.s.open) {
-      const { closed, next } = this.seg.split(this.s.open, now, taskId);
+      // While away the old task ends where the PC went away; the away span stays for the come-back prompt.
+      const { closed, next } = this.seg.split(this.s.open, this.workEndAt(now), taskId);
       this.push(out, closed);
       this.s.open = next;
     }
@@ -406,7 +425,7 @@ export class TrackerEngine {
    * Time after the first input (while the dialog was open) counts as WORK on the active task,
    * and so do stretches back at the PC before going away again inside the same dialog.
    */
-  resolveIdle(now: number, resolution: Resolution, note?: string): EngineOutput {
+  resolveIdle(now: number, resolution: Resolution, note?: string, claimType?: ClaimType): EngineOutput {
     if (!this.idle.prompting) throw new EngineError('NO_IDLE', 'There is no idle time to classify');
     const out = emptyOutput();
     const span = this.idle.resolve(now)!;
@@ -418,6 +437,7 @@ export class TrackerEngine {
         idleSeg.resolution = resolution;
         idleSeg.cause = span.cause;
         if (note && resolution === 'WORKING') idleSeg.note = note.slice(0, 140);
+        if (resolution === 'WORKING' && claimType === 'IDLE') idleSeg.claimType = 'IDLE';
       }
       this.push(out, idleSeg);
     };

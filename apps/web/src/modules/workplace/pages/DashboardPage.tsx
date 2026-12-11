@@ -1,49 +1,63 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
-import { dayPartFor, type DashboardTodo, type NoticeDetail, type PersonalTodoRow } from '@lexisora/shared';
+import { dayPartFor, formatINRCompact, type AnalyticsDto, type HolidayGroup, type MonthPoint, type NoticeDetail, type TeamToday, type TeamTodayRow } from '@lexisora/shared';
+import { get } from '@/lib/api';
 import { useCan, useMe } from '@/lib/auth';
-import { useAction } from '@/lib/query';
 import { onRealtime } from '@/lib/socket';
-import { ErrorBlock, Loading, Modal, Tag } from '@/components/ui';
+import { ErrorBlock, Loading, Tag } from '@/components/ui';
 import { Icon, IconTile, type IconName } from '@/components/icons';
-import { FormModal, type FieldDef } from '@/components/form';
-import { opts, useLookups } from '@/components/lookups';
+import { ColumnChart, monthLabel } from '@/components/ColumnChart';
 import { PunchCard } from '@/modules/time/punch';
-import { LeaveBalanceCard, LeaveHistoryList } from '@/modules/leavepay/widgets';
+import { queueLook } from '@/modules/home/queues';
 import { wpApi, wpKeys } from '../api';
 import { NoticeDrawer } from '../components/NoticeDrawer';
 import { NoticeFormModal } from '../components/NoticeForm';
 import '../workplace.css';
 
-type AddMode = 'todo' | 'task' | null;
+/** The company sections of GET /dashboard (personal to-dos live on My workspace). */
+const SECTIONS = ['greeting', 'quote', 'approvals', 'announcements', 'events'];
+const last = (s: MonthPoint[] | null | undefined) => s?.at(-1)?.value ?? 0;
+const pct = (n: number, of: number) => (of > 0 ? Math.round((n / of) * 100) : 0);
+const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join('');
 
-/** Dashboard — wireframe lines 383–434. */
+/**
+ * Dashboard: the company's command centre. "How is the organisation doing today?" Live attendance,
+ * who's out, what needs a decision, headcount and department trends, people moments and announcements.
+ * Leaders (team attendance / analytics access) get the numbers; everyone else gets their punch card,
+ * anything waiting on them and the company feed. Personal items (to-dos, leave, pay) are on My workspace.
+ */
 export default function DashboardPage() {
   const me = useMe();
+  const can = useCan();
   const qc = useQueryClient();
   const nav = useNavigate();
-  const { data, isLoading, error, refetch } = useQuery({ queryKey: wpKeys.dashboard, queryFn: () => wpApi.dashboard(), refetchInterval: 60_000, refetchOnWindowFocus: true });
+  const seesTeam = can(['attendance.team', 'attendance.manage']);
+  const seesAnalytics = can('analytics.view');
+  const leader = seesTeam || seesAnalytics;
+  const punches = !!me.employeeId && can('attendance.self') && !me.punchExempt;
+  const { data, isLoading, error, refetch } = useQuery({ queryKey: [...wpKeys.dashboard, 'company'], queryFn: () => wpApi.dashboard(SECTIONS), refetchInterval: 60_000, refetchOnWindowFocus: true });
+  const team = useQuery({ queryKey: ['dashboard', 'team-today'], queryFn: () => get<TeamToday>('/attendance/team'), enabled: seesTeam, refetchInterval: 120_000 });
+  const analytics = useQuery({ queryKey: ['dashboard', 'analytics', 6], queryFn: () => get<AnalyticsDto>('/analytics/overview', { months: 6 }), enabled: seesAnalytics, staleTime: 10 * 60_000 });
+  const holidays = useQuery({ queryKey: ['time', 'holidays-upcoming'], queryFn: () => get<HolidayGroup[]>('/holidays/upcoming'), staleTime: 60 * 60_000 });
   const [openNotice, setOpenNotice] = useState<string | null>(null);
   const [editNotice, setEditNotice] = useState<NoticeDetail | null>(null);
   const [now, setNow] = useState(() => new Date());
 
-  // Live refresh: server pushes dashboard:invalidate (approvals, to-dos, new notices).
+  // Live refresh: server pushes dashboard:invalidate (approvals, notices); attendance follows punches.
   useEffect(() => {
     const refresh = () => void qc.invalidateQueries({ queryKey: wpKeys.dashboard });
     const offs = [onRealtime('dashboard:invalidate', refresh), onRealtime('notice:new', refresh)];
-    const t = window.setInterval(() => setNow(new Date()), 60_000);
+    const t = window.setInterval(() => setNow(new Date()), 30_000);
     return () => {
       offs.forEach((off) => off());
       window.clearInterval(t);
     };
   }, [qc]);
 
-  if (isLoading && !data) return <Loading label="Loading your day…" />;
+  if (isLoading && !data) return <Loading label="Loading the dashboard…" />;
   if (error && !data) return <ErrorBlock error={error} retry={() => void refetch()} />;
   const g = data?.greeting;
-  const dayPart = dayPartFor(now);
-  // A section the server couldn't load in time: say so (with Retry) instead of "empty" (L2).
   const failed = new Set(data?.failed ?? []);
   const couldNotLoad = (what: string) => (
     <div className="db-muted">
@@ -52,58 +66,78 @@ export default function DashboardPage() {
     </div>
   );
   const role = g?.title || me.title;
+  const approvals = data?.approvals ?? null;
+  const approvalsTotal = (approvals ?? []).reduce((s, r) => s + r.count, 0);
 
   return (
     <div data-screen-label="Dashboard" className="db">
-      <section className="db-hero">
+      <section className="db-hero is-slim">
         <HeroArt />
         <div className="db-hero-main">
-          <div>
-            <span className="db-date">
-              <Icon name="calendar" size={13} />
-              {g?.kicker}
-            </span>
-            <h2>
-              Good {dayPart}, {g?.firstName || me.firstName}
-            </h2>
+          <div className="db-hero-id">
+            <span className="db-hero-ava" aria-hidden="true">{me.initials}</span>
+            <div className="db-hero-text">
+              <div className="db-hero-meta">
+                <span className="db-date">
+                  <Icon name="calendar" size={13} />
+                  {g?.kicker}
+                </span>
+                <span className="db-clock-chip">
+                  <Icon name="clock" size={13} />
+                  {now.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
+                </span>
+              </div>
+              <h2>
+                Good {dayPartFor(now)}, {g?.firstName || me.firstName}
+              </h2>
+              <div className="db-hero-sub">
+                {role && (
+                  <span className="db-role">
+                    <Icon name="briefcase" size={13} />
+                    {role}
+                  </span>
+                )}
+                <span>{leader ? `${me.tenantName} · company overview` : `${me.tenantName} · what’s happening today`}</span>
+              </div>
+            </div>
           </div>
-          {role && (
-            <span className="db-role">
-              <span className="db-role-ic">
-                <Icon name="briefcase" size={14} />
+          {data?.quote && (
+            <figure className="db-hero-quote">
+              <span className="db-quote-label">
+                <Icon name="sparkle" size={13} />
+                Thought of the day
               </span>
-              {role}
-            </span>
+              <blockquote className="db-quote-text">“{data.quote.text}”</blockquote>
+              {data.quote.author && <figcaption className="db-quote-author">— {data.quote.author}</figcaption>}
+            </figure>
           )}
         </div>
-        {data?.quote && (
-          <div className="db-quote">
-            <span className="db-quote-label">
-              <Icon name="sparkle" size={13} />
-              Thought of the day
-            </span>
-            <blockquote>
-              <span className="db-qm" aria-hidden="true">“</span>
-              <span className="db-quote-text">{data.quote.text}</span>
-              {data.quote.author && <span className="db-quote-author">— {data.quote.author}</span>}
-            </blockquote>
-          </div>
-        )}
       </section>
 
-      <div className="db-top">
-        <PunchCard />
-        <LeaveBalanceCard />
-        <TodoCard todos={data?.todos ?? []} more={data?.todosMore ?? 0} failed={failed.has('todos')} onRetry={() => void refetch()} />
-        {data?.approvals && <ApprovalsCard rows={data.approvals} />}
+      {leader && <KpiStrip team={seesTeam ? team.data : undefined} teamLoading={seesTeam && team.isLoading} a={seesAnalytics ? analytics.data : undefined} aLoading={seesAnalytics && analytics.isLoading} approvalsTotal={approvals ? approvalsTotal : null} />}
+
+      <div className="dbx-row">
+        {/* Today's punch for everyone who punches (managers / HR / CEO too), unless HR marked them "Punch-in not required". */}
+        {punches && <PunchCard />}
+        {!leader && <HolidaysCard rows={holidays.data} loading={holidays.isLoading} />}
+        {seesTeam && <AttendanceToday t={team.data} loading={team.isLoading} failed={team.isError} />}
+        {seesTeam && <WhosOut t={team.data} loading={team.isLoading} />}
+        {(approvals || leader) && <NeedsAttention approvals={approvals} insights={analytics.data?.insights ?? []} failed={failed.has('approvals')} />}
       </div>
+
+      {seesAnalytics && analytics.data && (
+        <div className="dbx-row dbx-trends">
+          <HeadcountTrend a={analytics.data} />
+          <Departments a={analytics.data} />
+        </div>
+      )}
 
       <div className="db-low">
         <div className="db-col">
           <section className="db-card db-party band-teal">
             <div className="db-h">
               <IconTile name="cake" size={32} />
-              <h3>Birthdays &amp; events</h3>
+              <h3>People moments</h3>
               <div className="db-h-end">
                 <button className="db-pill-link" onClick={() => nav('/notices?tab=events')}>
                   See all
@@ -130,11 +164,11 @@ export default function DashboardPage() {
               ) : (
                 <div className="db-empty-party">
                   <PartyCake />
-                  <span>Nothing coming up this week.</span>
+                  <span>No birthdays or anniversaries this week.</span>
                 </div>
               ))}
           </section>
-          <LeaveHistoryList />
+          {leader && <HolidaysCard rows={holidays.data} loading={holidays.isLoading} />}
         </div>
 
         <section className="db-card db-ann-card">
@@ -202,372 +236,339 @@ export default function DashboardPage() {
   );
 }
 
-// ── Pending to-do ──────────────────────────────────────────────────────────
+// ── KPI strip ──────────────────────────────────────────────────────────────
 
-function TodoCard({ todos, more, failed = false, onRetry }: { todos: DashboardTodo[]; more: number; failed?: boolean; onRetry?: () => void }) {
-  const can = useCan();
+type Kpi = { key: string; label: string; icon: IconName; tone: string; value: ReactNode; sub: string; to: string; spark?: number[] };
+
+/** The headline numbers, each opening the page behind it. Only what the viewer is allowed to see. */
+function KpiStrip({ team, teamLoading, a, aLoading, approvalsTotal }: { team?: TeamToday; teamLoading: boolean; a?: AnalyticsDto; aLoading: boolean; approvalsTotal: number | null }) {
   const nav = useNavigate();
-  const [menu, setMenu] = useState(false);
-  const [add, setAdd] = useState<AddMode>(null);
-  const [all, setAll] = useState(false);
-  const complete = useAction((id: string) => wpApi.completeTodo(id), { success: 'Marked done', invalidate: [wpKeys.dashboard, wpKeys.todos] });
-
-  useEffect(() => {
-    if (!menu) return;
-    const close = () => setMenu(false);
-    window.addEventListener('click', close);
-    return () => window.removeEventListener('click', close);
-  }, [menu]);
-
-  // The card shows the first three; the rest are counted in "+N more" (opens the full list).
-  const shown = todos.slice(0, TODOS_ON_CARD);
-  const extra = more + Math.max(0, todos.length - TODOS_ON_CARD);
-
+  const tiles: Kpi[] = [];
+  const wait = '…';
+  if (a || aLoading) {
+    const joined = last(a?.joiners);
+    const left = last(a?.leavers);
+    tiles.push({ key: 'head', label: 'Headcount', icon: 'users', tone: 'blue', value: a ? last(a.headcount) : wait, sub: !a ? 'Loading…' : joined || left ? `${joined} joined · ${left} left this month` : 'no change this month', to: '/analytics', spark: a?.headcount.map((p) => p.value) });
+  }
+  if (team || teamLoading) {
+    const c = team?.counts;
+    const working = c ? c.present + c.absent + c.notYetIn : 0;
+    tiles.push({ key: 'in', label: 'Present today', icon: 'checkCircle', tone: 'green', value: c ? `${pct(c.present, working)}%` : wait, sub: c ? `${c.present} of ${working} working today · ${c.late} late` : 'Loading…', to: '/attendance?view=team' });
+    tiles.push({ key: 'out', label: 'On leave today', icon: 'sun', tone: 'violet', value: c ? c.onLeave : wait, sub: c ? `${c.absent} absent · ${c.notYetIn} not in yet` : 'Loading…', to: '/attendance?view=team' });
+  }
+  if (approvalsTotal !== null) tiles.push({ key: 'appr', label: 'Approvals', icon: 'hourglass', tone: approvalsTotal ? 'amber' : 'green', value: approvalsTotal, sub: approvalsTotal ? 'waiting for a decision' : 'all caught up', to: '/inbox' });
+  if (a || aLoading) {
+    tiles.push({ key: 'turn', label: 'Attrition', icon: 'logout', tone: 'rose', value: a ? `${Math.round(a.turnoverPct * 10) / 10}%` : wait, sub: 'leavers in the last 12 months', to: '/analytics' });
+    // The latest month that has run payroll (the current month reads ₹0 until it does).
+    const ran = a?.payrollCost?.filter((p) => p.value > 0) ?? [];
+    const latest = ran.at(-1);
+    if (latest) tiles.push({ key: 'pay', label: 'Payroll cost', icon: 'wallet', tone: 'teal', value: formatINRCompact(latest.value), sub: `${monthLabel(latest.month, true)} · gross + employer`, to: '/analytics', spark: ran.map((p) => p.value) });
+  }
   return (
-    <section className="db-card db-glow band-teal">
+    <div className="dbx-kpis" aria-label="Key numbers">
+      {tiles.map((t) => (
+        <button key={t.key} type="button" className={`dbx-kpi t-${t.tone}`} onClick={() => nav(t.to)}>
+          <span className="dbx-kpi-top">
+            <span className="dbx-kpi-ic" aria-hidden="true"><Icon name={t.icon} size={16} /></span>
+            <span className="dbx-kpi-label">{t.label}</span>
+          </span>
+          <span className="dbx-kpi-value tnum">{t.value}</span>
+          <span className="dbx-kpi-sub">{t.sub}</span>
+          {t.spark && t.spark.length > 1 && <Spark values={t.spark} />}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Tiny single-series trend line for a KPI tile (decorative: the tile's own number is the value). */
+function Spark({ values }: { values: number[] }) {
+  const w = 96;
+  const h = 30;
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const span = max - min || 1;
+  const pts = values.map((v, i) => [(i / (values.length - 1)) * (w - 4) + 2, h - 3 - ((v - min) / span) * (h - 6)] as const);
+  const d = pts.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`).join('');
+  const [lx, ly] = pts.at(-1)!;
+  return (
+    <svg className="dbx-spark" viewBox={`0 0 ${w} ${h}`} aria-hidden="true">
+      <path d={`${d}L${lx.toFixed(1)},${h}L2,${h}Z`} className="dbx-spark-area" />
+      <path d={d} className="dbx-spark-line" />
+      <circle cx={lx} cy={ly} r="2.6" className="dbx-spark-dot" />
+    </svg>
+  );
+}
+
+// ── Today's attendance ─────────────────────────────────────────────────────
+
+const SEGMENTS = [
+  { key: 'ontime', label: 'On time', cls: 's-ontime' },
+  { key: 'late', label: 'Late', cls: 's-late' },
+  { key: 'leave', label: 'On leave', cls: 's-leave' },
+  { key: 'absent', label: 'Absent', cls: 's-absent' },
+  { key: 'notin', label: 'Not in yet', cls: 's-notin' },
+  { key: 'off', label: 'Off today', cls: 's-off' },
+] as const;
+
+/** Part-to-whole bar of today's statuses (labelled legend with counts). */
+function AttendanceToday({ t, loading, failed }: { t?: TeamToday; loading: boolean; failed: boolean }) {
+  const nav = useNavigate();
+  const c = t?.counts;
+  const values: Record<string, number> = c
+    ? { ontime: c.present - c.late, late: c.late, leave: c.onLeave, absent: c.absent, notin: c.notYetIn, off: Math.max(0, c.total - c.present - c.onLeave - c.absent - c.notYetIn) }
+    : {};
+  return (
+    <section className="db-card dbx-card">
       <div className="db-h">
-        <IconTile name="listChecks" size={32} />
-        <h3>Pending to-do</h3>
-      </div>
-      {!!shown.length && (
-        <ul className="db-tasks">
-          {shown.map((t) => (
-            <DashTask key={t.id} t={t} onDone={() => complete.mutate(t.id)} busy={complete.isPending && complete.variables === t.id} onOpen={() => t.link && nav(t.link)} />
-          ))}
-        </ul>
-      )}
-      {!todos.length &&
-        (failed ? (
-          <div className="db-muted">
-            Couldn’t load your to-dos right now.{' '}
-            <button className="wp-link" onClick={onRetry}>Retry</button>
-          </div>
-        ) : (
-          <div className="db-muted">You’re all caught up.</div>
-        ))}
-      <div className="db-foot">
-        {extra > 0 ? (
-          <button className="db-more" onClick={() => setAll(true)}>
-            +{extra} more
-            <Icon name="arrowRight" size={13} />
-          </button>
-        ) : (
-          <span />
-        )}
-        <div className="wp-menu-anchor">
-          <button
-            className="btn btn-soft"
-            aria-haspopup="menu"
-            aria-expanded={menu}
-            onClick={(e) => {
-              e.stopPropagation();
-              setMenu((m) => !m);
-            }}
-          >
-            <Icon name="plus" size={16} />
-            Add task
-          </button>
-          {menu && (
-            <div className="menu pmenu" role="menu" style={{ left: 'auto', right: 0, top: 'auto', bottom: 'calc(100% + 8px)' }}>
-              <button role="menuitem" onClick={() => setAdd('todo')}>
-                <span className="pmenu-ic" aria-hidden="true">
-                  <Icon name="user" size={16} />
-                </span>
-                Personal to-do
-              </button>
-              {can('tasks.manage') && (
-                <button role="menuitem" onClick={() => setAdd('task')}>
-                  <span className="pmenu-ic" aria-hidden="true">
-                    <Icon name="kanban" size={16} />
-                  </span>
-                  Board task
-                </button>
-              )}
-              <div className="pmenu-sep" aria-hidden="true" />
-              <button role="menuitem" onClick={() => setAll(true)}>
-                <span className="pmenu-ic" aria-hidden="true">
-                  <Icon name="listChecks" size={16} />
-                </span>
-                View all to-dos
-              </button>
-            </div>
-          )}
+        <IconTile name="clock" size={32} />
+        <h3>Today’s attendance</h3>
+        <div className="db-h-end">
+          <span className="dbx-live"><i aria-hidden="true" />Live</span>
         </div>
       </div>
-      {add === 'todo' && <PersonalTodoModal onClose={() => setAdd(null)} />}
-      {add === 'task' && <BoardTaskModal onClose={() => setAdd(null)} />}
-      {all && <AllTodosModal onClose={() => setAll(false)} onAdd={() => setAdd('todo')} />}
+      {loading && <div className="db-muted">Loading…</div>}
+      {failed && !c && <div className="db-muted">Couldn’t load today’s attendance.</div>}
+      {c && (
+        <>
+          <div className="dbx-att-head">
+            <span className="dbx-att-big tnum">{c.present}</span>
+            <span className="dbx-att-of">of {c.total} in today</span>
+          </div>
+          <div className="dbx-seg" role="img" aria-label={SEGMENTS.map((s) => `${s.label} ${values[s.key]}`).join(', ')}>
+            {SEGMENTS.filter((s) => values[s.key]! > 0).map((s) => (
+              <span key={s.key} className={s.cls} style={{ flexGrow: values[s.key] }} title={`${s.label}: ${values[s.key]}`} />
+            ))}
+          </div>
+          <ul className="dbx-legend">
+            {SEGMENTS.filter((s) => s.key !== 'off' || values.off! > 0).map((s) => (
+              <li key={s.key}>
+                <i className={s.cls} aria-hidden="true" />
+                <span>{s.label}</span>
+                <b className="tnum">{values[s.key]}</b>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      <div className="db-foot">
+        <span />
+        <button className="db-pill-link soft" onClick={() => nav('/attendance?view=team')}>
+          Team attendance
+          <Icon name="arrowRight" size={13} />
+        </button>
+      </div>
     </section>
   );
 }
 
-const TODOS_ON_CARD = 3;
-
-/** A to-do on the dashboard card: round check, text, due pill, arrow when it links somewhere. */
-function DashTask({ t, onDone, onOpen, busy }: { t: DashboardTodo; onDone: () => void; onOpen: () => void; busy?: boolean }) {
+function PersonRow({ r, end }: { r: TeamTodayRow; end: ReactNode }) {
   return (
-    <li className={`db-task${t.link ? ' link' : ''}`} onClick={t.link ? onOpen : undefined}>
-      <button
-        type="button"
-        className="db-check"
-        role="checkbox"
-        aria-checked={false}
-        aria-label={t.checkable ? `Mark “${t.text}” done` : 'Clears automatically when done'}
-        title={t.checkable ? 'Mark done' : 'Clears automatically when done'}
-        disabled={!t.checkable || busy}
-        onClick={(e) => {
-          e.stopPropagation();
-          onDone();
-        }}
-      />
-      <div className="db-task-main">
-        <div className="db-task-text">{t.text}</div>
-        <span className={`db-due${t.overdue ? ' overdue' : ''}`}>
-          <i aria-hidden="true" />
-          {t.due}
-        </span>
-      </div>
-      {t.link && (
-        <span className="db-go" aria-hidden="true">
-          <Icon name="arrowRight" size={14} />
-        </span>
-      )}
+    <li className="dbx-person">
+      <span className="dbx-ava" aria-hidden="true">{initials(r.name)}</span>
+      <span className="dbx-person-text">
+        <span className="dbx-person-name">{r.name}</span>
+        <span className="dbx-person-sub">{r.department ?? r.empCode}</span>
+      </span>
+      {end}
     </li>
   );
 }
 
-const TODO_FIELDS: FieldDef[] = [
-  { name: 'title', label: 'Title', type: 'text', span: 2, required: true, placeholder: 'e.g. Prepare sprint demo notes' },
-  { name: 'dueDate', label: 'Due date', type: 'date' },
-  { name: 'note', label: 'Note', type: 'area', placeholder: 'Only you can see personal to-dos.' },
-];
-
-function PersonalTodoModal({ onClose, todo }: { onClose: () => void; todo?: PersonalTodoRow }) {
-  const save = useAction(
-    (v: { title: string; dueDate: string | null; note: string | null }) => (todo ? wpApi.updateTodo(todo.id, v) : wpApi.createTodo(v)),
-    { success: todo ? 'To-do updated' : 'To-do added', invalidate: [wpKeys.dashboard, wpKeys.todos] },
-  );
-  return (
-    <FormModal
-      title={
-        <>
-          <IconTile name={todo ? 'pen' : 'user'} size={34} />
-          <span>{todo ? 'Edit to-do' : 'Add personal to-do'}</span>
-        </>
-      }
-      fields={TODO_FIELDS}
-      initial={todo ? { title: todo.title, dueDate: todo.dueDate ?? '', note: todo.note ?? '' } : undefined}
-      submitLabel={todo ? 'Save' : 'Add to-do'}
-      onSubmit={(v) => save.mutateAsync({ title: String(v.title ?? ''), dueDate: v.dueDate || null, note: v.note || null })}
-      onClose={onClose}
-    />
-  );
-}
-
-/** FORMS.task — creates a real board task through the Work domain's POST /tasks. */
-function BoardTaskModal({ onClose }: { onClose: () => void }) {
-  const me = useMe();
-  const lk = useLookups(['projects', 'employees', 'teams']);
-  const save = useAction((v: Record<string, any>) => wpApi.createTask(v as Parameters<typeof wpApi.createTask>[0]), { success: 'Task added', invalidate: [wpKeys.dashboard, ['work']] });
-  const fields = useMemo<FieldDef[]>(
-    () => [
-      { name: 'title', label: 'Title', type: 'text', span: 2, required: true },
-      { name: 'projectId', label: 'Project', type: 'select', required: true, options: opts(lk.data, 'projects') },
-      { name: 'moduleName', label: 'Module', type: 'text', placeholder: 'e.g. Billing' },
-      { name: 'assigneeEmployeeId', label: 'Assignee', type: 'select', options: opts(lk.data, 'employees'), placeholder: 'Unassigned' },
-      { name: 'estimatedHours', label: 'Estimated hours', type: 'number', placeholder: 'e.g. 6', required: true },
-      { name: 'dueDate', label: 'Due date', type: 'date' },
-      { name: 'departmentId', label: 'Team board', type: 'select', required: true, options: opts(lk.data, 'teams') },
-      { name: 'description', label: 'Description', type: 'area' },
-    ],
-    [lk.data],
-  );
-  if (lk.isLoading) return null;
-  return (
-    <FormModal
-      title={
-        <>
-          <IconTile name="kanban" size={34} />
-          <span>Add task</span>
-        </>
-      }
-      wide
-      fields={fields}
-      submitLabel="Add task"
-      initial={{ assigneeEmployeeId: me.employeeId ?? '' }}
-      onSubmit={(v) => save.mutateAsync({ ...v, estimatedHours: v.estimatedHours ?? null })}
-      onClose={onClose}
-    />
-  );
-}
-
-function AllTodosModal({ onClose, onAdd }: { onClose: () => void; onAdd: () => void }) {
+/** People on leave or absent today, so a leader knows who isn't available. */
+function WhosOut({ t, loading }: { t?: TeamToday; loading: boolean }) {
   const nav = useNavigate();
-  const { data, isLoading } = useQuery({ queryKey: wpKeys.todos, queryFn: wpApi.todos });
-  const [edit, setEdit] = useState<PersonalTodoRow | null>(null);
-  const inv = [wpKeys.dashboard, wpKeys.todos];
-  const complete = useAction((id: string) => wpApi.completeTodo(id), { success: 'Marked done', invalidate: inv });
-  const reopen = useAction((id: string) => wpApi.reopenTodo(id), { success: 'Moved back to your list', invalidate: inv });
-  const remove = useAction((id: string) => wpApi.deleteTodo(id), { success: 'To-do deleted', invalidate: inv });
-  const others = (data?.items ?? []).filter((t) => t.source !== 'PERSONAL');
-  const personal = data?.personal ?? [];
+  const rows = (t?.rows ?? []).filter((r) => /leave|absent|missed/i.test(r.status));
+  const kind = (s: string) => (/leave/i.test(s) ? 'leave' : 'absent');
   return (
-    <Modal
-      title={
-        <>
-          <IconTile name="listChecks" size={34} />
-          <span>Pending to-do</span>
-        </>
-      }
-      onClose={onClose}
-      wide
-      actions={
-        <>
-          <button className="btn btn-secondary" onClick={onClose}>Close</button>
-          <button
-            className="btn btn-primary"
-            onClick={() => {
-              onClose();
-              onAdd();
-            }}
-          >
-            <Icon name="plus" size={16} />
-            Add personal to-do
-          </button>
-        </>
-      }
-    >
-      {isLoading && <Loading />}
-      {data && (
-        <div className="db-all">
-          <section className="db-all-sec">
-            <div className="db-all-h">
-              <span className="db-all-ic" aria-hidden="true">
-                <Icon name="briefcase" size={16} />
-              </span>
-              <span>From your work · clears automatically</span>
-              <span className="db-all-n">{others.length}</span>
-            </div>
-            {!!others.length && (
-              <ul className="db-tasks">
-                {others.map((t) => (
-                  <DashTask
-                    key={t.id}
-                    t={t}
-                    onDone={() => undefined}
-                    onOpen={() => {
-                      onClose();
-                      if (t.link) nav(t.link);
-                    }}
-                  />
-                ))}
-              </ul>
-            )}
-            {!others.length && <div className="db-muted">Nothing waiting on you.</div>}
-          </section>
-          <section className="db-all-sec personal">
-            <div className="db-all-h">
-              <span className="db-all-ic" aria-hidden="true">
-                <Icon name="lock" size={16} />
-              </span>
-              <span>Personal · only you can see these</span>
-              <span className="db-all-n">{personal.length}</span>
-            </div>
-            {!!personal.length && (
-              <ul className="db-tasks">
-                {personal.map((p) => (
-                  <li key={p.id} className={`db-task${p.completedAt ? ' is-done' : ''}`}>
-                    <button
-                      type="button"
-                      className={`db-check${p.completedAt ? ' done' : ''}`}
-                      role="checkbox"
-                      aria-checked={!!p.completedAt}
-                      aria-label={p.completedAt ? 'Reopen' : 'Mark done'}
-                      onClick={() => (p.completedAt ? reopen.mutate(p.id) : complete.mutate(p.id))}
-                    />
-                    <div className="db-task-main">
-                      <div className={`db-task-text${p.completedAt ? ' wp-strike' : ''}`}>
-                        {p.title}
-                        {p.note && <span className="faint"> · {p.note}</span>}
-                      </div>
-                      <span className={`db-due${p.completedAt ? ' done' : p.overdue ? ' overdue' : ''}`}>
-                        <i aria-hidden="true" />
-                        {p.completedAt ? 'Done' : p.due}
-                      </span>
-                    </div>
-                    <span className="db-task-acts">
-                      {!p.completedAt && (
-                        <button className="db-icon-btn" onClick={() => setEdit(p)} aria-label={`Edit ${p.title}`} title="Edit">
-                          <Icon name="pen" size={14} />
-                        </button>
-                      )}
-                      <button className="db-icon-btn danger" onClick={() => remove.mutate(p.id)} aria-label={`Delete ${p.title}`} title="Delete">
-                        <Icon name="xCircle" size={15} />
-                      </button>
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-            {!personal.length && <div className="db-muted">No personal to-dos. Add one for anything you want to remember.</div>}
-          </section>
+    <section className="db-card dbx-card">
+      <div className="db-h">
+        <IconTile name="users" size={32} />
+        <h3>Who’s out today</h3>
+        {!!rows.length && <span className="db-count-pill tnum">{rows.length}</span>}
+      </div>
+      {loading && <div className="db-muted">Loading…</div>}
+      {t && !rows.length && (
+        <div className="dbx-empty">
+          <span className="dbx-empty-ic"><Icon name="check" size={22} /></span>
+          <b>Everyone’s available</b>
+          <span>No one is on leave or absent today.</span>
         </div>
       )}
-      {edit && <PersonalTodoModal todo={edit} onClose={() => setEdit(null)} />}
-    </Modal>
+      {!!rows.length && (
+        <ul className="dbx-people">
+          {rows.slice(0, 6).map((r) => (
+            <PersonRow key={r.employeeId} r={r} end={<span className={`dbx-chip ${kind(r.status)}`}>{r.status}</span>} />
+          ))}
+        </ul>
+      )}
+      {rows.length > 6 && (
+        <div className="db-foot">
+          <button className="db-more" onClick={() => nav('/attendance?view=team')}>
+            +{rows.length - 6} more
+            <Icon name="arrowRight" size={13} />
+          </button>
+        </div>
+      )}
+    </section>
   );
 }
 
-// ── Awaiting your approval ─────────────────────────────────────────────────
+// ── Needs attention ────────────────────────────────────────────────────────
 
-/** Icon + colour per approval queue (unknown keys fall back to a check). */
-const APPROVAL_LOOK: Record<string, { icon: IconName; tone: string }> = {
-  scorecards: { icon: 'star', tone: 'violet' },
-  appraisals: { icon: 'award', tone: 'amber' },
-  timesheets: { icon: 'clock', tone: 'blue' },
-  regularizations: { icon: 'calendarCheck', tone: 'teal' },
-  'idle-claims': { icon: 'hourglass', tone: 'rose' },
-  helpdesk: { icon: 'lifebuoy', tone: 'slate' },
-  leave: { icon: 'sun', tone: 'green' },
-  documents: { icon: 'fileText', tone: 'blue' },
-};
-
-/** Full-width band: one tile per queue, the busiest lit up; the total and "Review now" sit in the header. */
-function ApprovalsCard({ rows }: { rows: { key: string; label: string; count: number; link: string }[] }) {
+/** Approvals still waiting (busiest first) and the analytics insights flagged for attention. */
+function NeedsAttention({ approvals, insights, failed }: { approvals: { key: string; label: string; count: number; link: string }[] | null; insights: AnalyticsDto['insights']; failed: boolean }) {
   const nav = useNavigate();
-  const target = rows.find((r) => r.count > 0) ?? rows[0];
-  const total = rows.reduce((s, r) => s + r.count, 0);
+  const open = (approvals ?? []).filter((r) => r.count > 0).sort((x, y) => y.count - x.count);
+  const flags = insights.filter((i) => i.tone !== 'good').slice(0, 3);
+  const total = open.reduce((s, r) => s + r.count, 0);
   return (
-    <section className="db-card db-appr-card">
+    <section className="db-card dbx-card">
       <div className="db-h">
-        <IconTile name="checkCircle" size={32} />
-        <h3>Awaiting your approval</h3>
+        <IconTile name="bell" size={32} />
+        <h3>Needs attention</h3>
         <div className="db-h-end">
-          <span className="db-appr-total tnum">{total} pending</span>
-          <button className="db-pill-link" disabled={!target} onClick={() => target && nav(target.link)}>
-            Review now
+          {approvals && (
+            <button className="db-pill-link soft" onClick={() => nav('/inbox')}>
+              Inbox{total ? ` · ${total}` : ''}
+              <Icon name="arrowRight" size={13} />
+            </button>
+          )}
+        </div>
+      </div>
+      {failed && <div className="db-muted">Couldn’t load approvals right now.</div>}
+      {!open.length && !flags.length && !failed && (
+        <div className="dbx-empty">
+          <span className="dbx-empty-ic"><Icon name="check" size={22} /></span>
+          <b>All clear</b>
+          <span>Nothing is waiting for a decision.</span>
+        </div>
+      )}
+      {!!open.length && (
+        <ul className="dbx-attn">
+          {open.slice(0, 5).map((r) => {
+            const look = queueLook(r.key);
+            return (
+              <li key={r.key}>
+                <button type="button" className={`dbx-attn-row t-${look.tone}`} onClick={() => nav(r.link)}>
+                  <span className="dbx-attn-ic" aria-hidden="true"><Icon name={look.icon} size={15} /></span>
+                  <span className="dbx-attn-label">{r.label}</span>
+                  <b className="tnum">{r.count}</b>
+                  <Icon name="chevronRight" size={15} className="dbx-attn-go" />
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {!!flags.length && (
+        <>
+          <div className="dbx-sub-h">Insights</div>
+          <ul className="dbx-insights">
+            {flags.map((i) => (
+              <li key={i.key} className={`is-${i.tone}${i.link ? ' is-link' : ''}`} onClick={i.link ? () => nav(i.link!) : undefined}>
+                <Icon name={i.tone === 'attention' ? 'alert' : 'sparkle'} size={15} />
+                <span>
+                  <b>{i.title}</b>
+                  <span>{i.detail}</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
+  );
+}
+
+// ── Trends ─────────────────────────────────────────────────────────────────
+
+/** Headcount over six months with the trend estimate, joiners/leavers totals underneath. */
+function HeadcountTrend({ a }: { a: AnalyticsDto }) {
+  const nav = useNavigate();
+  const joined = a.joiners.reduce((s, p) => s + p.value, 0);
+  const left = a.leavers.reduce((s, p) => s + p.value, 0);
+  const first = a.headcount[0]?.value ?? 0;
+  const now = last(a.headcount);
+  const growth = first ? Math.round(((now - first) / first) * 1000) / 10 : 0;
+  return (
+    <section className="db-card dbx-card">
+      <div className="db-h">
+        <IconTile name="trendingUp" size={32} />
+        <h3>Headcount trend</h3>
+        <div className="db-h-end">
+          <button className="db-pill-link soft" onClick={() => nav('/analytics')}>
+            HR analytics
             <Icon name="arrowRight" size={13} />
           </button>
         </div>
       </div>
-      <div className="db-appr-grid">
-        {rows.map((r) => {
-          const look = APPROVAL_LOOK[r.key] ?? { icon: 'checkCircle' as IconName, tone: 'blue' };
-          return (
-            <button key={r.key} type="button" className={`db-appr-tile t-${look.tone}${r.count ? '' : ' is-clear'}`} onClick={() => nav(r.link)}>
-              <span className="db-appr-ic" aria-hidden="true">
-                <Icon name={look.icon} size={18} />
-              </span>
-              <span className="db-appr-n tnum">{r.count}</span>
-              <span className="db-appr-label">{r.label}</span>
-              <span className="db-appr-go" aria-hidden="true">
-                {r.count ? 'Review' : 'All clear'}
-                <Icon name="arrowRight" size={13} />
-              </span>
-            </button>
-          );
-        })}
+      <ColumnChart label="Headcount by month" points={a.headcount} estimates={a.forecast.headcount.slice(0, 2)} height={190} />
+      <div className="dbx-facts">
+        <div><span>Joined</span><b className="tnum">{joined}</b><small>last 6 months</small></div>
+        <div><span>Left</span><b className="tnum">{left}</b><small>last 6 months</small></div>
+        <div><span>Growth</span><b className="tnum">{growth > 0 ? '+' : ''}{growth}%</b><small>since {monthLabel(a.headcount[0]?.month ?? '')}</small></div>
       </div>
+    </section>
+  );
+}
+
+/** People per department (single hue, sorted), with each department's absence rate. */
+function Departments({ a }: { a: AnalyticsDto }) {
+  const rows = [...a.departments].sort((x, y) => y.headcount - x.headcount).slice(0, 7);
+  const max = Math.max(1, ...rows.map((r) => r.headcount));
+  return (
+    <section className="db-card dbx-card">
+      <div className="db-h">
+        <IconTile name="layers" size={32} />
+        <h3>Departments</h3>
+        <span className="db-count-pill tnum">{a.departments.length}</span>
+      </div>
+      {!rows.length && <div className="db-muted">No departments yet.</div>}
+      <ul className="dbx-dept">
+        {rows.map((r) => (
+          <li key={r.id ?? r.name} title={`${r.name}: ${r.headcount} people · ${r.absenceRatePct}% absence`}>
+            <span className="dbx-dept-name">{r.name}</span>
+            <span className="dbx-dept-bar"><i style={{ width: `${(r.headcount / max) * 100}%` }} /></span>
+            <b className="tnum">{r.headcount}</b>
+            <small className="tnum">{r.headcount ? `Absence rate ${Math.round(r.absenceRatePct * 10) / 10}%` : 'No one assigned yet'}</small>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+// ── Holidays ───────────────────────────────────────────────────────────────
+
+function HolidaysCard({ rows, loading }: { rows?: HolidayGroup[]; loading: boolean }) {
+  return (
+    <section className="db-card dbx-card">
+      <div className="db-h">
+        <IconTile name="sun" size={32} />
+        <h3>Upcoming holidays</h3>
+      </div>
+      {loading && <div className="db-muted">Loading…</div>}
+      {rows && !rows.length && <div className="db-muted">No holidays coming up.</div>}
+      {!!rows?.length && (
+        <ul className="dbx-hol">
+          {rows.slice(0, 3).map((h) => {
+            const d = new Date(`${h.from}T00:00:00`);
+            return (
+              <li key={`${h.from}${h.name}`}>
+                <span className="dbx-hol-date" aria-hidden="true">
+                  <small>{d.toLocaleDateString(undefined, { month: 'short' })}</small>
+                  <b>{d.getDate()}</b>
+                </span>
+                <span className="dbx-person-text">
+                  <span className="dbx-person-name">{h.name}</span>
+                  <span className="dbx-person-sub">{d.toLocaleDateString(undefined, { weekday: 'long' })}{h.days > 1 ? ` · ${h.days} days` : ''}{h.type === 'OPTIONAL' ? ' · optional' : ''}</span>
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </section>
   );
 }

@@ -72,6 +72,17 @@ export type CacheDoc = {
   sessionStartedAt: number | null;
   /** IST date whose "Add to weekly timesheet" still has to reach the server. */
   pendingConfirm: string | null;
+  /** The running break was started because the user signed out of the web portal (ends when they're back). */
+  awayBreak?: boolean;
+  /**
+   * Sign-out while punched in stopped tracking here but couldn't finish (entries not synced yet):
+   * the retry still tells the server "on break until back".
+   */
+  signOutBreak?: boolean;
+  /** IST date the "Your shift time is complete" pop-up was shown (once a day, also across restarts). */
+  shiftDoneAskedDay?: string | null;
+  /** Version an automatic update was installing when the tracker quit ("Updated to v…" on the next start). */
+  updatingTo?: string | null;
 };
 
 export const emptyCache = (): CacheDoc => ({

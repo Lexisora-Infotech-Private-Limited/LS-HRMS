@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { HR_POLICY_FOOTNOTE } from '@tracker-shared/copy';
 import type { SettingsRow, TimelineBar, TrackerTab, ViewState } from '@tracker-shared/ipc';
 import { CONFIRM_CODES, run } from '../bridge';
-import { ConfirmDialog, UnpairOfflineDialog } from './Dialogs';
+import { ConfirmDialog, SwitchAccountDialog, UnpairOfflineDialog } from './Dialogs';
 
 const TABS: [TrackerTab, string][] = [
   ['track', 'Tracker'],
@@ -25,7 +25,7 @@ export function Home({ s }: { s: ViewState }) {
             onClick={() => void run({ type: 'tab', tab: key })}
           >
             {label}
-            {key === 'settings' && s.update && <span className="tw-badge" title={`Update v${s.update.version} available`} />}
+            {key === 'settings' && s.update && <span className="tw-badge" title={s.update.stage === 'ready' ? `Update v${s.update.version} ready · installs after punch out` : `Update v${s.update.version} available`} />}
           </button>
         ))}
       </div>
@@ -46,7 +46,7 @@ function TrackerTabView({ s }: { s: ViewState }) {
         <span className="tw-muted-12">{s.shiftLabel}</span>
       </div>
       <div className="tw-timer">
-        <div className="tw-big-timer">{s.worked}</div>
+        <div className="tw-big-timer tw-tnum">{s.workedClock}</div>
         <div className="tw-muted-12">
           worked today · break {s.breakTime} · idle {s.idleTime}
         </div>
@@ -298,7 +298,7 @@ function Timeline({ bars }: { bars: TimelineBar[] }) {
 }
 
 // ── Settings tab ─────────────────────────────────────────────────────────
-type UnpairDialog = null | { kind: 'punchOut' } | { kind: 'offline'; message: string };
+type UnpairDialog = null | { kind: 'punchOut' } | { kind: 'offline'; message: string } | { kind: 'switch' };
 
 function SettingsTab({ s }: { s: ViewState }) {
   const [dialog, setDialog] = useState<UnpairDialog>(null);
@@ -323,14 +323,27 @@ function SettingsTab({ s }: { s: ViewState }) {
         </button>
         <span className="tw-muted-11">{s.lastSyncAt ? `Last synced ${s.lastSyncAt}` : s.queued ? `${s.queued} waiting to sync` : ''}</span>
       </div>
+      {s.account && (
+        <div className="tw-muted-12" data-testid="signed-in-as">
+          Signed in as <b>{s.account.name}</b> · {s.account.email}
+        </div>
+      )}
+      <button type="button" className="btn btn-secondary btn-block" disabled={s.unpair.busy} onClick={() => setDialog({ kind: 'switch' })}>
+        Switch account
+      </button>
       <button type="button" className="btn btn-secondary tw-signout" disabled={s.unpair.busy} onClick={() => void signOut()}>
         {s.unpair.progress ?? 'Sign out & unpair'}
       </button>
+      {dialog?.kind === 'switch' && <SwitchAccountDialog current={s.account?.name ?? 'Someone'} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'punchOut' && (
         <ConfirmDialog
-          title="Punch out and unpair?"
-          body="You're punched in on this device. Punching out closes today's session, syncs your time and then unpairs this device."
-          confirmLabel="Punch out & unpair"
+          title={s.mode === 'MONITOR_ONLY' ? 'Sign out while punched in?' : "You're punched in · go on break?"}
+          body={
+            s.mode === 'MONITOR_ONLY'
+              ? "You're punched in with biometric. Signing out stops tracking and unpairs this device. Your reporting manager and team lead are notified."
+              : "You're still punched in. Signing out puts you on break: you stay punched in, your timer pauses and the time until you're back counts as break (timeline and timesheet too). Sign in again on the web or here, or punch out, to end it. Your time is synced, this device is unpaired, and your reporting manager and team lead are notified."
+          }
+          confirmLabel={s.mode === 'MONITOR_ONLY' ? 'Sign out' : 'Go on break & sign out'}
           onCancel={() => setDialog(null)}
           onConfirm={() => void signOut({ confirmed: true })}
         />
@@ -369,7 +382,7 @@ function SettingRow({ row, s }: { row: SettingsRow; s: ViewState }) {
   if (row.action) {
     const action = row.action;
     return (
-      <button type="button" className="tw-setting is-clickable" title={row.hint} onClick={() => void run(action === 'copyDiagnostics' ? { type: 'copyDiagnostics' } : { type: 'update.open' })}>
+      <button type="button" className="tw-setting is-clickable" title={row.hint} onClick={() => void run({ type: action })}>
         {body}
       </button>
     );

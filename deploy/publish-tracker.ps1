@@ -16,7 +16,8 @@
 
   Uploading needs a Lexisora platform-admin account on that server. The email/password are asked for,
   or taken from LEXISORA_ADMIN_EMAIL / LEXISORA_ADMIN_PASSWORD (and LEXISORA_ADMIN_WORKSPACE).
-  Bump "version" in apps\tracker\package.json before publishing an update.
+  The version comes from apps\tracker\package.json (kept at 1.5.7 by decision: don't bump it;
+  republishing the same version replaces the installer on the server).
 #>
 param(
   [ValidateSet('win', 'linux', 'mac')]

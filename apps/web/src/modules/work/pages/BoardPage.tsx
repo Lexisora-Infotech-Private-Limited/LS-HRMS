@@ -19,6 +19,7 @@ import {
   type TaskStatusKey,
 } from '@lexisora/shared';
 import { HttpError } from '@/lib/api';
+import { useMe } from '@/lib/auth';
 import { useAction } from '@/lib/query';
 import { onRealtime } from '@/lib/socket';
 import { useToast } from '@/lib/toast';
@@ -26,7 +27,7 @@ import { Icon, type IconName } from '@/components/icons';
 import { useLookups, opts } from '@/components/lookups';
 import { Empty, ErrorBlock, Loading, Modal, Tag } from '@/components/ui';
 import { workApi, workKeys } from '../api';
-import { AddTaskModal, AvatarStack, DialogTitle, Person, STATUS_COLOR, WorkHero } from '../components';
+import { AddTaskModal, AvatarStack, DialogTitle, INTERNAL_PROJECT_LABEL, Person, STATUS_COLOR, WorkHero } from '../components';
 import { TaskDrawer } from './TaskDrawer';
 import '../work.css';
 
@@ -38,6 +39,8 @@ const RULES: { title: string; body: string; icon: IconName }[] = [
   { title: 'Every minute tracked', body: 'Lands in your timesheet automatically', icon: 'clock' },
 ];
 
+const INTERNAL_LABEL = INTERNAL_PROJECT_LABEL;
+
 /** Board views are refetched on realtime events; this is only a safety net (e.g. timesheet edits). */
 const REFRESH_MS = 60_000;
 
@@ -46,10 +49,12 @@ export default function BoardPage() {
   const { toast, toastError } = useToast();
   const [params, setParams] = useSearchParams();
   const lk = useLookups(['projects']);
-  const projects = opts(lk.data, 'projects').filter((p) => !/· INT$/.test(p.label));
+  // The Internal project (listed last) holds tasks outside any client project: one board per department.
+  const projects = opts(lk.data, 'projects').map((p) => (/· INT$/.test(p.label) ? { ...p, label: INTERNAL_LABEL } : p));
   const projectId = params.get('project') || projects[0]?.value || '';
   const taskId = params.get('task');
   const [showDone, setShowDone] = useState(false);
+  const me = useMe();
   const [adding, setAdding] = useState(false);
   const [managing, setManaging] = useState(false);
 
@@ -140,11 +145,10 @@ export default function BoardPage() {
                 <Icon name="users" size={15} />Manage members
               </button>
             )}
-            {view?.canCreate && !isLocked && (
-              <button className="btn btn-primary tb-add" onClick={() => setAdding(true)}>
-                <Icon name="plus" size={15} />Add task
-              </button>
-            )}
+            {/* Everyone gets Add task: on a board they can't add to (or with no project at all) the popup picks the board. */}
+            <button className="btn btn-primary tb-add" onClick={() => setAdding(true)}>
+              <Icon name="plus" size={15} />Add task
+            </button>
           </>
         }
       />
@@ -246,16 +250,19 @@ export default function BoardPage() {
         </>
       )}
 
-      {adding && view && (
-        <AddTaskModal
-          projectId={projectId}
-          departmentId={boardId}
-          members={view.members}
-          me={view.viewer.employeeId}
-          canAssignOthers={view.viewer.canManage}
-          onClose={() => setAdding(false)}
-        />
-      )}
+      {adding &&
+        (view?.canCreate && !isLocked ? (
+          <AddTaskModal
+            projectId={projectId}
+            departmentId={boardId}
+            members={view.members}
+            me={view.viewer.employeeId}
+            canAssignOthers={view.viewer.canManage}
+            onClose={() => setAdding(false)}
+          />
+        ) : (
+          <AddTaskModal pickBoard projectId="" departmentId="" members={[]} me={me.employeeId ?? null} canAssignOthers={false} onClose={() => setAdding(false)} />
+        ))}
       {managing && board && <MembersDialog projectId={projectId} departmentId={boardId} onClose={() => setManaging(false)} />}
       {taskId && <TaskDrawer taskId={taskId} onClose={() => setParam({ task: null })} />}
     </div>

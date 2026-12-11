@@ -15,6 +15,8 @@ title Lexisora HRMS - Deploy Launcher
 ::                  deploy.bat status     containers + health
 ::                  deploy.bat logs       follow live logs
 ::                  deploy.bat rebuild    rebuild images after a code update, then start
+::                  deploy.bat quick      quick update: code changes into the running app, no image rebuild
+::                                        (deploy.bat quick web / deploy.bat quick api for one part)
 ::                  deploy.bat backup     database dump + uploaded files into backups\
 ::                  deploy.bat tracker    build the Windows + Linux desktop tracker installers
 ::                  deploy.bat open       open the web portal
@@ -56,6 +58,7 @@ echo   [5]  View Live Logs
 echo.
 echo   --- MAINTAIN ---------------------------------------
 echo   [6]  Rebuild ^& Deploy  ^(after pulling new code^)
+echo   [Q]  Quick Update      ^(code changes in 2-3 min, no image rebuild^)
 echo   [7]  Backup Now        ^(database + uploaded files^)
 echo   [8]  Build Desktop Tracker Installers ^(Windows .exe + Linux .AppImage^)
 echo.
@@ -73,6 +76,7 @@ if "%CHOICE%"=="3" set "ACTION=restart"
 if "%CHOICE%"=="4" set "ACTION=status"
 if "%CHOICE%"=="5" set "ACTION=logs"
 if "%CHOICE%"=="6" set "ACTION=rebuild"
+if /i "%CHOICE%"=="Q" set "ACTION=quick"
 if "%CHOICE%"=="7" set "ACTION=backup"
 if "%CHOICE%"=="8" set "ACTION=tracker"
 if "%CHOICE%"=="9" set "ACTION=open"
@@ -94,6 +98,7 @@ if /i "%A%"=="restart" goto :restart
 if /i "%A%"=="status"  goto :status
 if /i "%A%"=="logs"    goto :logs
 if /i "%A%"=="rebuild" goto :rebuild
+if /i "%A%"=="quick"   goto :quick
 if /i "%A%"=="backup"  goto :backup
 if /i "%A%"=="tracker" goto :tracker
 if /i "%A%"=="open"    goto :open
@@ -208,6 +213,22 @@ exit /b 1
   echo  Showing live logs ^(Ctrl+C to stop watching^)...
   echo.
   docker compose %COMPOSE_FILE_ARGS% logs -f --tail 200
+  goto :done_ok
+
+:quick
+  call :check_docker || goto :done_fail
+  call :require_env || goto :done_fail
+  set "QUICK_PART=all"
+  if /i "%~2"=="web" set "QUICK_PART=web"
+  if /i "%~2"=="api" set "QUICK_PART=api"
+  echo.
+  echo  Quick update ^(!QUICK_PART!^): build on this PC and update the running app...
+  powershell -NoProfile -ExecutionPolicy Bypass -File "deploy\quick-update.ps1" -Only !QUICK_PART!
+  if errorlevel 2 goto :done_fail
+  if errorlevel 1 (
+    echo  ERROR: Quick update failed. See the output above.
+    goto :done_fail
+  )
   goto :done_ok
 
 :backup

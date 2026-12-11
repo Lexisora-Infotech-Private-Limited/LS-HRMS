@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma, type EmployeePayrollProfile, type EmployeeSalary, type SalaryTemplate } from '@prisma/client';
-import { DEFAULT_ESI_SETTINGS, DEFAULT_PF_SETTINGS, formatINR, validateSalaryTemplateLines, type EsiSettings, type PfSettings, type PayrollProfileInput, type SalaryListRow, type SalaryPreview, type SalaryPreviewInput, type SalaryRevisionInput, type SalaryTemplateInput, type SalaryTemplatePreviewInput, type SalaryTemplateRow, type SalaryView } from '@lexisora/shared';
+import { DEFAULT_ESI_SETTINGS, DEFAULT_PF_SETTINGS, formatINR, maskBankAccount, maskPan, validateSalaryTemplateLines, type EsiSettings, type PfSettings, type PayrollProfileInput, type SalaryListRow, type SalaryPreview, type SalaryPreviewInput, type SalaryRevisionInput, type SalaryTemplateInput, type SalaryTemplatePreviewInput, type SalaryTemplateRow, type SalaryView } from '@lexisora/shared';
 import { PrismaService } from '../../../core/prisma/prisma.service';
 import { requireContext } from '../../../core/context/request-context';
 import { hasPerm } from '../../../core/auth/decorators';
@@ -8,7 +8,7 @@ import { AppError, badRequest, conflict, forbidden, notFound } from '../../../co
 import { AuditService } from '../../../core/audit/audit.service';
 import { CryptoService } from '../../../core/crypto/crypto.service';
 import { dd, dk, periodOf, todayKey } from '../common/dates';
-import { buildStructure, lowestWorkingCtc, pickTemplate, templatesOverlap, type SalaryTemplateData, type StructureLine, type TemplateLine } from './salary';
+import { buildStructure, lowestWorkingCtc, pickTemplate, salaryEffectiveFromError, templatesOverlap, type SalaryTemplateData, type StructureLine, type TemplateLine } from './salary';
 import { esiCovered, ptStateFrom, type Declarations } from './statutory';
 
 export type ResolvedProfile = {
@@ -27,7 +27,8 @@ export type ResolvedProfile = {
 };
 
 /** Profile row or defaults (interns → stipend; PT state from branch; regime from the employee record). */
-export function resolveProfile(p: EmployeePayrollProfile | null | undefined, emp: { employmentType: string; taxRegime: string; branch?: { name: string } | null }): ResolvedProfile {
+export function resolveProfile(p: EmployeePayrollProfile | null | undefined, emp: { employmentType: string; taxRegime: string; branch?: { name: string } | null; bankAccountLast4?: string | null; bankAccountEnc?: string | null }): ResolvedProfile {
+  const hasBank = !!(emp.bankAccountLast4 || emp.bankAccountEnc);
   const intern = emp.employmentType === 'INTERN';
   return {
     payType: (p?.payType as 'SALARY' | 'STIPEND') ?? (intern ? 'STIPEND' : 'SALARY'),
@@ -41,7 +42,8 @@ export function resolveProfile(p: EmployeePayrollProfile | null | undefined, emp
     holdReason: p?.holdReason ?? null,
     idleDeductionExempt: p?.idleDeductionExempt ?? false,
     paymentMode: p?.paymentMode ?? 'BANK_TRANSFER',
-    bankVerified: p?.bankVerified ?? true,
+    // Verified only when there is an account on file and the profile hasn't flagged it (a bank change resets the flag).
+    bankVerified: hasBank && (p?.bankVerified ?? true),
   };
 }
 
@@ -101,7 +103,7 @@ export class SalaryService {
     let panMasked: string | null = null;
     try {
       const pan = this.crypto.decrypt(emp.panEnc);
-      panMasked = pan ? `••••${pan.slice(-4)}` : null;
+      panMasked = maskPan(pan);
     } catch {
       panMasked = null;
     }
@@ -115,7 +117,7 @@ export class SalaryService {
       rows,
       revisions: revs.map((r) => ({ id: r.id, effectiveFrom: dk(r.effectiveFrom), ctcAnnualPaise: r.ctcAnnualPaise, grossMonthlyPaise: r.grossMonthlyPaise, reason: r.reason, by: r.createdByName, status: r.status })),
       statutory: { uan: emp.uan, pfEnabled: prof.pfEnabled, pfCeilingOpted: prof.pfCeilingOpted, esiCovered: current ? prof.payType === 'SALARY' && (current.esiConfig as unknown as EsiSettings | null)?.enabled !== false && esiCovered(current.grossMonthlyPaise, prof.esiMode, ((current.esiConfig as unknown as EsiSettings | null)?.grossLimit ?? 21000) * 100) : false, ptState: prof.ptStateCode, taxRegime: prof.taxRegime, panMasked },
-      bank: { accountMasked: emp.bankAccountLast4 ? `XXXX XXXX ${emp.bankAccountLast4}` : null, ifsc: emp.bankIfsc, bankName: emp.bankName, verified: prof.bankVerified },
+      bank: { accountMasked: maskBankAccount(emp.bankAccountLast4), ifsc: emp.bankIfsc, bankName: emp.bankName, verified: prof.bankVerified },
       profile: { payrollHold: prof.payrollHold, holdReason: prof.holdReason, idleDeductionExempt: prof.idleDeductionExempt, esiMode: prof.esiMode, paymentMode: prof.paymentMode },
       canEdit: hasPerm(ctx, 'payroll.manage'),
     };
@@ -149,6 +151,8 @@ export class SalaryService {
     const ctx = requireContext();
     const emp = await this.prisma.employee.findUnique({ where: { id: employeeId }, include: { leavepayPayrollProfile: true, branch: true } });
     if (!emp) throw notFound('Employee');
+    const effectiveProblem = salaryEffectiveFromError(input.effectiveFrom, emp.joiningDate ? dk(emp.joiningDate) : null);
+    if (effectiveProblem) throw badRequest(effectiveProblem, 'EFFECTIVE_BEFORE_JOINING');
     const prof = resolveProfile(emp.leavepayPayrollProfile, emp);
     const tpl = await this.templateFor(input.payType, emp.employmentType, input.mode === 'CTC' ? input.amountPaise : input.amountPaise * 12);
     const s = buildStructure(input.mode === 'CTC' ? { ctcAnnualPaise: input.amountPaise } : { grossMonthlyPaise: input.amountPaise }, { payType: input.payType, pfEnabled: prof.pfEnabled, pfCeilingOpted: prof.pfCeilingOpted, esiMode: prof.esiMode, template: tpl?.lines, pf: tpl?.pf, esi: tpl?.esi });

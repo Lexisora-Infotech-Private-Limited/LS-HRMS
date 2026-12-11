@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FORWARD_CONFIRM_MS, TrustedClock, formatDrift } from './clock';
+import { FORWARD_CONFIRM_MS, SERVER_ALIGN_MAX_MS, TrustedClock, formatDrift } from './clock';
 
 const H = 3_600_000;
 
@@ -23,6 +23,57 @@ function fake(startWall = Date.parse('2026-09-29T11:00:00+05:30')) {
     },
   };
 }
+
+describe('TrustedClock · follows the server when the PC clock is a little off', () => {
+  it('PC clock 5 s behind: time moves on to the server time at once, and stays there', () => {
+    const f = fake();
+    const c = new TrustedClock(f.src);
+    expect(c.alignToServer(f.src.wall() + 5_000, 40)).toBe(5_000);
+    expect(c.now()).toBe(f.src.wall() + 5_000);
+    f.advance(60_000);
+    expect(c.now()).toBe(f.src.wall() + 5_000);
+    expect(c.serverAlignMs).toBe(5_000);
+    // Next reply agrees (within 1 s): nothing moves.
+    expect(c.alignToServer(f.src.wall() + 5_400, 40)).toBe(0);
+    // Not a clock change, nothing reported.
+    expect(c.takeChanges()).toEqual([]);
+    expect(c.adjusted).toBe(false);
+  });
+
+  it('PC clock 5 s ahead: handed-out time holds still until the server catches up — never backwards', () => {
+    const f = fake();
+    const c = new TrustedClock(f.src);
+    const before = c.now();
+    expect(c.alignToServer(f.src.wall() - 5_000, 40)).toBe(-5_000);
+    expect(c.now()).toBe(before);
+    f.advance(3_000);
+    expect(c.now()).toBe(before);
+    f.advance(4_000);
+    expect(c.now()).toBe(f.src.wall() - 5_000);
+  });
+
+  it('ignores under a second, slow replies, and skews the server corrects itself (> 5 min)', () => {
+    const f = fake();
+    const c = new TrustedClock(f.src);
+    expect(c.alignToServer(f.src.wall() + 600, 10)).toBe(0);
+    expect(c.alignToServer(f.src.wall() + 5_000, 1_500)).toBe(0);
+    expect(c.alignToServer(f.src.wall() + SERVER_ALIGN_MAX_MS + 1_000, 10)).toBe(0);
+    expect(c.alignToServer(NaN, 10)).toBe(0);
+    expect(c.now()).toBe(f.src.wall());
+  });
+
+  it('a later PC clock change or sleep keeps the server alignment', () => {
+    const f = fake();
+    const c = new TrustedClock(f.src);
+    c.alignToServer(f.src.wall() + 5_000, 40);
+    f.advance(1_000);
+    f.setClock(-2 * H); // clock set back 2 h: the timeline stays continuous, alignment kept
+    f.advance(1_000);
+    expect(c.now()).toBe(f.src.wall() + 2 * H + 5_000);
+    c.notePower('RESUME');
+    expect(c.serverAlignMs).toBe(5_000);
+  });
+});
 
 describe('TrustedClock · clock change detection (spec T5 §5)', () => {
   it('follows the PC clock while nothing changes', () => {

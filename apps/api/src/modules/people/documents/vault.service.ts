@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type { EmployeeDocument, PeopleDocCategory, PeopleDocSource, PeopleDocType, PeopleDocVerification, Prisma } from '@prisma/client';
-import { DOC_CATEGORY_LABELS, type VaultRow } from '@lexisora/shared';
+import { DOC_CATEGORY_LABELS, maskAadhaar, type VaultRow } from '@lexisora/shared';
 import { AuditService } from '../../../core/audit/audit.service';
 import { requireContext } from '../../../core/context/request-context';
 import { AppError, badRequest, forbidden, notFound } from '../../../core/http/errors';
@@ -112,6 +112,7 @@ export class VaultService {
       rejectionReason: d.rejectionReason,
       canDelete: (own && d.source === 'SELF_UPLOAD' && d.verificationStatus !== 'VERIFIED') || (isHrCtx() && d.source !== 'ESIGNED'),
       version: d.version,
+      expiresOn: d.expiresOn ? d.expiresOn.toISOString().slice(0, 10) : null,
     };
   }
 
@@ -140,10 +141,13 @@ export class VaultService {
    * Add a document. Self uploads need HR verification for identity/education types;
    * single-instance types (PAN, Aadhaar…) supersede the current version.
    */
-  async add(employeeId: string, i: { docType: PeopleDocType; fileId: string; title?: string | null; tags?: string[]; source: PeopleDocSource; verificationStatus?: PeopleDocVerification; esignEnvelopeId?: string | null }) {
+  async add(employeeId: string, i: { docType: PeopleDocType; fileId: string; title?: string | null; tags?: string[]; source: PeopleDocSource; verificationStatus?: PeopleDocVerification; esignEnvelopeId?: string | null; expiresOn?: string | null }) {
     const ctx = requireContext();
     const file = await this.prisma.fileObject.findUnique({ where: { id: i.fileId } });
     if (!file) throw badRequest('Upload the file first', 'FILE_MISSING');
+    // Filing a document makes its file readable by the vault's owner, so a self upload may
+    // only file the caller's own upload — never another person's file id.
+    if (i.source === 'SELF_UPLOAD' && !isHrCtx() && file.ownerUserId !== ctx.userId) throw forbidden('You can file only documents you uploaded');
     if (i.source === 'SELF_UPLOAD' && !/^(application\/pdf|image\/(png|jpe?g|webp))$/.test(file.mime)) throw new AppError(422, 'FILE_TYPE', 'Upload a PDF, JPG or PNG');
     if (i.source === 'SELF_UPLOAD' && file.size > 10 * 1024 * 1024) throw new AppError(422, 'FILE_TOO_LARGE', 'Documents are limited to 10 MB');
     if (file.sha256) {
@@ -176,6 +180,7 @@ export class VaultService {
         verifiedAt: verification === 'VERIFIED' && i.source === 'HR_UPLOAD' ? new Date() : null,
         esignEnvelopeId: i.esignEnvelopeId ?? null,
         tags: i.tags ?? [],
+        expiresOn: i.expiresOn ? new Date(`${i.expiresOn}T00:00:00.000Z`) : null,
         uploadedByUserId: ctx.userId ?? null,
       } as Prisma.EmployeeDocumentUncheckedCreateInput,
     });
@@ -196,7 +201,7 @@ export class VaultService {
   }
 
   /** Vault "Upload document" (self) or HR upload onto someone's profile. */
-  async upload(employeeId: string, i: { docType: PeopleDocType; fileId: string; title?: string | null; tags?: string | null }) {
+  async upload(employeeId: string, i: { docType: PeopleDocType; fileId: string; title?: string | null; tags?: string | null; expiresOn?: string | null }) {
     this.assertVaultAccess(employeeId);
     const ctx = requireContext();
     const self = ctx.employeeId === employeeId;
@@ -204,7 +209,7 @@ export class VaultService {
       throw forbidden('Signed and generated documents are added by the system');
     }
     const tags = (i.tags ?? '').split(',').map((t) => t.trim()).filter(Boolean).slice(0, 10);
-    const doc = await this.add(employeeId, { docType: i.docType, fileId: i.fileId, title: i.title, tags, source: self ? 'SELF_UPLOAD' : 'HR_UPLOAD' });
+    const doc = await this.add(employeeId, { docType: i.docType, fileId: i.fileId, title: i.title, tags, expiresOn: i.expiresOn ?? null, source: self ? 'SELF_UPLOAD' : 'HR_UPLOAD' });
     return this.toRow(doc);
   }
 
@@ -264,7 +269,7 @@ export class VaultService {
     });
     const emps = await this.prisma.employee.findMany({ where: { id: { in: rows.map((r) => r.employeeId) } }, select: { id: true, fullName: true, empCode: true, panEnc: true, aadhaarLast4: true } });
     const em = new Map(emps.map((e) => [e.id, e]));
-    return rows.map((d) => ({ ...this.toRow(d), employeeId: d.employeeId, employee: em.get(d.employeeId)?.fullName ?? '—', empCode: em.get(d.employeeId)?.empCode ?? '', captured: d.docType === 'AADHAAR' && em.get(d.employeeId)?.aadhaarLast4 ? `XXXX XXXX ${em.get(d.employeeId)!.aadhaarLast4}` : null }));
+    return rows.map((d) => ({ ...this.toRow(d), employeeId: d.employeeId, employee: em.get(d.employeeId)?.fullName ?? '—', empCode: em.get(d.employeeId)?.empCode ?? '', captured: d.docType === 'AADHAAR' ? maskAadhaar(em.get(d.employeeId)?.aadhaarLast4) : null }));
   }
 
   async pendingCount() {

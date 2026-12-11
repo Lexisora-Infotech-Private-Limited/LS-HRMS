@@ -14,6 +14,8 @@ export type Viewer = {
   canManageProjects: boolean;
   /** Department ids I lead (Department.leadEmployeeId). */
   leadsDepartments: string[];
+  /** My own department (the Internal project's board I work on). */
+  departmentId: string | null;
 };
 
 export type BoardRights = {
@@ -40,8 +42,14 @@ export class WorkAccessService {
   async viewer(): Promise<Viewer> {
     const ctx = requireContext();
     const employeeId = ctx.employeeId ?? null;
-    const leads = employeeId ? await this.prisma.department.findMany({ where: { leadEmployeeId: employeeId }, select: { id: true } }) : [];
+    const [leads, me] = employeeId
+      ? await Promise.all([
+          this.prisma.department.findMany({ where: { leadEmployeeId: employeeId }, select: { id: true } }),
+          this.prisma.employee.findFirst({ where: { id: employeeId }, select: { departmentId: true } }),
+        ])
+      : [[], null];
     return {
+      departmentId: me?.departmentId ?? null,
       employeeId,
       userId: ctx.userId ?? null,
       name: ctx.userName ?? 'System',
@@ -83,7 +91,8 @@ export class WorkAccessService {
   }
 
   /**
-   * A project's QA team: the QA department's lead and the people allocated to the project's QA board.
+   * A project's QA team: the QA department's lead, the people allocated to the project's QA board and
+   * the project's members with the QA role (they are auto-allocated to that board; older rows may not be).
    * Empty when the project has no QA board (then the board leads review QA). They get the "ready for
    * QA" notice and may open every board of the project to test what lands in QA.
    */
@@ -94,8 +103,11 @@ export class WorkAccessService {
     const p = await this.prisma.project.findFirst({ where: { id: projectId }, select: { boardDepartmentIds: true } });
     if (!p?.boardDepartmentIds.includes(qa.id)) return team;
     if (qa.leadEmployeeId) team.add(qa.leadEmployeeId);
-    const rows = await this.prisma.boardMember.findMany({ where: { projectId, departmentId: qa.id }, select: { employeeId: true } });
-    for (const r of rows) team.add(r.employeeId);
+    const [rows, qaMembers] = await Promise.all([
+      this.prisma.boardMember.findMany({ where: { projectId, departmentId: qa.id }, select: { employeeId: true } }),
+      this.prisma.projectMember.findMany({ where: { projectId, role: 'QA' }, select: { employeeId: true } }),
+    ]);
+    for (const r of [...rows, ...qaMembers]) team.add(r.employeeId);
     return team;
   }
 
@@ -108,7 +120,7 @@ export class WorkAccessService {
 
   /** Rights on one department board of a project. */
   async boardRights(v: Viewer, project: { id: string; leadEmployeeId: string | null; isSystem?: boolean }, departmentId: string): Promise<BoardRights> {
-    if (project.isSystem) return { canView: true, canManage: v.viewAll, canAllocate: false, qaReviewer: v.viewAll };
+    if (project.isSystem) return this.internalRights(v, departmentId);
     const isAllocated = v.employeeId
       ? (await this.prisma.boardMember.count({ where: { projectId: project.id, departmentId, employeeId: v.employeeId } })) > 0
       : false;
@@ -119,6 +131,23 @@ export class WorkAccessService {
       isProjectLead: !!v.employeeId && project.leadEmployeeId === v.employeeId,
     });
     return this.withQa(v, project.id, base);
+  }
+
+  /**
+   * The Internal project (tasks outside any client project) has one board per department: everyone
+   * adds tasks on their own department's board; that department's lead and viewAll manage it.
+   */
+  internalRights(v: Viewer, departmentId: string | null): BoardRights {
+    const lead = !!departmentId && v.leadsDepartments.includes(departmentId);
+    const canManage = v.viewAll || lead;
+    const own = !departmentId || departmentId === v.departmentId;
+    return { canView: canManage || own, canManage, canAllocate: false, qaReviewer: canManage };
+  }
+
+  /** Internal-project boards this viewer sees: their own department + departments they lead (all for viewAll). */
+  async internalBoardIds(v: Viewer): Promise<string[]> {
+    if (v.viewAll) return (await this.prisma.department.findMany({ orderBy: { name: 'asc' }, select: { id: true } })).map((d) => d.id);
+    return [...new Set([...(v.departmentId ? [v.departmentId] : []), ...v.leadsDepartments])];
   }
 
   /** Map of `${projectId}|${departmentId}` → rights for many boards at once (search, my tasks). */
@@ -152,7 +181,7 @@ export class WorkAccessService {
     if (!t) throw notFound('Task');
     if (!t.project.isSystem && !(await this.canSeeProject(v, t.projectId)) && !(v.employeeId && t.assigneeEmployeeId === v.employeeId)) throw notFound('Task');
     let rights: BoardRights;
-    if (t.project.isSystem) rights = { canView: true, canManage: v.viewAll, canAllocate: false, qaReviewer: v.viewAll };
+    if (t.project.isSystem) rights = this.internalRights(v, t.departmentId);
     else if (!t.departmentId) {
       const lead = !!v.employeeId && t.project.leadEmployeeId === v.employeeId;
       rights = await this.withQa(v, t.projectId, { canView: true, canManage: v.viewAll || lead, canAllocate: false });

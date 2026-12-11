@@ -144,4 +144,10 @@ export class EventsController {
   cancel(@Param('id') id: string) {
     return this.svc.cancelEvent(id);
   }
+
+  @Delete(':id')
+  @RequirePerm('notices.publish.global')
+  remove(@Param('id') id: string) {
+    return this.svc.deleteEvent(id);
+  }
 }

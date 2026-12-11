@@ -25,6 +25,8 @@ import { z } from 'zod';
  *   POST /tracker/heartbeat             trackerHeartbeatSchema      → TrackerHeartbeatResult
  *   POST /tracker/days/:date/confirm                                → TrackerConfirmResult ("Add to weekly timesheet")
  *   POST /tracker/unpair                                            → { ok: true }        ("Sign out & unpair")
+ *   POST /tracker/device/switch         trackerSwitchSchema         → TrackerSwitchResponse ("Switch account", no pairing code)
+ *   POST /tracker/device/handover       trackerHandoverSchema       → TrackerSwitchResponse (follow the web sign-in on this PC)
  *
  * Realtime (socket.io, handshake auth.token = deviceToken; device joins room d:<deviceId>):
  *   see TRACKER_SOCKET_EVENTS.
@@ -72,6 +74,8 @@ export type TrackerPolicyResponse = TrackerPolicy & {
   breakAllowanceMin: number;
   /** Non-null in MONITOR_ONLY mode: copy to show instead of the Punch in button. */
   modeMessage: string | null;
+  /** Admin / CEO: never asked to punch in ("Start your day?" is not shown). */
+  punchExempt?: boolean;
   /** ISO; changes whenever HR saves the policy (compare to detect a push). */
   updatedAt: string;
   serverTime: string;
@@ -131,6 +135,50 @@ export type PairStatusResponse =
     }
   | { status: 'REJECTED' | 'EXPIRED' };
 
+/**
+ * "Switch account" on a paired tracker (shared / borrowed PC): another employee of the same workspace
+ * signs in with their own password and takes the device over without a pairing code. The device
+ * token in the Authorization header proves the PC is already a paired company device.
+ *   dryRun: true  → only checks the sign-in (nothing changes) and returns who would sign in.
+ *   dryRun: false → the current user is signed out of this device (on break when `awayBreak`), the
+ *                   new user gets their own device credential.
+ */
+export const trackerSwitchSchema = trackerLoginSchema.extend({
+  dryRun: z.boolean().optional().default(false),
+  awayBreak: z.boolean().optional().default(false),
+});
+export type TrackerSwitchInput = z.input<typeof trackerSwitchSchema>;
+export type TrackerSwitchResponse = Omit<TrackerLoginResponse, 'pairingToken' | 'expiresAt'> & {
+  /** Absent on a dry run. */
+  deviceToken?: string;
+  deviceId?: string;
+  device?: { hostname: string; os: string; appVersion: string; pairedAt: string };
+  /**
+   * "Switch account" in the tracker only: a 2-minute, one-time code that signs the browser on this PC
+   * in as the same person. The tracker opens <server>/tracker-signin?t=<token>; the web posts it to
+   * POST /auth/tracker-signin, which replaces whoever was signed in in that browser.
+   */
+  webSignIn?: { token: string; expiresAt: string };
+};
+/** Web page the tracker opens after "Switch account", so the browser on this PC follows it. */
+export const TRACKER_WEB_SIGNIN_PATH = '/tracker-signin';
+
+/**
+ * Web → tracker hand-over ("the tracker follows who signed in on the web on this PC"):
+ *   POST /devices/tracker-handover (web session)  → TrackerHandoverCreated: a 2-minute, one-time code;
+ *   the web opens  lexisora-tracker://handover?t=<code>  (the browser asks "Open Lexisora Tracker?");
+ *   POST /tracker/device/handover (device token)  trackerHandoverSchema → TrackerSwitchResponse:
+ *   the tracker, already paired by someone else, moves to the web user with no password or pairing code.
+ */
+export const TRACKER_PROTOCOL = 'lexisora-tracker';
+export type TrackerHandoverCreated = { token: string; expiresAt: string };
+export const trackerHandoverSchema = z.object({
+  token: z.string().trim().min(20).max(200),
+  dryRun: z.boolean().optional().default(false),
+  awayBreak: z.boolean().optional().default(false),
+});
+export type TrackerHandoverInput = z.input<typeof trackerHandoverSchema>;
+
 export const approveDeviceSchema = z.object({ code: z.string().regex(/^\d{6}$/, 'Enter the 6-digit code') });
 export type ApproveDeviceInput = z.infer<typeof approveDeviceSchema>;
 
@@ -165,6 +213,16 @@ export type TrackerEventType = (typeof TRACKER_EVENT_TYPES)[number];
 export const IDLE_RESOLUTIONS = ['WORKING', 'BREAK', 'IDLE'] as const;
 export type IdleResolution = (typeof IDLE_RESOLUTIONS)[number];
 
+/**
+ * What an idle claim says (both go to the Project Lead / RM; approved → counts as work):
+ *   WORKING → "I was working (meeting / call)"
+ *   IDLE    → "Mark as idle" with a reason ("Power cut", "Waiting for a task")
+ */
+export const IDLE_CLAIM_TYPES = ['WORKING', 'IDLE'] as const;
+export type IdleClaimType = (typeof IDLE_CLAIM_TYPES)[number];
+/** Reviewer-facing label of a claim type. */
+export const IDLE_CLAIM_TYPE_LABEL: Record<IdleClaimType, string> = { WORKING: 'Idle marked as work', IDLE: 'Idle · reason given' };
+
 export const IDLE_CAUSES = ['NO_INPUT', 'LOCK', 'SLEEP', 'APP_NOT_RUNNING'] as const;
 export type IdleCause = (typeof IDLE_CAUSES)[number];
 
@@ -193,6 +251,8 @@ export type SegmentKind = (typeof SEGMENT_KINDS)[number];
  *   kind IDLE  + resolution BREAK           → stored IDLE, idleResolution AS_BREAK (counts as break)
  *   kind IDLE  + resolution WORKING         → stored IDLE_WORK, CLAIMED_WORK + IdleClaim PENDING (PL review)
  *   kind IDLE_WORK                          → same as IDLE + WORKING
+ * A claim's `claimType` says which button made it: WORKING ("I was working") or IDLE ("Mark as
+ * idle" + reason). Both are reviewed the same way; approved → work, rejected/pending → deducted.
  * If `resolution` is omitted on an IDLE segment the server looks for an IDLE_RESOLVED event
  * whose `idleFrom` equals the segment start.
  */
@@ -208,6 +268,8 @@ export const activitySegmentSchema = z.object({
   idleCause: z.enum(IDLE_CAUSES).optional(),
   /** Idle claim note ("Client call"), max 140 chars. */
   note: z.string().max(140).optional(),
+  /** On a claimed idle (resolution WORKING): which dialog button made it. Omitted (older trackers) = WORKING. */
+  claimType: z.enum(IDLE_CLAIM_TYPES).optional(),
 });
 export type ActivitySegment = z.infer<typeof activitySegmentSchema>;
 export type ActivitySegmentInput = z.input<typeof activitySegmentSchema>;
@@ -315,6 +377,47 @@ export type TrackerToday = {
   confirmedAt?: string | null;
   /** True when this week's timesheet is already submitted (disables "Add to weekly timesheet"). */
   weekSubmitted?: boolean;
+  /**
+   * Punched-in time today in closed sessions that no tracker recorded (punched in and out on the web
+   * without the tracker). Attendance counts it as worked, so the tracker adds it to "worked today".
+   */
+  untrackedSeconds?: number;
+  /** Tracker device that opened the open session (desktop punches), so a device knows its own session. */
+  punchDeviceId?: string | null;
+  /**
+   * That device is still paired and was seen in the last few minutes. False (signed out, re-paired, PC
+   * off) → any of the person's trackers takes the session over on its own, no "Continue tracking here".
+   */
+  punchDeviceLive?: boolean;
+  /**
+   * The attendance clock the web shows (AttendanceToday): worked = workedSecondsClosed − deductedSeconds
+   * + whole seconds since openSessionStart (until breakSince). While nothing local is unsynced the
+   * tracker shows this same number, so web and tracker show the same second.
+   */
+  clock?: TrackerAttendanceClock | null;
+  /**
+   * When today's work ends (IST "HH:MM") for the "Punch out before …?" prompt: mid-shift on a
+   * second-half leave, null on a full leave / holiday / weekly off (no prompt). Absent = shift end.
+   */
+  punchOutBy?: string | null;
+  /**
+   * Worked seconds that complete today's shift (shift − break; half on a half-day leave), for the
+   * "Your shift time is complete" pop-up. null = no work due today; absent = older server (no pop-up).
+   */
+  requiredSeconds?: number | null;
+};
+
+export type TrackerAttendanceClock = {
+  workedSecondsClosed: number;
+  deductedSeconds: number;
+  openSessionStart: string | null;
+  breakSince: string | null;
+  serverNow: string;
+  /**
+   * End of the open session's latest break recorded on the web (signed out while punched in, or web
+   * idle saved as Break). A tracker continuing the session must not fill time before it as work.
+   */
+  lastBreakEnd?: string | null;
 };
 
 export type TrackerPunchResult = { ok: true; direction: 'IN' | 'OUT'; at: string; today: TrackerToday };
@@ -329,7 +432,12 @@ export const TRACKER_SOCKET_EVENTS = {
   syncNow: 'command.syncNow', // {}
   /** The task board moved a card: start timing `taskId`, or stop (taskId null) when `ifActive` is the active task. */
   switchTask: 'command.switchTask', // TrackerSwitchCommand
+  /** Signed out of the web while punched in (START) / back (END): the tracker starts / ends its break. */
+  breakCommand: 'command.break', // TrackerBreakCommand
 } as const;
+
+/** `at`: server time the break started / ended (ISO), so the tracker records the same second the web shows. */
+export type TrackerBreakCommand = { action: 'START' | 'END'; reason: 'SIGN_OUT'; at?: string };
 
 export type TrackerSwitchCommand = { taskId: string | null; ifActive?: string | null; key?: string | null; by?: string | null };
 
@@ -426,6 +534,7 @@ export type IdleClaimRow = {
   minutes: number;
   task: { id: string; key: string; title: string } | null;
   note: string | null;
+  claimType: IdleClaimType;
   status: IdleClaimStatus;
   reviewer: { id: string; name: string } | null;
   decidedAt: string | null;
@@ -447,6 +556,12 @@ export const screenshotsQuery = z.object({
   limit: z.coerce.number().int().min(1).max(500).default(200),
 });
 export type ScreenshotsQuery = z.infer<typeof screenshotsQuery>;
+
+/** Delete specific screenshots (Admin/CEO + HR only). Operates on the exact ids shown. */
+export const screenshotsDeleteSchema = z.object({
+  ids: z.array(z.string().min(1)).min(1).max(500),
+});
+export type ScreenshotsDeleteInput = z.infer<typeof screenshotsDeleteSchema>;
 
 export const screenshotIntervalUpdateSchema = z.object({
   // null clears the override and falls back to the tenant's AttendancePolicy default.

@@ -12,6 +12,8 @@ export const CONFIRM_CODES = {
   earlyPunchOut: 'CONFIRM_EARLY_PUNCH_OUT',
   unpairPunchOut: 'CONFIRM_UNPAIR_PUNCH_OUT',
   unpairOffline: 'UNPAIR_QUEUE_OFFLINE',
+  /** "Switch account": someone is signed in on this tracker — meta { current, next, punchedIn }. */
+  switchAccount: 'CONFIRM_SWITCH_ACCOUNT',
 } as const;
 
 /** Which window a renderer page is (`index.html?w=…`). */

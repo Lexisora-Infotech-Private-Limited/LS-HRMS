@@ -12,7 +12,7 @@ import { dateOf, keyOf } from './lib/time-utils';
 
 export type SegmentRow = { id: string; clientId?: string; employeeId: string; workDate: Date; kind: 'WORK' | 'BREAK' | 'IDLE' | 'IDLE_WORK' | string; taskId: string | null; projectId: string | null; startAt: Date; endAt: Date; durationSec: number; idleResolution: string | null };
 export type DaySummaryRow = { employeeId: string; workDate: Date; workedSec: number; breakSec: number; idleSec: number; idleDeductedSec: number; screenshotCount: number };
-export type IdleClaimRow = { id: string; employeeId: string; segmentId?: string | null; workDate: Date; startAt: Date; endAt: Date; minutes: number; taskId: string | null; projectId?: string | null; note: string | null; status: string };
+export type IdleClaimRow = { id: string; employeeId: string; segmentId?: string | null; workDate: Date; startAt: Date; endAt: Date; minutes: number; taskId: string | null; projectId?: string | null; note: string | null; claimType?: string | null; status: string };
 export type ScreenshotRow = { id: string; employeeId: string; capturedAt: Date; workDate: Date; taskId: string | null; fileId: string | null; thumbFileId: string | null; blurred: boolean };
 export type ProjectRow = { id: string; key: string; name: string; isInternal: boolean; leadEmployeeId: string | null; billable: boolean; status?: string };
 export type TaskRow = { id: string; key: string; title: string; projectId: string; moduleName: string | null; assigneeEmployeeId: string | null; isStanding: boolean; status?: string; estimatedMinutes?: number | null; loggedMinutes?: number };
@@ -56,6 +56,39 @@ export class CrossReader {
 
   async daySummary(employeeId: string, date: string): Promise<DaySummaryRow | null> {
     return (await this.daySummaries([employeeId], date, date))[0] ?? null;
+  }
+
+  /**
+   * Start of a break running now on the desktop tracker since `notBefore` (the open punch-in), across
+   * calendar days (a night shift's break after midnight), or null.
+   */
+  async breakRunningSince(employeeId: string, notBefore: Date): Promise<Date | null> {
+    const last = await this.safe<{ type: string; at: Date } | null>(
+      'trackerEvent',
+      (m) =>
+        m.findFirst({
+          where: { employeeId, at: { gte: notBefore }, type: { in: ['BREAK_START', 'BREAK_END', 'PUNCH_IN', 'PUNCH_OUT'] } },
+          orderBy: { at: 'desc' },
+          select: { type: true, at: true },
+        }),
+      null,
+    );
+    return last?.type === 'BREAK_START' ? last.at : null;
+  }
+
+  /** Start of a break running now on the desktop tracker (its last break/punch event is a BREAK_START), or null. */
+  async breakSince(employeeId: string, date: string, notBefore: Date): Promise<Date | null> {
+    const last = await this.safe<{ type: string; at: Date } | null>(
+      'trackerEvent',
+      (m) =>
+        m.findFirst({
+          where: { employeeId, workDate: dateOf(date), type: { in: ['BREAK_START', 'BREAK_END', 'PUNCH_IN', 'PUNCH_OUT'] } },
+          orderBy: { at: 'desc' },
+          select: { type: true, at: true },
+        }),
+      null,
+    );
+    return last?.type === 'BREAK_START' && last.at >= notBefore ? last.at : null;
   }
 
   idleClaims(employeeId: string, from: string, to: string): Promise<IdleClaimRow[]> {

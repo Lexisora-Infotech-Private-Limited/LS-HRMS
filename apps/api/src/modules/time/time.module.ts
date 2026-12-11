@@ -11,6 +11,8 @@ import { PeriodLockService } from './services/period-lock.service';
 import { PolicyService } from './services/policy.service';
 import { RegularizationService } from './services/regularization.service';
 import { TimesheetService } from './services/timesheet.service';
+import { WorkforceService } from './services/workforce.service';
+import { WorkforceController } from './workforce.controller';
 
 /**
  * Time domain: attendance (punch, day computation, biometric), shifts, locations, policy,
@@ -18,7 +20,7 @@ import { TimesheetService } from './services/timesheet.service';
  * Exports AttendanceService (tracker: desktop punches) and PeriodLockService (leavepay).
  */
 @Module({
-  controllers: TIME_CONTROLLERS,
+  controllers: [...TIME_CONTROLLERS, WorkforceController],
   providers: [
     CrossReader,
     PolicyService,
@@ -30,6 +32,7 @@ import { TimesheetService } from './services/timesheet.service';
     BiometricService,
     TimesheetService,
     ApprovalService,
+    WorkforceService,
     TimeRegistry,
   ],
   exports: [AttendanceService, PeriodLockService, PolicyService, TimesheetService],

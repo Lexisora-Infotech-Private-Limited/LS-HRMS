@@ -22,6 +22,14 @@ import { PeriodLockPort } from './payroll/period-lock.port';
 import { UkPayrollController, UkPayrollService } from './payroll/uk/uk-payroll.service';
 import { PayrollController, PayslipsController, PayslipTemplateController, SalaryController, SalaryTemplatesController } from './payroll/payroll.controller';
 import { periodLabel } from './common/dates';
+import { ComplianceRegistry } from '../../core/registry/compliance.registry';
+import { DelegationService } from '../../core/org/delegation.service';
+import { ExpensesController } from './expenses/expenses.controller';
+import { ExpensesService } from './expenses/expenses.service';
+import { hasPerm } from '../../core/auth/decorators';
+import { AssistantService } from '../../core/assistant/assistant.service';
+import { registerLeavepayAssistantTools } from './leavepay.assistant';
+import { overtimePayPaise, type OvertimeKind, type OvertimePolicy } from '@lexisora/shared';
 
 /**
  * Leave + payroll domain (docs/specs/spec-leavepay.md). Imports TimeModule for
@@ -29,8 +37,8 @@ import { periodLabel } from './common/dates';
  */
 @Module({
   imports: [TimeModule],
-  controllers: [LeaveController, PayrollController, PayslipsController, SalaryController, SalaryTemplatesController, PayslipTemplateController, UkPayrollController],
-  providers: [WorkCalendarService, LeaveLedgerService, LeaveRequestsService, LeaveAdminService, LeaveLateArrivalService, LeaveJobs, SalaryService, PayrollEngineService, PayrollService, PayslipService, PeriodLockPort, UkPayrollService],
+  controllers: [LeaveController, PayrollController, PayslipsController, SalaryController, SalaryTemplatesController, PayslipTemplateController, UkPayrollController, ExpensesController],
+  providers: [WorkCalendarService, LeaveLedgerService, LeaveRequestsService, LeaveAdminService, LeaveLateArrivalService, LeaveJobs, SalaryService, PayrollEngineService, PayrollService, PayslipService, PeriodLockPort, UkPayrollService, ExpensesService],
   exports: [LeaveRequestsService, SalaryService],
 })
 export class LeavepayModule implements OnModuleInit {
@@ -44,9 +52,47 @@ export class LeavepayModule implements OnModuleInit {
     private readonly admin: LeaveAdminService,
     private readonly payroll: PayrollService,
     private readonly lateArrival: LeaveLateArrivalService,
+    private readonly ukPayroll: UkPayrollService,
+    private readonly compliance: ComplianceRegistry,
+    private readonly delegation: DelegationService,
+    private readonly expenses: ExpensesService,
+    private readonly assistant: AssistantService,
   ) {}
 
   onModuleInit() {
+    // AI HR assistant: the asker's own leave, payslips and expense claims.
+    registerLeavepayAssistantTools(this.assistant, this.prisma);
+    // Out-of-office delegation: pending time-off requests follow the delegate and come back after.
+    this.delegation.register('leave', { reassign: (from, to) => this.requests.delegateAway(from, to), release: (from, to) => this.requests.delegationEnded(from, to) });
+    this.delegation.register('expenses', { reassign: (from, to) => this.expenses.delegateAway(from, to), release: (from, to) => this.expenses.delegationEnded(from, to) });
+
+    // Expense claims waiting on me (Approvals inbox, dashboard card).
+    this.approvals.register(async (ctx) => {
+      if (!hasPerm(ctx, 'expenses.approve') && !hasPerm(ctx, 'expenses.manage')) return null;
+      const p = await this.expenses.pendingFor(ctx);
+      return { key: 'expenses', label: 'Expense claims', count: p.count, link: '/expenses?tab=team', oldestAt: p.oldestAt };
+    });
+    // Reimbursements paid in a finalised run → the claims are paid.
+    this.events.on('payroll.finalized', async (p: { runId: string }) => {
+      const adj = await this.prisma.payrollAdjustment.findMany({ where: { appliedRunId: p.runId, sourceType: 'EXPENSE', status: 'APPLIED' }, select: { id: true } });
+      await this.expenses.markPaidByPayroll(adj.map((a) => a.id));
+    });
+    fileAccessCheckers.push((fileId) => this.expenses.canOpenReceipt(fileId).catch(() => false));
+    // Approved overtime (time domain) → an Overtime earning in the next pay run, per the company policy.
+    this.events.on('overtime.approved', async (p: { entryId: string; employeeId: string; date: string; minutes: number; kind: OvertimeKind; policy: OvertimePolicy }) => {
+      const sal = await this.prisma.employeeSalary.findFirst({ where: { employeeId: p.employeeId, status: 'ACTIVE' }, orderBy: { effectiveFrom: 'desc' }, select: { grossMonthlyPaise: true } });
+      const amountPaise = overtimePayPaise({ minutes: p.minutes, kind: p.kind, grossMonthlyPaise: sal?.grossMonthlyPaise ?? null }, p.policy);
+      if (amountPaise <= 0) return;
+      const exists = await this.prisma.payrollAdjustment.findFirst({ where: { sourceType: 'OVERTIME', sourceId: p.entryId } });
+      if (exists) return;
+      await this.prisma.payrollAdjustment.create({
+        data: { employeeId: p.employeeId, type: 'OVERTIME', amountPaise, forPeriod: p.date.slice(0, 7), taxable: true, pfApplicable: false, esiApplicable: true, sourceType: 'OVERTIME', sourceId: p.entryId, reason: `${p.date} · ${Math.floor(p.minutes / 60)}h ${p.minutes % 60}m`, createdByName: 'Overtime approval' } as any,
+      });
+    });
+
+    // Compliance centre (UK): pay runs whose FPS nobody has marked as uploaded to HMRC.
+    this.compliance.register('payroll.uk', (ctx) => this.ukPayroll.fpsComplianceItems(ctx.permissions.has('payroll.manage') && ctx.permissions.has('compliance.view')));
+
     this.lookups.register('leaveTypes', async () => {
       const ctx = getContext();
       const hr = !!ctx && (ctx.permissions.has('*') || ctx.permissions.has('leave.manage'));
@@ -58,9 +104,11 @@ export class LeavepayModule implements OnModuleInit {
     this.approvals.register(async (ctx) => {
       if (!ctx.employeeId) return null;
       const can = ctx.permissions.has('leave.approve') || ctx.permissions.has('leave.manage');
-      const count = await this.requests.pendingCountFor(ctx.employeeId);
+      // HR also counts requests at the HR step of two-level approval.
+      const hr = ctx.permissions.has('*') || ctx.permissions.has('leave.manage');
+      const count = await this.requests.pendingCountFor(ctx.employeeId, hr);
       if (!can && !count) return null;
-      return { key: 'leave', label: 'Time-off requests', count, link: '/leave?tab=team' };
+      return { key: 'leave', label: 'Time-off requests', count, link: '/leave?tab=team', oldestAt: count ? await this.requests.pendingOldestFor(ctx.employeeId, hr) : null };
     });
 
     this.search.register('Payslips', async (q, ctx) => {

@@ -1,4 +1,4 @@
-import { KUDOS_LIMITS } from '@lexisora/shared';
+import { KUDOS_LIMITS, type RegionCode } from '@lexisora/shared';
 
 /** Kudos & Employee of the Month rules (spec §4.5). Pure — unit tested. */
 
@@ -29,18 +29,30 @@ export function shiftMonth(month: string, delta: number): string {
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
 }
 
-/** The announce form offers the current month and the previous two. */
-export function eotmMonthOptions(todayKey: string): string[] {
+/**
+ * How many months the announce form offers, counting the current one. India workspaces announce
+ * a month's winner early the next month and backfill past winners, so they get the last year.
+ */
+export const eotmMonthWindow = (region: RegionCode): number => (region === 'IN' ? 12 : 3);
+
+/** The announce form offers the current month and the previous ones in the region's window. */
+export function eotmMonthOptions(todayKey: string, region: RegionCode = 'GB'): string[] {
   const cur = monthOf(todayKey);
-  return [cur, shiftMonth(cur, -1), shiftMonth(cur, -2)];
+  return Array.from({ length: eotmMonthWindow(region) }, (_, i) => shiftMonth(cur, -i));
 }
 
-export function eotmMonthError(month: string, todayKey: string): RuleError | null {
+export function eotmMonthError(month: string, todayKey: string, region: RegionCode = 'GB'): RuleError | null {
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return { status: 422, code: 'EOTM_MONTH', message: 'Pick a month' };
   if (month > monthOf(todayKey)) return { status: 422, code: 'EOTM_FUTURE', message: 'Employee of the Month can’t be announced for a future month' };
-  if (!eotmMonthOptions(todayKey).includes(month)) return { status: 422, code: 'EOTM_MONTH', message: 'Pick the current month or one of the previous two' };
+  if (!eotmMonthOptions(todayKey, region).includes(month)) {
+    const n = eotmMonthWindow(region) - 1;
+    return { status: 422, code: 'EOTM_MONTH', message: n === 2 ? 'Pick the current month or one of the previous two' : `Pick the current month or one of the previous ${n}` };
+  }
   return null;
 }
+
+/** Kudos badges are a UK feature; India workspaces recognise people with Employee of the Month only. */
+export const kudosEnabled = (region: RegionCode): boolean => region !== 'IN';
 
 /** The recipient must have been on the rolls during the month (joined by its last day, not exited before it). */
 export function eotmEligible(e: { status: string; joiningDate: Date | null; exitDate?: Date | null }, month: string): boolean {

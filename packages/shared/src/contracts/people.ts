@@ -68,10 +68,22 @@ export type EmployeeRow = {
   deletedAt?: string | null;
   deletedByName?: string | null;
   deleteReason?: string | null;
+  /** Deleted tab: when the auto-erase removes this record for good (null = auto-erase is off). */
+  eraseOn?: string | null;
 };
 /** Employees → Delete: soft delete with a reason (restorable from the Deleted tab). */
 export const deleteEmployeeSchema = z.object({ reason: z.string().trim().min(3, 'Say why the record is being deleted').max(300) });
 export type DeleteEmployeeInput = z.infer<typeof deleteEmployeeSchema>;
+
+/** Deleted employees are erased for good this many days after delete, unless restored first. */
+export const DEFAULT_DELETED_ERASE_DAYS = 30;
+/** Employees → Deleted → auto-erase setting. null = never erase automatically. */
+export const deletedRetentionSchema = z.object({
+  autoEraseDays: z.number().int().min(1, 'At least 1 day').max(3650, 'At most 3650 days').nullable(),
+});
+export type DeletedRetention = z.infer<typeof deletedRetentionSchema>;
+/** Erase result: REMOVED = no history, the row is gone; ANONYMISED = history kept under "Erased employee". */
+export type EraseEmployeeResult = { ok: true; mode: 'REMOVED' | 'ANONYMISED' };
 export type EmployeeCounts = Record<(typeof EMPLOYEE_TABS)[number], number>;
 
 /**
@@ -88,6 +100,14 @@ const employeeIdentityFields = {
 };
 export const EMPLOYEE_IDENTITY_KEYS = Object.keys(employeeIdentityFields) as (keyof typeof employeeIdentityFields)[];
 export type EmployeeIdentityInput = { [K in keyof typeof employeeIdentityFields]?: string | null };
+
+/** An Emp ID typed by HR (Add / Edit employee): upper-cased, 3–20 letters, digits or dashes. */
+export const EMP_CODE_PATTERN = /^[A-Z0-9-]{3,20}$/;
+export const EMP_CODE_HINT = 'Use 3–20 letters, digits or dashes';
+export const empCodeSchema = z.string().trim().toUpperCase().regex(EMP_CODE_PATTERN, EMP_CODE_HINT);
+
+/** Next free Emp ID per employment type, shown pre-filled in Add employee (nothing is reserved). */
+export type NextEmpCodes = Record<(typeof PEOPLE_EMPLOYMENT_TYPES)[number], string>;
 
 export const createEmployeeSchema = z.object({
   ...employeeIdentityFields,
@@ -109,21 +129,32 @@ export const createEmployeeSchema = z.object({
   branchId: z.string().optional().nullable(),
   photoFileId: z.string().optional().nullable(),
   gender: optStr,
-  empCodeOverride: z
-    .string()
-    .trim()
-    .toUpperCase()
-    .regex(/^[A-Z0-9-]{3,20}$/, 'Use 3–20 letters, digits or dashes')
-    .optional()
-    .nullable(),
+  empCodeOverride: empCodeSchema.optional().nullable(),
   skipOnboarding: z.boolean().optional().default(false),
   sendInvite: z.boolean().optional().default(true),
 });
 export type CreateEmployeeInput = z.infer<typeof createEmployeeSchema>;
 
+/**
+ * Bank & statutory details HR enters or corrects after onboarding (India; Edit employee). Empty = unchanged.
+ * The account number is stored encrypted (only its last 4 are kept in clear); employees cannot change these themselves.
+ */
+const employeeBankFields = {
+  bankName: z.string().trim().max(80).optional().nullable(),
+  bankAccountNumber: noSpaces.optional().nullable(),
+  bankIfsc: noSpaces.transform((s) => s.toUpperCase()).optional().nullable(),
+  uan: noSpaces.optional().nullable(),
+  esicNumber: noSpaces.optional().nullable(),
+};
+export const EMPLOYEE_BANK_KEYS = Object.keys(employeeBankFields) as (keyof typeof employeeBankFields)[];
+export type EmployeeBankInput = { [K in keyof typeof employeeBankFields]?: string | null };
+
 export const updateEmployeeSchema = z.object({
   ...employeeIdentityFields,
+  ...employeeBankFields,
   fullName: z.string().trim().min(2).max(120).optional(),
+  /** HR renames the Emp ID; it must not be used by anyone else (deleted records included). */
+  empCode: empCodeSchema.optional(),
   personalEmail: z.string().trim().toLowerCase().email().optional().nullable(),
   phone: z.string().trim().regex(/^\+?[0-9 ()X-]{10,18}$/, 'Enter a valid phone number').optional(),
   departmentId: z.string().optional().nullable(),
@@ -132,6 +163,8 @@ export const updateEmployeeSchema = z.object({
   managerId: z.string().optional().nullable(),
   employmentType: z.enum(PEOPLE_EMPLOYMENT_TYPES).optional(),
   workMode: z.enum(PEOPLE_WORK_MODES).optional(),
+  /** HR: "Punch-in not required" (e.g. the CEO). Off = punches like everyone else. */
+  punchExempt: z.boolean().optional(),
   joiningDate: dateStr.optional(),
   shiftId: z.string().optional().nullable(),
   workLocationId: z.string().optional().nullable(),
@@ -143,10 +176,12 @@ export const updateEmployeeSchema = z.object({
   address: optStr,
   emergencyContactName: optStr,
   emergencyContactPhone: optStr,
+  probationEndDate: optDate,
+  contractEndDate: optDate,
 });
 export type UpdateEmployeeInput = z.infer<typeof updateEmployeeSchema>;
 
-/** Fields an employee may change on their own profile. */
+/** Fields an employee may change on their own profile (anything else in PATCH /employees/me is rejected with 400). */
 export const updateSelfSchema = z.object({
   phone: z.string().trim().regex(/^\+?[0-9 ()X-]{10,18}$/, 'Enter a valid phone number').optional(),
   personalEmail: z.string().trim().toLowerCase().email().optional().nullable(),
@@ -278,7 +313,7 @@ export const kitItemSchema = z.object({
 export type PeopleMasterRow = { id: string; name: string; code?: string | null; address?: string | null; lead?: string | null; leadEmployeeId?: string | null; employees: number; extra?: Record<string, unknown> };
 
 // ── Profile ────────────────────────────────────────────────────────────────
-export const PROFILE_TABS = ['overview', 'documents', 'assets', 'pay', 'attendance', 'screenshots', 'devices'] as const;
+export const PROFILE_TABS = ['overview', 'career', 'documents', 'assets', 'pay', 'attendance', 'screenshots', 'devices'] as const;
 export type ProfileTab = (typeof PROFILE_TABS)[number];
 
 export type ProfileDto = {
@@ -323,13 +358,19 @@ export type ProfileDto = {
 export type ProfileIdentity = {
   panMasked: string | null;
   aadhaarMasked: string | null;
+  /** Bank & statutory details on file (account masked to its last 4). */
+  bankAccountMasked: string | null;
+  bankIfsc: string | null;
+  bankName: string | null;
+  uan: string | null;
+  esicNumber: string | null;
   panFrontFileId: string | null;
   panBackFileId: string | null;
   aadhaarFrontFileId: string | null;
   aadhaarBackFileId: string | null;
 };
 
-export type ProfileDocumentRow = { id: string; title: string; category: string; categoryLabel: string; docType: string; status: string; statusLabel: string; uploadedAt: string; fileId: string; rejectionReason: string | null; canVerify: boolean };
+export type ProfileDocumentRow = { id: string; title: string; category: string; categoryLabel: string; docType: string; status: string; statusLabel: string; uploadedAt: string; fileId: string; rejectionReason: string | null; canVerify: boolean; expiresOn: string | null };
 export type ProfileAssetRow = { id: string; item: string; serial: string; assigned: string; status: string; statusLabel: string; acknowledged?: boolean; assignmentId?: string };
 export type ProfilePayRow = { component: string; monthlyPaise: number; annualPaise: number; isTotal?: boolean };
 export type ProfileAttendanceRow = { month: string; present: number; leave: number; idleMinutes: number; late: number };
@@ -375,13 +416,15 @@ export const vaultUploadSchema = z.object({
   fileId: id,
   title: optStr,
   tags: z.string().trim().optional().nullable(),
+  /** Passport, visa, licence, certificate…: valid until (HR is reminded before it lapses). */
+  expiresOn: optDate,
 });
 export type VaultUploadInput = z.infer<typeof vaultUploadSchema>;
 export const vaultVerifySchema = z.object({
   decision: z.enum(['VERIFIED', 'REJECTED']),
   reason: z.string().trim().max(300).optional().nullable(),
 });
-export type VaultRow = { id: string; title: string; category: string; categoryLabel: string; docType: string; uploadedAt: string; status: string; statusLabel: string; fileId: string; rejectionReason: string | null; canDelete: boolean; version: number };
+export type VaultRow = { id: string; title: string; category: string; categoryLabel: string; docType: string; uploadedAt: string; status: string; statusLabel: string; fileId: string; rejectionReason: string | null; canDelete: boolean; version: number; expiresOn: string | null };
 
 // ── Onboarding ─────────────────────────────────────────────────────────────
 export const ONBOARDING_STEP_KEYS = ['offer', 'nda', 'docs', 'bank', 'kit'] as const;

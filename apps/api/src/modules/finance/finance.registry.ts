@@ -13,6 +13,10 @@ import { InvoiceService } from './invoice.service';
 import { PurchaseService } from './purchase.service';
 import type { PayrollTotals } from './lib/gst';
 import { tenantsForCron } from '../../core/region/region-cache';
+import { ComplianceRegistry } from '../../core/registry/compliance.registry';
+import { NotificationsService } from '../../core/notifications/notifications.service';
+import { ComplianceService } from './compliance.service';
+import { filingAlerts, filingAlertTitle, filingComplianceItems } from './filing-deadlines';
 
 /**
  * Finance wiring (ARCHITECTURE §6/§7): event consumers that post vouchers, dropdown lookups,
@@ -31,9 +35,15 @@ export class FinanceRegistry implements OnModuleInit {
     private readonly ledger: LedgerService,
     private readonly invoices: InvoiceService,
     private readonly purchases: PurchaseService,
+    private readonly filingCalendar: ComplianceService,
+    private readonly compliance: ComplianceRegistry,
+    private readonly notifications: NotificationsService,
   ) {}
 
   onModuleInit() {
+    // ── Compliance centre: statutory returns overdue or due soon ──────────
+    this.compliance.register('finance.filings', async (ctx) => (hasPerm(ctx, 'filing.manage') ? filingComplianceItems(await this.filingCalendar.calendar()) : []));
+
     // ── Events → ledger ───────────────────────────────────────────────────
     this.events.on('payroll.finalized', async (p: { runId: string; period: string; totals: PayrollTotals }) => {
       if (!p?.runId || !p.period || !p.totals) return;
@@ -145,5 +155,28 @@ export class FinanceRegistry implements OnModuleInit {
         this.log.error(`Overdue scan failed for tenant ${t.id}: ${(e as Error).message}`);
       }
     }
+  }
+
+  /** 09:05 local time: returns due in 7 days, tomorrow, today, or overdue since yesterday → whoever manages filings. */
+  @Cron('5 9 * * *', { timeZone: 'Asia/Kolkata' })
+  async filingDeadlines() {
+    const tenants = tenantsForCron(await this.prisma.raw.tenant.findMany({ where: { status: { not: 'SUSPENDED' } }, select: { id: true } }));
+    for (const t of tenants) {
+      try {
+        await runAsTenant(t.id, () => this.alertFilingDeadlines());
+      } catch (e) {
+        this.log.error(`Filing deadline alerts failed for tenant ${t.id}: ${(e as Error).message}`);
+      }
+    }
+  }
+
+  async alertFilingDeadlines(): Promise<number> {
+    const due = filingAlerts(await this.filingCalendar.calendar());
+    if (!due.length) return 0;
+    const userIds = await this.notifications.usersWithPermission('filing.manage');
+    for (const c of due) {
+      await this.notifications.notify({ userIds, type: 'finance.filingDue', title: filingAlertTitle(c), body: `Due ${c.dueDate}. Mark it filed in the Filing cabinet once submitted.`, link: '/filing', from: 'Finance', email: c.daysLeft <= 1 });
+    }
+    return due.length;
   }
 }

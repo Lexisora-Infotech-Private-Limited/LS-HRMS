@@ -8,8 +8,13 @@ import { UK_HOLIDAY_CALENDARS } from './uk-leave';
  * regularizations, period locks).
  */
 
-const dateKey = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD');
-const monthKey = z.string().regex(/^\d{4}-\d{2}$/, 'Use YYYY-MM');
+/** A real calendar date: "2026-02-30" / "2026-13-45" fail (they used to reach the database as Invalid Date). */
+const isRealDate = (v: string) => {
+  const d = new Date(`${v}T00:00:00.000Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
+};
+const dateKey = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD').refine(isRealDate, 'Use a real date (YYYY-MM-DD)');
+const monthKey = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Use YYYY-MM');
 const hhmm = z.string().regex(/^([01]?\d|2[0-3]):[0-5]\d$/, 'Use HH:MM');
 const intish = (min: number, max: number) => z.coerce.number().int().min(min).max(max);
 
@@ -62,6 +67,8 @@ export const punchSchema = z.object({
   lateReason: lateReasonText.optional(),
   /** "I understand" on a late beyond the month's limit (LATE_CONFIRM_REQUIRED): the first half becomes half-day leave. */
   lateAck: z.boolean().optional(),
+  /** The installed mobile app (PWA) punches as MOBILE when the role has Mobile app access; otherwise WEB. */
+  client: z.enum(['web', 'mobile']).optional(),
 });
 export type PunchInput = z.infer<typeof punchSchema>;
 /** Add / change the late reason of a day afterwards (biometric and desktop punches can't ask). */
@@ -120,6 +127,13 @@ export type AttendanceToday = {
   openSessionStart: string | null;
   openSessionSource: TimePunchSource | null;
   workedSecondsClosed: number;
+  /**
+   * Break and deducted idle already recorded today (desktop tracker, or web idle when the tracker has
+   * no data). The clock subtracts it, as the day's worked time does, so web and tracker show the same.
+   */
+  deductedSeconds: number;
+  /** A break running now (desktop tracker, or signed out while punched in; ISO start): the clock pauses there. */
+  breakSince: string | null;
   serverNow: string;
   shift: { id: string | null; name: string; start: string; end: string };
   effectiveMode: 'OFFICE' | 'REMOTE';
@@ -128,12 +142,21 @@ export type AttendanceToday = {
   webPunchAllowed: boolean;
   canPunchOut: boolean;
   blockReason: string | null;
+  /** Web punch-in is blocked only because no desktop tracker is paired (policy "Desktop tracker required"). */
+  trackerNotPaired?: boolean;
   modeNote: string;
   modeChip: string;
   trackerRequired: boolean;
   idleThresholdMinutes: number;
   /** The web app should watch for idle: auto-idle on, a non-desktop session open, no tracker data today. */
   webIdleWatch: boolean;
+  /**
+   * Worked seconds that complete today's shift (shift − break; half on a half-day leave). null = no
+   * work due today (weekly off, holiday, leave). Reaching it opens "Your shift time is complete".
+   */
+  requiredSeconds?: number | null;
+  /** The web asks "continue or punch out?" itself: a web / mobile session with no desktop tracker today. */
+  shiftDoneOnWeb?: boolean;
   late: TodayLate;
 };
 export type PunchResult = { ok: true; direction: 'IN' | 'OUT'; at: string; source: TimePunchSource; message: string; today: AttendanceToday };
@@ -154,6 +177,14 @@ export const idleSpanSchema = z
   .refine((v) => v.reason !== 'OTHER' || (v.note?.length ?? 0) >= 3, { message: 'Type the reason (at least 3 characters)', path: ['note'] });
 export type IdleSpanInput = z.infer<typeof idleSpanSchema>;
 export type IdleSpanResult = { ok: true; saved: boolean; minutes: number; message: string };
+
+/**
+ * Signed out while punched in = on break until back (sign in again, punch, or end the break in the
+ * tracker). START before signing out, END after signing in.
+ */
+export const awayBreakSchema = z.object({ action: z.enum(['START', 'END']) });
+export type AwayBreakInput = z.infer<typeof awayBreakSchema>;
+export type AwayBreakResult = { ok: true; onBreak: boolean; breakSince: string | null; minutes: number };
 
 export type AttendanceDayRow = {
   id: string | null;
@@ -611,6 +642,10 @@ export type TimesheetDay = {
   expectedMinutes: number;
   /** Attendance worked minutes that day: entering more than this (without tracker data) needs a reason. */
   attendanceWorkedMinutes: number;
+  /** Attendance status of the day (ABSENT, PRESENT, …; null when not computed yet). */
+  attendanceStatus: string | null;
+  /** Time is logged on a day attendance shows as absent with no punches (or on full-day leave): the approver sees a warning. */
+  mismatch: boolean;
 };
 export type TimesheetWeek = {
   id: string;
@@ -687,7 +722,15 @@ export type PayrollInputRow = {
   idleMinutes: number;
   idleDeductibleMinutes: number;
   missedPunchDays: number;
-  timesheetStatus: 'APPROVED' | 'PENDING' | 'NOT_REQUIRED';
+  /**
+   * APPROVED only when every required week of the month (a week with a working day) is approved;
+   * MISSING when a finished week has no submitted timesheet; PENDING when submitted but not yet
+   * approved (or the week is not over yet); NOT_REQUIRED for interns / policy off.
+   */
+  timesheetStatus: 'APPROVED' | 'PENDING' | 'MISSING' | 'NOT_REQUIRED';
+  /** Weeks submitted but not approved yet (or not over yet): "weekStart..weekEnd". */
   pendingPeriods: string[];
+  /** Finished weeks with no submitted timesheet: "weekStart..weekEnd". */
+  missingPeriods: string[];
   locked: boolean;
 };

@@ -11,8 +11,8 @@ import { requireContext, type RequestContext } from '../../../core/context/reque
 import { AppError, forbidden, notFound } from '../../../core/http/errors';
 import { CrossReader } from '../cross';
 import { attachmentError, CORRECTION_ATTACHMENT } from '../lib/attachments';
-import { canExcuseLate } from '../lib/day-calc';
-import { addDays, dateOf, dayLabel, istHm, istInstant, istKeyOf, keyOf, monthOf, monthRange, parseHm } from '../lib/time-utils';
+import { canExcuseLate, crossesMidnight, isWeeklyOff, offDayCorrectionError, reversedTimesError } from '../lib/day-calc';
+import { addDays, dateOf, dayLabel, istHm, istInstant, istKeyOf, keyOf, monthOf, monthRange, overdueReminder, parseHm } from '../lib/time-utils';
 import { AttendanceService } from './attendance.service';
 import { PeriodLockService } from './period-lock.service';
 import { PolicyService } from './policy.service';
@@ -43,7 +43,7 @@ export class RegularizationService {
     const today = istKeyOf(new Date());
     if (input.date > today) throw new AppError(422, 'REGULARIZATION_FUTURE', "You can't regularize a future date");
     // Same policy column as My attendance shows for that day (HYBRID / WFH days use the effective one).
-    const { policy } = await this.attendance.resolve(emp, input.date);
+    const { policy, shift, location } = await this.attendance.resolve(emp, input.date);
     if (input.date < addDays(today, -policy.regularizationWindowDays)) {
       throw new AppError(422, 'REGULARIZATION_WINDOW', `Corrections must be requested within ${policy.regularizationWindowDays} days`);
     }
@@ -64,11 +64,25 @@ export class RegularizationService {
       const day = await this.prisma.attendanceDay.findFirst({ where: { employeeId, date: dateOf(input.date) }, select: { isLate: true, lateExcused: true } });
       if (!day || !canExcuseLate(day)) throw new AppError(422, 'NOT_LATE', 'There is no late mark to excuse on this date');
     } else {
+      // A weekly off / holiday needs no correction unless it was worked (there are punches to fix).
+      const holidays = await this.policies.holidaysBetween(input.date, input.date);
+      const hasPunches = (await this.prisma.attendancePunch.count({ where: { employeeId, attendanceDate: dateOf(input.date), status: 'ACCEPTED' } })) > 0;
+      const offErr = offDayCorrectionError({ weeklyOff: isWeeklyOff(input.date, shift), holidayName: this.policies.holidayName(holidays, input.date, emp.workLocationId ?? location?.id ?? null), hasPunches });
+      if (offErr) throw new AppError(422, 'REGULARIZATION_OFF_DAY', offErr);
+      if (input.correctedIn && input.correctedOut) {
+        const err = reversedTimesError(parseHm(input.correctedIn), parseHm(input.correctedOut), shift);
+        if (err) throw new AppError(422, 'REGULARIZATION_SPAN', err, { fieldErrors: { correctedOut: ['Must be after the punch-in'] } });
+      }
       inAt = input.correctedIn ? istInstant(input.date, parseHm(input.correctedIn)) : null;
       outAt = input.correctedOut ? istInstant(input.date, parseHm(input.correctedOut)) : null;
       if (inAt && outAt && outAt <= inAt) outAt = new Date(outAt.getTime() + 86_400_000); // night shift out after midnight
       // The corrected day must end up as one complete span: a missing side comes from what was recorded.
-      const span = await this.correctedSpan(employeeId, input.date, inAt, outAt);
+      let span = await this.correctedSpan(employeeId, input.date, inAt, outAt);
+      // Night shift, only the out time corrected: an early-morning out belongs to the next calendar day.
+      if (outAt && !inAt && span.inAt && span.outAt && span.outAt <= span.inAt && crossesMidnight(shift)) {
+        outAt = new Date(outAt.getTime() + 86_400_000);
+        span = await this.correctedSpan(employeeId, input.date, inAt, outAt);
+      }
       if (span.openNow) throw new AppError(422, 'PUNCHED_IN', "You're punched in right now · punch out first, then correct the day");
       if (!span.inAt || !span.outAt) throw new AppError(422, 'REGULARIZATION_INCOMPLETE', span.inAt ? 'Enter the punch-out time too' : 'Enter the punch-in time too', { fieldErrors: { [span.inAt ? 'correctedOut' : 'correctedIn']: ['Required for this correction'] } });
       if (span.outAt <= span.inAt) throw new AppError(422, 'REGULARIZATION_SPAN', 'The punch-out must be after the punch-in');
@@ -143,10 +157,125 @@ export class RegularizationService {
     return this.rows(await this.prisma.attendanceRegularization.findMany({ where, orderBy: [{ status: 'asc' }, { createdAt: 'desc' }], take: 100 }));
   }
 
+  /**
+   * Daily (IST morning): a correction still PENDING once its day has passed reminds the approver; from
+   * 3 days past, HR (attendance.manage) is told too (with no approver, HR straight away). The start is
+   * the later of the corrected date and the day it was requested (a correction is always for a past
+   * date, so one raised today is not overdue yet). Non-destructive and idempotent per day.
+   */
+  async remindOverdue(now = new Date()): Promise<number> {
+    const today = istKeyOf(now);
+    const pending = await this.prisma.attendanceRegularization.findMany({ where: { status: 'PENDING', date: { lt: dateOf(today) } }, orderBy: { date: 'asc' } });
+    if (!pending.length) return 0;
+    const sent = await this.prisma.notification.findMany({ where: { type: { in: ['regularization.overdue', 'regularization.overdue.hr'] }, createdAt: { gte: istInstant(today, 0) } }, select: { type: true, userId: true, link: true } });
+    const done = new Set(sent.map((n) => `${n.type}|${n.userId}|${n.link}`));
+    const names = new Map((await this.prisma.employee.findMany({ where: { id: { in: [...new Set(pending.map((r) => r.employeeId))] } }, select: { id: true, fullName: true, userId: true } })).map((e) => [e.id, e]));
+    let hr: string[] | null = null;
+    let n = 0;
+    for (const r of pending) {
+      const date = keyOf(r.date);
+      const raised = istKeyOf(r.createdAt);
+      const due = overdueReminder(raised > date ? raised : date, today);
+      if (!due.due) continue;
+      const emp = names.get(r.employeeId);
+      const link = `/approvals?tab=corrections&id=${r.id}`;
+      const fresh = (type: string, users: string[]) => users.filter((u) => u !== emp?.userId && !done.has(`${type}|${u}|${link}`));
+      const what = `${REGULARIZATION_TYPE_LABEL[r.type]} · ${dayLabel(date)}`;
+      const approverUsers = fresh('regularization.overdue', r.approverEmployeeId ? await this.notifications.usersForEmployees([r.approverEmployeeId]) : []);
+      if (approverUsers.length) {
+        await this.notifications.notify({ userIds: approverUsers, type: 'regularization.overdue', title: `${emp?.fullName ?? 'An employee'}'s attendance correction is still waiting for you`, body: `${what} · pending ${due.daysPast} ${due.daysPast === 1 ? 'day' : 'days'}`, link, from: 'Attendance' });
+      }
+      let hrUsers: string[] = [];
+      if (due.notifyHr || !r.approverEmployeeId) {
+        hr ??= await this.notifications.usersWithPermission('attendance.manage');
+        hrUsers = fresh('regularization.overdue.hr', hr);
+        if (hrUsers.length) await this.notifications.notify({ userIds: hrUsers, type: 'regularization.overdue.hr', title: `Attendance correction pending ${due.daysPast} ${due.daysPast === 1 ? 'day' : 'days'}: ${emp?.fullName ?? 'employee'}`, body: `${what}${r.approverEmployeeId ? '' : ' · no approver is set'}`, link, from: 'Attendance' });
+      }
+      if (approverUsers.length || hrUsers.length) n++;
+    }
+    return n;
+  }
+
   async pendingCount(ctx: RequestContext): Promise<number> {
     const where: any = { status: 'PENDING', ...this.scopeWhere(ctx) };
     if (ctx.employeeId) where.employeeId = { not: ctx.employeeId };
     return this.prisma.attendanceRegularization.count({ where });
+  }
+
+  /** When the longest-waiting correction in this person's queue arrived (inbox ageing). */
+  async pendingOldest(ctx: RequestContext): Promise<Date | null> {
+    const where: any = { status: 'PENDING', ...this.scopeWhere(ctx) };
+    if (ctx.employeeId) where.employeeId = { not: ctx.employeeId };
+    return (await this.prisma.attendanceRegularization.findFirst({ where, orderBy: { createdAt: 'asc' }, select: { createdAt: true } }))?.createdAt ?? null;
+  }
+
+  /** Delegation started: corrections waiting on `fromId` go to `toId` (if they may decide them; never their own). */
+  async delegateAway(fromId: string, toId: string): Promise<number> {
+    if (!(await this.org.canAct(toId, CORRECTION_DECIDER_PERMS))) return 0;
+    const upd = await this.prisma.attendanceRegularization.updateMany({ where: { approverEmployeeId: fromId, status: 'PENDING', employeeId: { not: toId } }, data: { approverEmployeeId: toId } });
+    return upd.count;
+  }
+
+  /**
+   * Delegation over: pending corrections with `toId` go back to whoever normal routing picks
+   * now. Ones that naturally belong to `toId` stay (routing picks them again); escalated ones stay.
+   */
+  async delegationEnded(_fromId: string, toId: string): Promise<number> {
+    const open = await this.prisma.attendanceRegularization.findMany({ where: { approverEmployeeId: toId, status: 'PENDING', escalatedAt: null }, select: { id: true, employeeId: true } });
+    let moved = 0;
+    for (const r of open) {
+      const emp = await this.prisma.employee.findUnique({ where: { id: r.employeeId }, select: { managerId: true } });
+      const next = (await this.org.approverUpChain(r.employeeId, emp?.managerId ?? null, CORRECTION_DECIDER_PERMS))?.id ?? null;
+      if (next === toId) continue;
+      await this.prisma.attendanceRegularization.update({ where: { id: r.id }, data: { approverEmployeeId: next } });
+      moved++;
+    }
+    return moved;
+  }
+
+  /**
+   * Daily: remind approvers of corrections waiting longer than `reminderHours`; after
+   * `escalateAfterDays` move one up the approver's own reporting line (once). Nobody above →
+   * stays put and HR is reminded too. Returns { reminded, escalated }.
+   */
+  async remindAndEscalate(sla: { reminderHours: number; escalateAfterDays: number }, now = new Date()): Promise<{ reminded: number; escalated: number }> {
+    const pending = await this.prisma.attendanceRegularization.findMany({ where: { status: 'PENDING', createdAt: { lte: new Date(now.getTime() - sla.reminderHours * 3_600_000) } }, orderBy: { createdAt: 'asc' } });
+    if (!pending.length) return { reminded: 0, escalated: 0 };
+    const names = new Map((await this.prisma.employee.findMany({ where: { id: { in: [...new Set(pending.map((p) => p.employeeId))] } }, select: { id: true, fullName: true } })).map((e) => [e.id, e.fullName]));
+    let escalated = 0;
+    const waiting = new Map<string, number>(); // approver employee id ('' = HR queue) → count
+    for (const r of pending) {
+      const ageH = (now.getTime() - r.createdAt.getTime()) / 3_600_000;
+      let approver = r.approverEmployeeId;
+      if (sla.escalateAfterDays > 0 && ageH >= sla.escalateAfterDays * 24 && !r.escalatedAt && approver) {
+        const cur = await this.prisma.employee.findUnique({ where: { id: approver }, select: { managerId: true } });
+        const next = cur ? await this.org.approverUpChain(approver, cur.managerId, CORRECTION_DECIDER_PERMS) : null;
+        if (next && next.id !== r.employeeId && next.id !== approver) {
+          await this.prisma.attendanceRegularization.update({ where: { id: r.id }, data: { approverEmployeeId: next.id, escalatedAt: now } });
+          await this.audit.record({ action: 'regularization.escalated', entity: 'AttendanceRegularization', entityId: r.id, meta: { from: approver, to: next.id } });
+          const users = await this.notifications.usersForEmployees([next.id, approver]);
+          await this.notifications.notify({
+            userIds: users,
+            type: 'regularization.escalated',
+            title: `Attendance correction escalated: ${names.get(r.employeeId) ?? 'an employee'}`,
+            body: `${dayLabel(keyOf(r.date))} · waiting ${Math.floor(ageH / 24)} days · now with ${next.name}`,
+            link: '/approvals?tab=corrections',
+            email: true,
+          });
+          for (const u of users) this.realtime.toUser(u, 'approvals.counts', {});
+          escalated++;
+          continue;
+        }
+      }
+      approver = approver ?? '';
+      waiting.set(approver, (waiting.get(approver) ?? 0) + 1);
+    }
+    // One reminder per approver, not one per request.
+    for (const [approverId, n] of waiting) {
+      const users = approverId ? await this.notifications.usersForEmployees([approverId]) : await this.notifications.usersWithPermission('attendance.manage');
+      await this.notifications.notify({ userIds: users, type: 'regularization.reminder', title: `Reminder: ${n} attendance correction${n === 1 ? ' is' : 's are'} waiting for your decision`, link: '/approvals?tab=corrections' });
+    }
+    return { reminded: [...waiting.values()].reduce((s, n) => s + n, 0), escalated };
   }
 
   private async loadForDecision(id: string) {

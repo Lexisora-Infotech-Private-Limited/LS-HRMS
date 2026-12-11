@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canExcuseLate, computeDay, countsAsLateMark, overrideKeepsLateHalfDay, idleDeductible, inPrevNightShift, isOverLateLimit, isWeeklyOff, lateMark, latePenaltyDays, punchLateness, sourceLabel, summarizeMonth, SOURCE_BITS, type DayInput, type ShiftLike } from './day-calc';
+import { canExcuseLate, clockDeductedSeconds, computeDay, countsAsLateMark, overrideKeepsLateHalfDay, idleDeductible, inPrevNightShift, isOverLateLimit, isWeeklyOff, lateMark, latePenaltyDays, punchLateness, requiredWorkSeconds, sourceLabel, summarizeMonth, SOURCE_BITS, type DayInput, type ShiftLike } from './day-calc';
 import { istInstant } from './time-utils';
 
 describe('excusing late marks (T4)', () => {
@@ -144,6 +144,20 @@ describe('lateMark', () => {
   });
 });
 
+describe('clockDeductedSeconds (live punch clock = worked time, as the tracker shows it)', () => {
+  const span = (from: string, to: string, reason: string) => ({ startedAt: new Date(`2026-12-03T${from}:00+05:30`), endedAt: new Date(`2026-12-03T${to}:00+05:30`), reason });
+  it('tracker data: break + deducted idle', () => {
+    // Idle includes the 300 s claimed as work but not approved yet: off the clock until approved.
+    expect(clockDeductedSeconds({ workedSec: 3600, breakSec: 900, idleSec: 600, idleDeductedSec: 300 }, [span('10:00', '10:30', 'OTHER')])).toBe(1500);
+  });
+  it('no tracker data: web idle spans except meetings', () => {
+    expect(clockDeductedSeconds(null, [span('10:00', '10:10', 'BREAK'), span('11:00', '11:05', 'OTHER'), span('12:00', '13:00', 'MEETING')])).toBe(900);
+  });
+  it('nothing recorded: nothing subtracted', () => {
+    expect(clockDeductedSeconds(null, [])).toBe(0);
+  });
+});
+
 describe('computeDay', () => {
   it('present day: first in / last out, break from the gap between sessions', () => {
     const r = day('2026-09-28', [['09:28', '13:15', 'DESKTOP'], ['14:10', '18:42', 'DESKTOP']]);
@@ -276,6 +290,17 @@ describe('computeDay', () => {
     expect(day('2026-09-21', [['09:30', null]]).status).toBe('MISSED_PUNCH');
   });
 
+  it('today, second-half leave: punched out after a half day is done (not "in progress" until night)', () => {
+    const leave = { fraction: 0.5, typeCode: 'CL', paid: true, plannedSecondHalf: true };
+    const now = at('2026-09-29', '14:10');
+    const base = { date: '2026-09-29', today: '2026-09-29', now, shift: GENERAL, holidayName: null, leave, tracker: null, policy: POLICY };
+    const done = computeDay({ ...base, sessions: [{ startedAt: at('2026-09-29', '09:30'), endedAt: at('2026-09-29', '14:00'), source: 'WEB' }] });
+    expect(done).toMatchObject({ status: 'HALF_DAY_LEAVE', presentFraction: 0.5, leaveFraction: 0.5 });
+    // Out for lunch before a half day is reached: still in progress.
+    const lunch = computeDay({ ...base, sessions: [{ startedAt: at('2026-09-29', '09:30'), endedAt: at('2026-09-29', '12:30'), source: 'WEB' }] });
+    expect(lunch.status).toBe('PENDING');
+  });
+
   it('today with an open session is pending', () => {
     const r = day('2026-09-29', [['09:20', null]]);
     expect(r.status).toBe('PENDING');
@@ -287,6 +312,13 @@ describe('computeDay', () => {
     expect(r.breakMinutes).toBe(60);
     expect(r.idleMinutes).toBe(45);
     expect(r.workedMinutes).toBe(535 - 60 - 45);
+  });
+
+  it('tracker summary: idle claimed as work but not approved yet is idle, never also worked', () => {
+    // 25 min "I was working" pending approval: in idleSec, not in idleDeductedSec.
+    const r = day('2026-09-25', [['09:35', '18:30', 'DESKTOP']], { tracker: { workedSec: 0, breakSec: 60 * 60, idleSec: 25 * 60, idleDeductedSec: 0 } });
+    expect(r.idleMinutes).toBe(25);
+    expect(r.workedMinutes).toBe(535 - 60 - 25);
   });
 
   it('a single long session without a recorded break assumes the shift break', () => {
@@ -316,6 +348,11 @@ describe('web idle (no tracker)', () => {
     expect(day('2026-09-23', [['09:30', '18:35']], { webIdle: { idleMinutes: 0, breakMinutes: 30 } }).breakMinutes).toBe(60);
     expect(day('2026-09-23', [['09:30', '18:35']], { webIdle: { idleMinutes: 0, breakMinutes: 90 } }).breakMinutes).toBe(90);
   });
+  it('tracker days: web breaks the tracker did not record (signed out while punched in) are break, not worked', () => {
+    const r = day('2026-09-23', [['09:30', '18:30', 'DESKTOP']], { tracker: { workedSec: 0, breakSec: 1800, idleSec: 0 }, untrackedBreakMinutes: 40 });
+    expect(r).toMatchObject({ breakMinutes: 70, workedMinutes: 540 - 30 - 40 });
+    expect(clockDeductedSeconds({ workedSec: 0, breakSec: 1800, idleSec: 0 }, [], 2400)).toBe(4200);
+  });
   it('tracker days ignore web idle (the tracker already measured it)', () => {
     const r = day('2026-09-23', [['09:30', '18:30', 'DESKTOP']], { tracker: { workedSec: 0, breakSec: 3600, idleSec: 600 }, webIdle: { idleMinutes: 45, breakMinutes: 0 } });
     expect(r.idleMinutes).toBe(10);
@@ -328,6 +365,15 @@ describe('idle deduction and month summary', () => {
     expect(idleDeductible(30, 460, GENERAL, POLICY, 1)).toBe(20);
     expect(idleDeductible(30, 400, GENERAL, { ...POLICY, idleDeductionMode: 'ALL_IDLE' }, 1)).toBe(30);
     expect(idleDeductible(30, 400, GENERAL, { ...POLICY, deductIdleFromPayroll: false }, 1)).toBe(0);
+  });
+
+  it('on a half-day leave only the working half is required (idle is not over-charged)', () => {
+    // Second-half CL: 210 worked + 30 idle. Required is 240 (half of 480), so 30 is the shortfall, not 270.
+    expect(idleDeductible(30, 210, GENERAL, POLICY, 0.5, 0.5)).toBe(30);
+    expect(idleDeductible(30, 230, GENERAL, POLICY, 0.5, 0.5)).toBe(10);
+    expect(idleDeductible(30, 240, GENERAL, POLICY, 0.5, 0.5)).toBe(0);
+    const r = day('2026-09-24', [['09:30', '14:00']], { leave: { fraction: 0.5, typeCode: 'CL', paid: true, plannedSecondHalf: true }, webIdle: { idleMinutes: 20, breakMinutes: 0 } });
+    expect(r).toMatchObject({ status: 'HALF_DAY_LEAVE', workedMinutes: 250, idleDeductibleMinutes: 0 });
   });
 
   it('a late half day shows as a late mark but is charged once: as a half day, not also by the late-mark penalty', () => {
@@ -391,5 +437,19 @@ describe('idle deduction and month summary', () => {
     expect(sourceLabel(SOURCE_BITS.DESKTOP, 'DESKTOP')).toBe('Desktop');
     expect(sourceLabel(SOURCE_BITS.DESKTOP | SOURCE_BITS.WEB, 'WEB')).toBe('Mixed');
     expect(sourceLabel(0, null)).toBeNull();
+  });
+});
+
+describe('requiredWorkSeconds ("Your shift time is complete" pop-up)', () => {
+  it('is the shift minus its break: 9:30–18:30 with a 1 h break → 8 h', () => {
+    expect(requiredWorkSeconds(GENERAL, false, 0)).toBe(8 * 3600);
+  });
+  it('is half of it on a half-day leave', () => {
+    expect(requiredWorkSeconds(GENERAL, false, 0.5)).toBe(4 * 3600);
+  });
+  it('is null when no work is due (weekly off / holiday / full leave) or the shift has no length', () => {
+    expect(requiredWorkSeconds(GENERAL, true, 0)).toBeNull();
+    expect(requiredWorkSeconds(GENERAL, false, 1)).toBeNull();
+    expect(requiredWorkSeconds({ ...GENERAL, endMinute: GENERAL.startMinute + 60, breakMinutes: 60 }, false, 0)).toBeNull();
   });
 });

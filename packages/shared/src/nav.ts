@@ -10,6 +10,8 @@ export type NavItem = {
   permission: PermissionKey | PermissionKey[];
   /** Only shown for tenants in these regions (all regions when omitted). */
   regions?: RegionCode[];
+  /** Label in a region where the screen is named differently (else `label`, in the region's wording). */
+  regionLabels?: Partial<Record<RegionCode, string>>;
 };
 
 export function canSee(item: Pick<NavItem, 'permission'>, granted: ReadonlySet<string>): boolean {
@@ -27,7 +29,7 @@ export function inRegion(item: Pick<NavItem, 'regions'>, region: RegionCode): bo
 export function navFor(granted: ReadonlySet<string>, region: RegionCode): NavGroup[] {
   return NAV.map((g) => ({
     ...g,
-    items: g.items.filter((i) => canSee(i, granted) && inRegion(i, region)).map((i) => ({ ...i, label: regionText(i.label, region) })),
+    items: g.items.filter((i) => canSee(i, granted) && inRegion(i, region)).map((i) => ({ ...i, label: i.regionLabels?.[region] ?? regionText(i.label, region) })),
   })).filter((g) => g.items.length);
 }
 
@@ -37,6 +39,9 @@ export const NAV: NavGroup[] = [
     group: 'Home',
     items: [
       { id: 'dashboard', label: 'Dashboard', path: '/dashboard', permission: 'dashboard.view' },
+      { id: 'workspace', label: 'My workspace', path: '/my', permission: 'dashboard.view' },
+      { id: 'assistant', label: 'HR assistant', path: '/assistant', permission: 'assistant.use' },
+      { id: 'inbox', label: 'Approvals inbox', path: '/inbox', permission: ['leave.approve', 'leave.manage', 'attendance.regularize.approve', 'attendance.manage', 'timesheet.approve.l1', 'timesheet.approve.l2', 'expenses.approve', 'expenses.manage'] },
       { id: 'feed', label: 'Company feed', path: '/feed', permission: 'feed.view' },
       { id: 'notices', label: 'Notice board', path: '/notices', permission: 'notices.view' },
       { id: 'chat', label: 'Comms hub', path: '/chat', permission: 'chat.use' },
@@ -47,6 +52,7 @@ export const NAV: NavGroup[] = [
     items: [
       { id: 'attendance', label: 'Attendance', path: '/attendance', permission: 'attendance.self' },
       { id: 'timesheet', label: 'My timesheet', path: '/timesheet', permission: 'timesheet.self' },
+      { id: 'workforce', label: 'Overtime & shift swaps', path: '/workforce', permission: ['attendance.self', 'attendance.manage'] },
       { id: 'approvals', label: 'Timesheet approvals', path: '/approvals', permission: ['timesheet.approve.l1', 'timesheet.approve.l2', 'attendance.regularize.approve'] },
       { id: 'leave', label: 'Time off', path: '/leave', permission: 'leave.self' },
       { id: 'leaveAdmin', label: 'Leave setup', path: '/leave-setup', permission: ['leave.manage', 'holidays.manage'] },
@@ -67,6 +73,9 @@ export const NAV: NavGroup[] = [
     group: 'People',
     items: [
       { id: 'employees', label: 'Employees', path: '/employees', permission: 'employees.view' },
+      { id: 'analytics', label: 'HR analytics', path: '/analytics', permission: 'analytics.view' },
+      { id: 'compliance', label: 'Compliance centre', path: '/compliance', permission: 'compliance.view' },
+      { id: 'resignations', label: 'Resignations', path: '/resignations', permission: 'employees.manage' },
       { id: 'right-to-work', label: 'Right to work', path: '/right-to-work', permission: 'rtw.manage', regions: ['GB'] },
       { id: 'onboarding', label: 'Paperless onboarding', path: '/onboarding', permission: 'onboarding.self' },
       { id: 'shifts', label: 'Shifts', path: '/shifts', permission: 'shifts.manage' },
@@ -81,6 +90,7 @@ export const NAV: NavGroup[] = [
     group: 'Finance',
     items: [
       { id: 'payslips', label: 'My payslips', path: '/payslips', permission: 'payslips.self' },
+      { id: 'expenses', label: 'Expenses', path: '/expenses', permission: ['expenses.self', 'expenses.approve', 'expenses.manage'] },
       { id: 'payroll', label: 'Payroll run', path: '/payroll', permission: 'payroll.manage' },
       { id: 'salary-structures', label: 'Salary structures', path: '/salary-structures', permission: 'payroll.manage' },
       { id: 'payslip-design', label: 'Payslip design', path: '/payslip-design', permission: 'payroll.manage' },
@@ -102,7 +112,8 @@ export const NAV: NavGroup[] = [
       { id: 'policies', label: 'Policies & rulebook', path: '/policies', permission: 'policies.view' },
       { id: 'helpdesk', label: 'Helpdesk', path: '/helpdesk', permission: 'helpdesk.use' },
       { id: 'lms', label: 'Learning', path: '/learning', permission: 'lms.view' },
-      { id: 'kudos', label: 'Kudos & EOTM', path: '/kudos', permission: 'kudos.view' },
+      // India has Employee of the Month only (no kudos badges); the UK keeps kudos too.
+      { id: 'kudos', label: 'Employee of the Month', regionLabels: { GB: 'Kudos & EOTM' }, path: '/kudos', permission: 'kudos.view' },
       { id: 'facility', label: 'Rooms & visitors', path: '/facility', permission: 'facility.use' },
       { id: 'cctv', label: 'CCTV', path: '/cctv', permission: 'cctv.view' },
       { id: 'wellness', label: 'Wellness games', path: '/wellness', permission: 'wellness.play' },
@@ -114,6 +125,7 @@ export const NAV: NavGroup[] = [
       { id: 'roles', label: 'Roles & access', path: '/roles', permission: 'roles.manage' },
       { id: 'settings', label: 'Attendance policy', path: '/attendance-policy', permission: 'settings.attendance' },
       { id: 'region', label: 'Region & compliance', path: '/region', permission: 'region.manage' },
+      { id: 'integrations', label: 'Integrations', path: '/integrations', permission: 'integrations.manage' },
       { id: 'audit', label: 'Audit log', path: '/audit', permission: 'audit.view' },
       { id: 'notif', label: 'Alerts', path: '/alerts', permission: 'alerts.view' },
     ],

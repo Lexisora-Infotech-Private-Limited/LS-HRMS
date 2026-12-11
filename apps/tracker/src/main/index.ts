@@ -1,5 +1,5 @@
 import { app, ipcMain, safeStorage, session, shell, type IpcMainInvokeEvent, type WebContents } from 'electron';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { IPC } from '@tracker-shared/channels';
 import type { CommandResult } from '@tracker-shared/ipc';
 import { TrackerController } from './app/controller';
@@ -12,8 +12,8 @@ import { DesktopShell } from './windows/shell';
  *   single-instance lock → app ready → DesktopShell (windows, tray, notifications)
  *   → TrackerController (engine, encrypted outbox, sync, realtime, powerMonitor, screenshots)
  *
- * `--hidden` (used by the Windows start-up entry) keeps the window in the tray when a device
- * is already paired. Server URL: LEXISORA_SERVER_URL at run time, else (packaged) the live server
+ * `--hidden` (used by the Windows start-up entry): on a paired device the window waits for the first
+ * sync, then opens with the "Start your day?" pop-up (or just the tracker when already punched in). Server URL: LEXISORA_SERVER_URL at run time, else (packaged) the live server
  * from tracker.config.json baked in at build time, else http://localhost:4000; it can also be
  * changed on the sign-in screen.
  */
@@ -25,6 +25,11 @@ const isDev = !app.isPackaged;
 const DEFAULT_SERVER =
   process.env.LEXISORA_SERVER_URL?.trim() || (!isDev && typeof __BUILD_SERVER_URL__ === 'string' && __BUILD_SERVER_URL__) || 'http://localhost:4000';
 const startHidden = process.argv.includes('--hidden');
+/** lexisora-tracker://handover?t=… — the web portal on this PC hands the tracker to whoever signed in there. */
+const PROTOCOL = 'lexisora-tracker';
+const linkIn = (argv: readonly string[]) => argv.find((a) => a.toLowerCase().startsWith(`${PROTOCOL}://`)) ?? null;
+/** A link that arrived before the controller was ready (cold start from the browser, macOS open-url). */
+let pendingLink: string | null = linkIn(process.argv);
 
 app.setName('Lexisora Tracker');
 // Keep a development profile apart from an installed tracker on the same PC.
@@ -78,8 +83,31 @@ function registerIpc(c: TrackerController) {
   ipcMain.handle(IPC.getState, (e) => (trusted(e) ? c.getState() : null));
 }
 
+function openLink(url: string) {
+  if (controller) void controller.handleDeepLink(url);
+  else pendingLink = url;
+}
+
+function registerProtocol() {
+  // Installed builds: the NSIS installer registers the scheme too (electron-builder `protocols`).
+  // Dev runs register electron.exe + this app's path so the browser can still open it.
+  const ok = isDev && process.defaultApp && process.argv[1]
+    ? app.setAsDefaultProtocolClient(PROTOCOL, process.execPath, [resolve(process.argv[1])])
+    : app.setAsDefaultProtocolClient(PROTOCOL);
+  if (!ok) controller?.log.add(`Could not register ${PROTOCOL}:// links`, 'warn');
+}
+
 function start() {
-  app.on('second-instance', () => controller?.openMain());
+  // A second launch focuses the running tracker; when it was a lexisora-tracker:// link, the tracker follows it.
+  app.on('second-instance', (_e, argv) => {
+    const link = linkIn(argv);
+    if (link) openLink(link);
+    else controller?.openMain();
+  });
+  app.on('open-url', (e, url) => {
+    e.preventDefault();
+    openLink(url);
+  });
   // Closing windows only hides them; the tracker lives in the tray until Quit.
   app.on('window-all-closed', () => undefined);
   app.on('web-contents-created', (_e, wc) => harden(wc));
@@ -117,9 +145,17 @@ function start() {
     controller = c;
     ui.host = c;
     registerIpc(c);
+    registerProtocol();
     ui.createMain();
     c.init();
+    // Windows start-up on a paired PC: show the tracker once synced ("Start your day?" when not punched in).
     if (!startHidden || !c.paired) c.openMain();
+    else void c.startupLaunch();
+    if (pendingLink) {
+      const link = pendingLink;
+      pendingLink = null;
+      void c.handleDeepLink(link);
+    }
     setTimeout(() => ui.warmUp(), 1500);
   });
 }

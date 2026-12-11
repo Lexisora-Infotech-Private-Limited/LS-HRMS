@@ -1,4 +1,5 @@
 import { Controller, Get, Injectable, Query } from '@nestjs/common';
+import { APPROVER_PERMS } from '@lexisora/shared';
 import { PrismaService } from '../prisma/prisma.service';
 
 export type Option = { value: string; label: string };
@@ -21,6 +22,15 @@ export class LookupsService {
     this.register('managers', async () => {
       const rows = await this.prisma.employee.findMany({
         where: { status: { not: 'EXITED' }, user: { role: { key: { in: ['manager', 'lead', 'hr', 'admin'] } } } },
+        orderBy: { fullName: 'asc' },
+        select: { id: true, fullName: true },
+      });
+      return rows.map((e) => ({ value: e.id, label: e.fullName }));
+    });
+    // People whose role can approve something (delegation targets).
+    this.register('approvers', async () => {
+      const rows = await this.prisma.employee.findMany({
+        where: { status: { not: 'EXITED' }, user: { status: { not: 'DISABLED' }, role: { permissions: { hasSome: ['*', ...APPROVER_PERMS] } } } },
         orderBy: { fullName: 'asc' },
         select: { id: true, fullName: true },
       });

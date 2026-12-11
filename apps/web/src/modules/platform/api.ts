@@ -1,6 +1,8 @@
-import { useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import type {
-  AlertDto,
+  AlertCounts,
+  AlertPage,
+  AlertTab,
   AuditFacets,
   AuditQuery,
   AuditRowDto,
@@ -46,6 +48,7 @@ export const qk = {
   auditFacets: ['platform', 'audit', 'facets'] as const,
   // Core notifications: AppShell invalidates ['notifications'] on every realtime alert.
   alerts: ['notifications', 'list'] as const,
+  alertCounts: ['notifications', 'tab-counts'] as const,
   search: (q: string) => ['platform', 'search', q] as const,
 };
 
@@ -88,7 +91,16 @@ export function auditExportPath(q: Partial<AuditQuery>): string {
 
 // ── Alerts (core /notifications) ────────────────────────────────────────────
 
-export const useAlerts = () => useQuery({ queryKey: qk.alerts, queryFn: () => get<AlertDto[]>('/notifications') });
+/** Cursor-paged alerts for one tab (filtered on the server): 50 at a time, `fetchNextPage()` loads older ones. */
+export const useAlerts = (tab: AlertTab) =>
+  useInfiniteQuery({
+    queryKey: [...qk.alerts, tab],
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam }) => get<AlertPage>('/notifications', pageParam ? { tab, before: pageParam, limit: 50 } : { tab, limit: 50 }),
+    getNextPageParam: (last) => last.nextCursor,
+  });
+/** Tab chip numbers over all alerts (match the header badge), not just the loaded page. */
+export const useAlertCounts = () => useQuery({ queryKey: qk.alertCounts, queryFn: () => get<AlertCounts>('/notifications/tab-counts') });
 export const alertsApi = {
   read: (id: string) => post<void>(`/notifications/${id}/read`),
   readAll: () => post<void>('/notifications/read-all'),
@@ -156,6 +168,7 @@ export const tenantsApi = {
   reactivate: (id: string) => post<TenantRowDto>(`/tenants/${id}/reactivate`),
   extendGrace: (id: string, days: number) => post<TenantRowDto>(`/tenants/${id}/extend-grace`, { days }),
   resendInvite: (id: string) => post<{ message: string }>(`/tenants/${id}/resend-invite`),
+  changeAdminEmail: (id: string, email: string) => post<{ message: string }>(`/tenants/${id}/admin-email`, { email }),
 };
 
 // ── Data privacy ────────────────────────────────────────────────────────────

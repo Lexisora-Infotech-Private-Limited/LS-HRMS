@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import type { LeaveBalanceView } from '@lexisora/shared';
-import { useCan } from '@/lib/auth';
+import { useCan, useIsEmployee } from '@/lib/auth';
 import { Icon, IconTile, type IconName } from '@/components/icons';
 import { fmtDays, lpApi, lpKeys } from './api';
 
@@ -13,7 +13,8 @@ import { fmtDays, lpApi, lpKeys } from './api';
 
 export function useLeaveBalances() {
   const can = useCan();
-  return useQuery<LeaveBalanceView[]>({ queryKey: lpKeys.balances, queryFn: lpApi.balances, enabled: can('leave.self') });
+  const isEmp = useIsEmployee();
+  return useQuery<LeaveBalanceView[]>({ queryKey: lpKeys.balances, queryFn: lpApi.balances, enabled: can('leave.self') && isEmp });
 }
 
 export function LeaveBalanceCard() {
@@ -51,16 +52,20 @@ export function BalanceRing({ available, total, className }: { available: number
   const r = 19;
   const c = 2 * Math.PI * r;
   const f = total > 0 ? Math.max(0, Math.min(1, available / total)) : 0;
+  const left = fmtDays(available);
+  const of = fmtDays(total);
+  // "12 / 12" fits on one line inside the ring; "25.5 / 25.5" does not, so stack it.
+  const fit = left.length + of.length > 5 ? (left.length > 4 ? ' db-ring-stacked db-ring-tight' : ' db-ring-stacked') : '';
   return (
     <div className={`db-ring${className ? ` ${className}` : ''}`}>
       <svg viewBox="0 0 50 50" aria-hidden="true">
         <circle className="track" cx="25" cy="25" r={r} />
         {f > 0 && <circle className="fill" cx="25" cy="25" r={r} strokeDasharray={`${(c * f).toFixed(1)} ${c.toFixed(1)}`} />}
       </svg>
-      <div className="db-ring-val">
+      <div className={`db-ring-val${fit}`}>
         <span>
-          <b>{fmtDays(available)}</b>
-          <small>/ {fmtDays(total)}</small>
+          <b>{left}</b>
+          <small>/ {of}</small>
         </span>
       </div>
     </div>
@@ -75,8 +80,9 @@ const HIST_STYLE: Record<string, { cls: string; icon: IconName }> = {
 
 export function LeaveHistoryList({ limit = 4, heading = true }: { limit?: number; heading?: boolean }) {
   const can = useCan();
+  const isEmp = useIsEmployee();
   const nav = useNavigate();
-  const { data } = useQuery({ queryKey: [...lpKeys.myRequests, 'widget'], queryFn: () => lpApi.myRequests({ pageSize: limit }), enabled: can('leave.self') });
+  const { data } = useQuery({ queryKey: [...lpKeys.myRequests, 'widget'], queryFn: () => lpApi.myRequests({ pageSize: limit }), enabled: can('leave.self') && isEmp });
   const rows = data?.items ?? [];
   return (
     <section className="db-card">

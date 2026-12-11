@@ -90,3 +90,26 @@ export function panError(raw: string): string | null {
 }
 
 export const isValidPan = (raw: string): boolean => panError(raw) === null;
+
+// ── Masking (one format everywhere: profile, salary, payslip, onboarding) ──────
+// Only the last 4 characters are ever shown, so no two screens together reveal more of the number.
+
+const last4Of = (raw: string | null | undefined): string => (raw ?? '').replace(/\s+/g, '').slice(-4);
+
+/** PAN → "••••••821K" (full PAN or just its last 4). Null when there is none. */
+export function maskPan(raw: string | null | undefined): string | null {
+  const l = last4Of(raw);
+  return l ? `••••••${l.toUpperCase()}` : null;
+}
+
+/** Aadhaar → "•••• •••• 4821" (full number or just its last 4). Null when there is none. */
+export function maskAadhaar(raw: string | null | undefined): string | null {
+  const l = last4Of(raw);
+  return l ? `•••• •••• ${l}` : null;
+}
+
+/** Bank account → "••••••4321" (full number or just its last 4). Null when there is none. */
+export function maskBankAccount(raw: string | null | undefined): string | null {
+  const l = last4Of(raw);
+  return l ? `••••••${l}` : null;
+}

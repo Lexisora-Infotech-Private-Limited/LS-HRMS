@@ -7,6 +7,7 @@ import { EsignService } from './documents/esign.service';
 import { VaultService } from './documents/vault.service';
 import { EmployeesController, MastersController, ProfileController } from './employees/employees.controller';
 import { EmployeesService } from './employees/employees.service';
+import { EmployeeEraseService } from './employees/erase.service';
 import { ProfileService } from './employees/profile.service';
 import { IdCardsController, VcardController } from './idcards/idcards.controller';
 import { IdCardsService } from './idcards/idcards.service';
@@ -22,6 +23,8 @@ import { JobsService } from './recruitment/jobs.service';
 import { CandidatesController, InterviewsController, JobsController } from './recruitment/recruitment.controller';
 import { RtwController } from './rtw/rtw.controller';
 import { RtwService } from './rtw/rtw.service';
+import { LifecycleController } from './lifecycle/lifecycle.controller';
+import { LifecycleService } from './lifecycle/lifecycle.service';
 import { VcardService } from './vcard/vcard.service';
 
 /**
@@ -47,9 +50,11 @@ import { VcardService } from './vcard/vcard.service';
     IdCardsController,
     VcardController,
     RtwController,
+    LifecycleController,
   ],
   providers: [
     PeopleAccess,
+    EmployeeEraseService,
     EmployeesService,
     ProfileService,
     MastersService,
@@ -65,6 +70,7 @@ import { VcardService } from './vcard/vcard.service';
     InterviewsService,
     AppraisalsService,
     RtwService,
+    LifecycleService,
     PeopleJobs,
   ],
   exports: [EmployeesService, IdCardsService, VaultService],

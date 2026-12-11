@@ -5,10 +5,13 @@
  */
 
 const P: Record<string, string> = {
+  home: 'M3 10.2 12 3l9 7.2V19a2 2 0 0 1-2 2h-4v-6.5H9V21H5a2 2 0 0 1-2-2z',
   grid: 'M3 4.5A1.5 1.5 0 0 1 4.5 3h4A1.5 1.5 0 0 1 10 4.5v4A1.5 1.5 0 0 1 8.5 10h-4A1.5 1.5 0 0 1 3 8.5zM14 4.5A1.5 1.5 0 0 1 15.5 3h4A1.5 1.5 0 0 1 21 4.5v4a1.5 1.5 0 0 1-1.5 1.5h-4A1.5 1.5 0 0 1 14 8.5zM3 15.5A1.5 1.5 0 0 1 4.5 14h4a1.5 1.5 0 0 1 1.5 1.5v4A1.5 1.5 0 0 1 8.5 21h-4A1.5 1.5 0 0 1 3 19.5zM14 15.5a1.5 1.5 0 0 1 1.5-1.5h4a1.5 1.5 0 0 1 1.5 1.5v4a1.5 1.5 0 0 1-1.5 1.5h-4a1.5 1.5 0 0 1-1.5-1.5z',
   feed: 'M4 22h14a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-2 2Zm0 0a2 2 0 0 1-2-2v-9c0-1.1.9-2 2-2h2M18 14h-8M15 18h-5M10 6h8v4h-8z',
   megaphone: 'm3 11 18-5v12L3 14v-3zM11.6 16.8a3 3 0 1 1-5.8-1.6',
   chat: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z',
+  /** Comms hub: two overlapping speech bubbles, the front one "typing". */
+  commsHub: 'M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2zM18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1M5.5 6.5h.01M8 6.5h.01M10.5 6.5h.01',
   calendarCheck: 'M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM16 2v4M8 2v4M3 10h18M9 16l2 2 4-4',
   calendarPlus: 'M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM16 2v4M8 2v4M3 10h18M12 14v4M10 16h4',
   calendar: 'M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM16 2v4M8 2v4M3 10h18',
@@ -82,6 +85,8 @@ const P: Record<string, string> = {
   more: 'M12 12h.01M19 12h.01M5 12h.01',
   reply: 'M9 17 4 12l5-5M20 18v-2a4 4 0 0 0-4-4H4',
   power: 'M12 2v9M18.4 6.6a9 9 0 1 1-12.8 0',
+  /** Rounded square (filled with .icon-stop): "stop / punch out". */
+  stop: 'M8.5 6h7A2.5 2.5 0 0 1 18 8.5v7a2.5 2.5 0 0 1-2.5 2.5h-7A2.5 2.5 0 0 1 6 15.5v-7A2.5 2.5 0 0 1 8.5 6z',
   alert: 'M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01',
   hourglass: 'M6 2h12M6 22h12M7 2v4a5 5 0 0 0 10 0V2M7 22v-4a5 5 0 0 1 10 0v4',
   xCircle: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM9 9l6 6M15 9l-6 6',
@@ -148,7 +153,7 @@ export function IconTile({ name, size = 30 }: { name: IconName | string; size?: 
 
 /** Sidebar glyph per nav item id (see packages/shared/src/nav.ts). Unknown ids get a dot. */
 export const NAV_ICONS: Record<string, IconName> = {
-  dashboard: 'grid', feed: 'feed', notices: 'megaphone', chat: 'chat',
+  dashboard: 'grid', feed: 'feed', notices: 'megaphone', chat: 'commsHub',
   attendance: 'calendarCheck', timesheet: 'clock', approvals: 'checkCircle', leave: 'sun', idcompliance: 'shield',
   projects: 'folder', clients: 'building', kanban: 'kanban', archive: 'archive', interns: 'graduation',
   employees: 'users', 'right-to-work': 'shield', onboarding: 'userPlus', shifts: 'clock', locations: 'mapPin',
@@ -159,4 +164,5 @@ export const NAV_ICONS: Record<string, IconName> = {
   policies: 'scroll', helpdesk: 'lifebuoy', lms: 'graduation', kudos: 'award', facility: 'building', cctv: 'camera', wellness: 'heart',
   roles: 'key', settings: 'settings', region: 'globe', audit: 'listChecks', notif: 'bell',
   billing: 'creditCard', whitelabel: 'palette', tenants: 'building', privacy: 'lock', support: 'lifebuoy',
+  assistant: 'chat', integrations: 'link', workspace: 'sparkle', inbox: 'checkCircle', workforce: 'activity', analytics: 'trendingUp', compliance: 'listChecks', resignations: 'logout', expenses: 'tag',
 };

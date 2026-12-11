@@ -15,13 +15,16 @@ import type {
   ScreenshotRow,
   ScreenshotsQuery,
 } from '@lexisora/shared';
-import { get, patch, post } from '@/lib/api';
+import { del, get, patch, post } from '@/lib/api';
 
 /** GET /tracker/releases/:platform/latest — the published installer for that platform (deploy\publish-tracker.ps1 -Platform ...). */
 export type TrackerRelease = {
   version: string;
   downloadUrl: string;
   fileName: string;
+  /** The portal's download: a .zip holding the installer (absent on an older server). */
+  zipUrl?: string;
+  zipFileName?: string;
   sizeBytes: number;
   serverUrl: string | null;
   notes: string | null;
@@ -31,6 +34,8 @@ export type TrackerRelease = {
 export type TrackerPlatform = 'win' | 'linux' | 'mac';
 /** Same-origin link (nginx proxies /api), so it works from whatever address the portal was opened on. */
 export const trackerDownloadPath = (platform: TrackerPlatform) => `/api/v1/tracker/releases/${platform}/download`;
+/** The .zip with the installer inside (what the portal's download button gives). */
+export const trackerZipPath = (platform: TrackerPlatform) => `/api/v1/tracker/releases/${platform}/download-zip`;
 
 /** Tracker domain API client (web side). Query keys all start with 'tracker'. */
 export const trackerApi = {
@@ -47,6 +52,8 @@ export const trackerApi = {
   decideClaim: (id: string, input: IdleClaimDecideInput) => post<IdleClaimRow>(`/tracker/idle-claims/${id}/decide`, input),
   screenshots: (q: Partial<ScreenshotsQuery>) =>
     get<{ items: ScreenshotRow[]; total: number; intervalMin: number | null }>('/tracker/screenshots', q as Record<string, unknown>),
+  deleteScreenshot: (id: string) => del<{ ok: true }>(`/tracker/screenshots/${id}`),
+  deleteScreenshots: (ids: string[]) => post<{ ok: true; count: number }>('/tracker/screenshots/delete', { ids }),
   daySummaries: (q: { employeeId?: string; from: string; to: string }) => get<DaySummaryRow[]>('/tracker/day-summaries', q),
   integrity: (employeeId: string, week?: string) => get<IntegrityEventRow[]>('/tracker/integrity', { employeeId, week }),
   acknowledge: (id: string, comment?: string) => post<{ ok: true }>(`/tracker/integrity/${id}/ack`, { comment }),

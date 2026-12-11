@@ -14,10 +14,13 @@ import { AuthProvider } from './lib/auth';
 import { ToastProvider } from './lib/toast';
 import { App } from './App';
 import { reloadForNewBuild } from './lib/chunkReload';
+import { registerServiceWorker } from './lib/pwa';
 
 window.addEventListener('vite:preloadError', (e) => {
   if (reloadForNewBuild()) e.preventDefault();
 });
+
+registerServiceWorker();
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

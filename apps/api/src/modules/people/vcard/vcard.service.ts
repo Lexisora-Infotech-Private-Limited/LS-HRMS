@@ -170,7 +170,9 @@ export class VcardService {
   async ensureProfile(employeeId: string, fullName: string) {
     const existing = await this.prisma.vCardProfile.findUnique({ where: { employeeId } });
     if (existing) return existing;
-    const slug = `${slugify(fullName) || 'card'}-${randomBytes(3).readUIntBE(0, 3).toString(36).slice(0, 3)}`;
+    // 40 random bits: the public card shows name, title, email and phone, so the link must not be guessable
+    // from the name. Existing short slugs are kept (they are printed on cards and QR codes).
+    const slug = `${slugify(fullName) || 'card'}-${randomBytes(5).toString('hex')}`;
     return this.prisma.vCardProfile.create({ data: { employeeId, publicSlug: slug } as Prisma.VCardProfileUncheckedCreateInput });
   }
 

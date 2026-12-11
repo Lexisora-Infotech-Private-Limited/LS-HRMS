@@ -1,6 +1,6 @@
 import type { TrackerPolicyResponse, TrackerTask, TrackerToday } from '@lexisora/shared';
 import { clock, hm, istMinuteOfDay, parseHHMM, relativeInput, shortDate } from '@tracker-shared/format';
-import type { EngineStatus, IdleCauseView, IdleDialogView, Prefs, SettingsRow, TaskRow, Tone, TrackingMode } from '@tracker-shared/ipc';
+import type { EngineStatus, IdleCauseView, IdleDialogView, Prefs, SettingsRow, ShiftDoneView, ShutdownAskView, StartPromptView, TaskRow, Tone, TrackingMode } from '@tracker-shared/ipc';
 
 /**
  * Pure copy + view-model helpers (wireframe docs/wireframes/desktop-tracker.html and
@@ -28,6 +28,96 @@ export function statusView(status: EngineStatus, idle: boolean): { label: string
 export function shiftLabel(policy: Pick<TrackerPolicyResponse, 'shiftStart' | 'shiftEnd'> | null): string {
   if (!policy || parseHHMM(policy.shiftStart) === null || parseHHMM(policy.shiftEnd) === null) return 'No shift assigned';
   return `Shift ${policy.shiftStart} – ${policy.shiftEnd}`;
+}
+
+/** "Not now" on the start pop-up keeps it away this long after a wake / unlock. */
+export const START_PROMPT_SNOOZE_MS = 30 * 60_000;
+
+/**
+ * Whether to show the "Start your day?" pop-up. At PC start-up: whenever not punched in. On wake /
+ * unlock: only for punch-mode staff who haven't worked yet today, and not within 30 min of "Not now".
+ */
+export function shouldOfferStart(p: {
+  reason: 'BOOT' | 'WAKE';
+  status: EngineStatus;
+  mode: TrackingMode;
+  prompting: boolean;
+  punchQueued: boolean;
+  workedTodaySec: number;
+  dismissedAt: number | null;
+  now: number;
+}): boolean {
+  if (p.status !== 'OUT' || p.prompting || p.punchQueued) return false;
+  if (p.reason === 'BOOT') return true;
+  if (p.mode !== 'PUNCH' || p.workedTodaySec >= 60) return false;
+  return p.dismissedAt === null || p.now - p.dismissedAt >= START_PROMPT_SNOOZE_MS;
+}
+
+export function startPromptView(p: { mode: TrackingMode; shiftLabel: string; blocked: string | null; workedTodaySec: number }): StartPromptView {
+  if (p.mode !== 'PUNCH') {
+    return {
+      title: 'Lexisora Tracker is running',
+      body: `${p.shiftLabel}. Punch in on the biometric device when you reach the office; tracking starts on its own.`,
+      canPunch: false,
+      blocked: null,
+    };
+  }
+  const again = p.workedTodaySec >= 60;
+  return {
+    title: again ? 'Back at work?' : 'Start your day?',
+    body: `${p.shiftLabel}. ${again ? `You've worked ${hm(p.workedTodaySec)} today. Punch in again to continue tracking.` : 'Punch in to start tracking your work time.'}`,
+    canPunch: true,
+    blocked: p.blocked,
+  };
+}
+
+/**
+ * "Your shift time is complete" — once a day, when today's worked time reaches the shift's required
+ * time (server: shift − break, half on a half-day leave; null/absent = nothing due, no pop-up).
+ */
+export function shouldAskShiftDone(p: {
+  status: EngineStatus;
+  prompting: boolean;
+  workedSec: number;
+  requiredSec: number | null | undefined;
+  askedDay: string | null | undefined;
+  today: string;
+}): boolean {
+  if (p.status !== 'WORKING' || p.prompting || !p.requiredSec || p.requiredSec <= 0) return false;
+  return p.askedDay !== p.today && p.workedSec >= p.requiredSec;
+}
+
+export function shiftDoneView(p: { workedSec: number; shiftLabel: string; canPunch: boolean }): ShiftDoneView {
+  const shift = p.shiftLabel === 'No shift assigned' ? 'your shift' : `your shift (${p.shiftLabel.replace(/^Shift /, '')})`;
+  return {
+    title: 'Your shift time is complete',
+    body: p.canPunch
+      ? `You've worked ${hm(p.workedSec)} today and completed ${shift}. Do you want to continue working, or punch out now? If you continue, your time keeps being tracked.`
+      : `You've worked ${hm(p.workedSec)} today and completed ${shift}. Punch out on the biometric device when you leave; until then your time keeps being tracked.`,
+    canPunch: p.canPunch,
+  };
+}
+
+/** What Windows' "This app is preventing shutdown" screen shows (the main window title) while a shutdown is held. */
+export const SHUTDOWN_HOLD_TITLE = "You haven't punched out · punch out or take a break in Lexisora Tracker first";
+
+/**
+ * Hold a Windows shutdown / restart / sign-out while still punched in and working (people forget to
+ * punch out). Not on a break (that was a choice), not for biometric sessions (they punch out at the
+ * sensor) and never for a critical shutdown (Windows doesn't wait for those).
+ */
+export function shouldHoldShutdown(p: { status: EngineStatus; mode: TrackingMode; attached: boolean; reasons: string[] }): boolean {
+  if (p.status !== 'WORKING' || p.reasons.includes('critical')) return false;
+  return !(p.mode === 'MONITOR_ONLY' && p.attached);
+}
+
+export function shutdownAskView(p: { logoff: boolean; workedSec: number }): ShutdownAskView {
+  const what = p.logoff ? 'sign you out of Windows' : 'shut down or restart';
+  return {
+    title: "You haven't punched out",
+    body: `Your PC is trying to ${what}, but you are still punched in (${hm(p.workedSec)} worked today). If you're done for the day, punch out. If you'll be back, take a break. Then ${p.logoff ? 'sign out' : 'shut down'} again.`,
+    again: p.logoff ? 'sign out' : 'shut down',
+  };
 }
 
 export function punchHelper(policy: Pick<TrackerPolicyResponse, 'screenshotsEnabled' | 'screenshotIntervalMin'> | null): string {
@@ -66,14 +156,143 @@ export function idleDialog(
   return { cause, title, body, since: from, until: to, claimsAllowed };
 }
 
-/** "Punch out before shift end (18:30)?" when now < shiftEnd − 30 min (day shifts only). */
-export function earlyPunchOutPrompt(now: number, policy: Pick<TrackerPolicyResponse, 'shiftStart' | 'shiftEnd'> | null): string | null {
-  if (!policy) return null;
-  const end = parseHHMM(policy.shiftEnd);
+/**
+ * The web's worked clock (AttendanceToday / TrackerToday.clock) at local time `now`:
+ * workedSecondsClosed − deductedSeconds + whole seconds since the open punch-in (until breakSince).
+ * `offsetMs` = server − local clock. Both apps use this formula, so they show the same second.
+ */
+export function attendanceClockSeconds(
+  c: { workedSecondsClosed: number; deductedSeconds: number; openSessionStart: string | null; breakSince: string | null },
+  now: number,
+  offsetMs: number,
+): number | null {
+  const open = c.openSessionStart ? Date.parse(c.openSessionStart) : NaN;
+  if (!Number.isFinite(open)) return null;
+  const serverNow = now + offsetMs;
+  const brk = c.breakSince ? Date.parse(c.breakSince) : NaN;
+  const end = Number.isFinite(brk) ? Math.min(serverNow, brk) : serverNow;
+  return Math.max(0, c.workedSecondsClosed - c.deductedSeconds + Math.max(0, Math.floor((end - open) / 1000)));
+}
+
+/** This device's view of the session for `deviceClockSeconds` (local ms). */
+export type DeviceClockState = {
+  status: 'OUT' | 'WORKING' | 'BREAK';
+  /** Break + idle seconds in segments the server's numbers don't have yet (queued, or synced after the last refresh). */
+  unsyncedDeductedSec: number;
+  /** Latest end of such a local break segment (it ended here; the server may still say "on break"). */
+  localBreakEndAt: number | null;
+  /** Start of the break running here now. */
+  openBreakAt: number | null;
+  /** The unsynced break / idle segments themselves (local ms); without them all of it is taken to lie inside the break that ended here. */
+  unsyncedSpans?: readonly { from: number; to: number }[];
+  /** When this device last punched out (local ms) — it may not have reached the server yet (offline). */
+  localOutAt?: number | null;
+  /** Punches made here that the server doesn't have yet (queued while offline), local ms. */
+  queuedPunches?: readonly { direction: 'IN' | 'OUT'; at: number }[];
+};
+
+/**
+ * The web's clock (attendanceClockSeconds) as this device shows it, always while the server has an open
+ * session, so web and tracker show the same number: the server's numbers plus what only this device
+ * knows yet — a break it started or ended (paused / resumed at once), break and idle not synced yet.
+ * Once those sync, the web shows exactly the same.
+ */
+export function deviceClockSeconds(
+  c: { workedSecondsClosed: number; deductedSeconds: number; openSessionStart: string | null; breakSince: string | null },
+  now: number,
+  offsetMs: number,
+  d: DeviceClockState,
+): number | null {
+  const iso = (localMs: number) => new Date(localMs + offsetMs).toISOString();
+  // Punched out here after the session the server last reported began (offline: the punch is still
+  // queued, or synced but not refreshed yet): that session is over. Stop it at that punch-out instead of
+  // counting on from old data, and add only the time punched in here since then — never the gaps.
+  const open = c.openSessionStart ? Date.parse(c.openSessionStart) : NaN;
+  const punches = [...(d.queuedPunches ?? [])].filter((p) => p.at + offsetMs > open).sort((a, b) => a.at - b.at);
+  const firstOut = punches.find((p) => p.direction === 'OUT')?.at ?? (d.status === 'OUT' ? (d.localOutAt ?? null) : null);
+  if (firstOut != null && Number.isFinite(open) && firstOut + offsetMs > open) {
+    const brk = c.breakSince ? Date.parse(c.breakSince) : NaN;
+    const stop = Number.isFinite(brk) && brk < firstOut + offsetMs ? c.breakSince : iso(firstOut);
+    const base = attendanceClockSeconds({ ...c, deductedSeconds: c.deductedSeconds + Math.round(Math.max(0, d.unsyncedDeductedSec)), breakSince: stop }, now, offsetMs) ?? 0;
+    let extraMs = 0;
+    let inAt: number | null = null;
+    for (const p of punches) {
+      if (p.at <= firstOut) continue;
+      if (p.direction === 'IN') inAt ??= p.at;
+      else if (inAt !== null) {
+        extraMs += p.at - inAt;
+        inAt = null;
+      }
+    }
+    // Punched in again here and still in: counts until now (on a break: until the break started).
+    if (inAt !== null && d.status !== 'OUT') extraMs += Math.max(0, (d.status === 'BREAK' ? (d.openBreakAt ?? now) : now) - inAt);
+    return base + Math.floor(extraMs / 1000);
+  }
+  // Not tracking here (another PC / the web records the session): the server's number.
+  if (d.status === 'OUT') return attendanceClockSeconds(c, now, offsetMs);
+  const serverBreak = c.breakSince ? Date.parse(c.breakSince) : NaN;
+  const unsynced = Math.max(0, d.unsyncedDeductedSec);
+  if (d.status === 'BREAK') {
+    const breakSince = c.breakSince ?? iso(d.openBreakAt ?? now);
+    return attendanceClockSeconds({ ...c, deductedSeconds: c.deductedSeconds + Math.round(unsynced), breakSince }, now, offsetMs);
+  }
+  if (Number.isFinite(serverBreak) && d.localBreakEndAt !== null && d.localBreakEndAt + offsetMs > serverBreak) {
+    // Break ended here; the server still has it running (its numbers stop at its start and leave out
+    // everything after — this break, and a sign-out / account switch in the middle of it). The whole
+    // span from its start to this end is break: resume from the frozen second, not from the server's
+    // older deduction (which would jump ahead by that span until the next refresh).
+    const fromLocal = serverBreak - offsetMs;
+    const toLocal = d.localBreakEndAt;
+    const inside = d.unsyncedSpans
+      ? d.unsyncedSpans.reduce((t, s) => t + Math.max(0, Math.min(s.to, toLocal) - Math.max(s.from, fromLocal)), 0) / 1000
+      : Math.min(unsynced, (toLocal - fromLocal) / 1000);
+    const deducted = c.deductedSeconds + unsynced - inside + (toLocal - fromLocal) / 1000;
+    return attendanceClockSeconds({ ...c, deductedSeconds: Math.round(deducted), breakSince: null }, now, offsetMs);
+  }
+  return attendanceClockSeconds({ ...c, deductedSeconds: c.deductedSeconds + Math.round(unsynced), breakSince: Number.isFinite(serverBreak) ? c.breakSince : null }, now, offsetMs);
+}
+
+/** Server − local clock from a reply's server time and when it was requested / received (half the round trip). */
+export function serverOffsetMs(serverNowIso: string, requestedAt: number, receivedAt: number): number {
+  const s = Date.parse(serverNowIso);
+  return Number.isFinite(s) ? Math.round(s - (requestedAt + receivedAt) / 2) : 0;
+}
+
+/**
+ * Where tracking starts when this device continues an open session (`since`: from the punch-in or the
+ * last tracked segment, local ms). A break the server has (signed out while punched in, a web break)
+ * is not filled in as work: on break now → from now; a break that ended → not before its end.
+ * `offsetMs` = server − local clock.
+ */
+export function attachFrom(since: number, now: number, clock: { breakSince: string | null; lastBreakEnd?: string | null } | null | undefined, offsetMs = 0): number {
+  if (!clock) return since;
+  if (clock.breakSince) return now;
+  const end = clock.lastBreakEnd ? Date.parse(clock.lastBreakEnd) - offsetMs : NaN;
+  return Number.isFinite(end) ? Math.min(now, Math.max(since, end)) : since;
+}
+
+/** Delay until just after the next whole second since `anchor` (local ms), so the timer turns with the web's. */
+export function msToNextSecond(now: number, anchor: number): number {
+  const into = (((now - anchor) % 1000) + 1000) % 1000;
+  return 1000 - into + 5;
+}
+
+/**
+ * "Punch out before shift end (18:30)?" when now < shiftEnd − 30 min (day shifts only).
+ * `workEnd` (server, today): mid-shift on a second-half leave, null = no prompt (leave / holiday /
+ * weekly off), undefined = the policy's shift end.
+ */
+export function earlyPunchOutPrompt(now: number, policy: Pick<TrackerPolicyResponse, 'shiftStart' | 'shiftEnd'> | null, workEnd?: string | null): string | null {
+  if (!policy || workEnd === null) return null;
+  const endLabel = workEnd ?? policy.shiftEnd;
+  const end = parseHHMM(endLabel);
   const start = parseHHMM(policy.shiftStart);
   if (end === null) return null;
-  if (start !== null && end <= start) return null; // overnight shift — can't tell reliably
-  return istMinuteOfDay(now) < end - 30 ? `Punch out before shift end (${policy.shiftEnd})?` : null;
+  const shiftEnd = parseHHMM(policy.shiftEnd);
+  if (start !== null && shiftEnd !== null && shiftEnd <= start) return null; // overnight shift — can't tell reliably
+  if (start !== null && end <= start) return null;
+  const what = workEnd && workEnd !== policy.shiftEnd ? 'your half day ends' : 'shift end';
+  return istMinuteOfDay(now) < end - 30 ? `Punch out before ${what} (${endLabel})?` : null;
 }
 
 export function nextShotLabel(opts: { enabled: boolean; status: EngineStatus; paused: boolean; seconds: number | null }): string | null {
@@ -100,7 +319,46 @@ export interface SettingsInput {
   mode: TrackingMode;
   device: { hostname: string; pairedAt: string | null } | null;
   appVersion: string;
-  update: { version: string; mandatory: boolean; notes: string | null } | null;
+  update: {
+    version: string;
+    mandatory: boolean;
+    notes: string | null;
+    stage?: 'available' | 'downloading' | 'ready' | 'installing' | 'failed';
+    progress?: number | null;
+    error?: string | null;
+  } | null;
+}
+
+/** The Settings row for an update, by automatic-update stage (Windows downloads + installs by itself). */
+export function updateRow(u: NonNullable<SettingsInput['update']>): SettingsRow {
+  const v = `v${u.version}`;
+  switch (u.stage) {
+    case 'downloading':
+      return { key: 'update', label: `Downloading update ${v}…`, note: 'It installs by itself when you are not punched in', value: u.progress != null ? `${u.progress}%` : '…', tone: 'tag-outline' };
+    case 'ready':
+      return {
+        key: 'update',
+        label: `Update ${v} ready`,
+        note: 'Installs by itself after you punch out · the tracker reopens in a moment',
+        value: 'Install now',
+        tone: 'tag-outline',
+        action: 'update.install',
+        hint: 'Works when you are not punched in',
+      };
+    case 'installing':
+      return { key: 'update', label: `Installing update ${v}…`, note: 'The tracker closes and opens again by itself', value: 'Restarting', tone: 'tag-outline' };
+    case 'failed':
+      return { key: 'update', label: `Update ${v} didn't download`, note: u.error ?? 'Try again later', value: 'Retry', tone: 'tag-outline', action: 'update.install' };
+    default:
+      return {
+        key: 'update',
+        label: `Update ${v} available`,
+        note: u.mandatory ? 'Required by your admin' : (u.notes ?? 'Install it when you have punched out'),
+        value: 'Download',
+        tone: 'tag-outline',
+        action: 'update.open',
+      };
+  }
 }
 
 /** Settings tab rows (spec T2 §1 + T7 §1). HR-locked rows are read-only `tag-neutral` with "· HR policy". */
@@ -133,16 +391,7 @@ export function settingsRows(i: SettingsInput): SettingsRow[] {
   if (i.mode === 'MONITOR_ONLY') {
     rows.push({ key: 'mode', label: 'Punch-in', note: 'Office staff punch with biometric', value: 'Monitor only · HR policy', tone: 'tag-neutral' });
   }
-  if (i.update) {
-    rows.push({
-      key: 'update',
-      label: `Update v${i.update.version} available`,
-      note: i.update.mandatory ? 'Required by your admin' : (i.update.notes ?? 'Install it when you have punched out'),
-      value: 'Download',
-      tone: 'tag-outline',
-      action: 'update.open',
-    });
-  }
+  if (i.update) rows.push(updateRow(i.update));
   if (i.device) {
     rows.push({
       key: 'device',

@@ -1,6 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import {
+  ADMIN_ROLE_KEY,
   HIGH_RISK_KEYS,
+  isAdminOnlyPermission,
+  isPlatformOnlyPermission,
   PERMISSIONS,
   PERMISSION_KEYS,
   PERMISSION_MIN_PLAN,
@@ -18,7 +21,7 @@ import {
   type RolesResponse,
   type UpdateRoleInput,
 } from '@lexisora/shared';
-import type { Role } from '@prisma/client';
+import type { Prisma, Role } from '@prisma/client';
 import { PrismaService } from '../../../core/prisma/prisma.service';
 import { requireContext } from '../../../core/context/request-context';
 import { AuditService } from '../../../core/audit/audit.service';
@@ -40,6 +43,13 @@ import {
 } from './rbac.logic';
 
 type RoleWithCount = Role & { _count: { users: number } };
+
+/**
+ * A deleted employee is shown only on the Employees "Deleted" tab: their sign-in keeps its role
+ * (so Restore brings it back as it was) but they are left out of role members and member counts.
+ */
+const LIVE_MEMBER = { NOT: { employee: { is: { deletedAt: { not: null } } } } } satisfies Prisma.UserWhereInput;
+const MEMBER_COUNT = { _count: { select: { users: { where: LIVE_MEMBER } } } } as const;
 
 @Injectable()
 export class RolesService {
@@ -91,7 +101,7 @@ export class RolesService {
 
   async list(): Promise<RolesResponse> {
     const [rows, myRoleId, plan] = await Promise.all([
-      this.prisma.role.findMany({ include: { _count: { select: { users: true } } } }),
+      this.prisma.role.findMany({ include: MEMBER_COUNT }),
       this.myRoleId(),
       this.tenantPlan(),
     ]);
@@ -102,7 +112,10 @@ export class RolesService {
       cells: Object.fromEntries(roles.map((r) => [r.id, matrixCell(r.permissions, row)])),
     }));
     const groups: RolesResponse['groups'] = [];
+    // Platform-only keys (Tenants, Region) are Lexisora's: a customer's admin never sees their toggles.
+    const platformAdmin = !!requireContext().isPlatformAdmin;
     for (const key of PERMISSION_KEYS) {
+      if (!platformAdmin && isPlatformOnlyPermission(key)) continue;
       const def = PERMISSIONS[key];
       let g = groups.find((x) => x.group === def.group);
       if (!g) groups.push((g = { group: def.group, items: [] }));
@@ -119,7 +132,7 @@ export class RolesService {
   }
 
   private async load(id: string): Promise<RoleWithCount> {
-    const r = await this.prisma.role.findUnique({ where: { id }, include: { _count: { select: { users: true } } } });
+    const r = await this.prisma.role.findUnique({ where: { id }, include: MEMBER_COUNT });
     if (!r) throw notFound('Role');
     return r;
   }
@@ -140,9 +153,10 @@ export class RolesService {
       permissions = [...src.permissions];
       copiedFrom = src.name;
     }
-    // Never copy keys the plan doesn't include (they'd be inert anyway).
+    // Never copy keys the plan doesn't include (they'd be inert anyway), nor Admin-only keys
+    // (a new role is never the Admin role).
     const plan = await this.tenantPlan();
-    permissions = permissions.filter((k) => planAllows(plan, k));
+    permissions = permissions.filter((k) => planAllows(plan, k) && !isAdminOnlyPermission(k));
     const role = await this.prisma.role.create({
       data: {
         key: roleKeyFor(input.name, existing.map((e) => e.key)),
@@ -151,7 +165,7 @@ export class RolesService {
         isSystem: false,
         permissions,
       } as any,
-      include: { _count: { select: { users: true } } },
+      include: MEMBER_COUNT,
     });
     await this.audit.record({ action: 'rbac.role.created', entity: 'Role', entityId: role.id, meta: { summary: `Created role ${role.name}${copiedFrom ? ` (copied from ${copiedFrom})` : ''}`, copiedFrom, permissions: permissions.length } });
     this.broadcast(role.id);
@@ -166,7 +180,7 @@ export class RolesService {
     const updated = await this.prisma.role.update({
       where: { id },
       data: { name: input.name ?? undefined, description },
-      include: { _count: { select: { users: true } } },
+      include: MEMBER_COUNT,
     });
     if (input.name && input.name !== role.name) {
       await this.audit.record({ action: 'rbac.role.renamed', entity: 'Role', entityId: id, meta: { summary: `Renamed ${role.name} → ${updated.name}`, from: role.name, to: updated.name } });
@@ -182,6 +196,9 @@ export class RolesService {
     const role = await this.load(id);
     if (role.isSystem) throw conflict('System roles can’t be deleted. You can rename them or change their permissions.', 'SYSTEM_ROLE');
     if (role._count.users > 0) throw conflict(`Reassign the ${role._count.users} member(s) of ${role.name} to another role first`, 'ROLE_HAS_MEMBERS');
+    // Deleted employees still in this role are hidden from its members: move them to Employee.
+    const fallback = await this.prisma.role.findFirst({ where: { key: 'employee', isSystem: true }, select: { id: true } });
+    if (fallback) await this.prisma.user.updateMany({ where: { roleId: id }, data: { roleId: fallback.id } });
     await this.prisma.role.delete({ where: { id } });
     await this.audit.record({ action: 'rbac.role.deleted', entity: 'Role', entityId: id, meta: { summary: `Deleted role ${role.name}` } });
     this.broadcast(id);
@@ -206,13 +223,17 @@ export class RolesService {
   private async commit(role: RoleWithCount, next: string[], added: string[], removed: string[], context: string): Promise<RoleChangeResult> {
     if (!added.length && !removed.length) return { role: this.dto(role, await this.myRoleId()), added, removed };
     if (removed.includes('roles.manage')) await this.guardRolesManageRemoval(role);
+    const adminOnly = added.filter(isAdminOnlyPermission);
+    if (adminOnly.length && !(role.isSystem && role.key === ADMIN_ROLE_KEY)) {
+      throw new AppError(409, 'ADMIN_ONLY_PERMISSION', `${label(adminOnly[0]!)} can be held only by the Admin / CEO role`, { keys: adminOnly });
+    }
     const plan = await this.tenantPlan();
     const blocked = lockedKeys(plan, added);
     if (blocked.length) {
       const min = PERMISSION_MIN_PLAN[blocked[0] as PermissionKey] ?? 'GROWTH';
       throw new AppError(402, 'FEATURE_NOT_IN_PLAN', `${label(blocked[0]!)} needs the ${min === 'ENTERPRISE' ? 'Enterprise' : 'Growth'} plan`, { keys: blocked });
     }
-    const updated = await this.prisma.role.update({ where: { id: role.id }, data: { permissions: next }, include: { _count: { select: { users: true } } } });
+    const updated = await this.prisma.role.update({ where: { id: role.id }, data: { permissions: next }, include: MEMBER_COUNT });
     for (const [action, keys] of [['rbac.permission.granted', added], ['rbac.permission.revoked', removed]] as const) {
       if (!keys.length) continue;
       await this.audit.record({
@@ -292,7 +313,7 @@ export class RolesService {
   async members(id: string): Promise<RoleMemberDto[]> {
     await this.load(id);
     const users = await this.prisma.user.findMany({
-      where: { roleId: id },
+      where: { roleId: id, ...LIVE_MEMBER },
       include: { employee: { select: { empCode: true, department: { select: { name: true } } } } },
       orderBy: { name: 'asc' },
     });

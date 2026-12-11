@@ -17,6 +17,19 @@ const LOADERS: Record<string, () => Promise<unknown>> = {
   Raleway: () => Promise.all([import('@fontsource/raleway/400.css'), import('@fontsource/raleway/600.css'), import('@fontsource/raleway/700.css')]),
   Roboto: () => Promise.all([import('@fontsource/roboto/400.css'), import('@fontsource/roboto/600.css'), import('@fontsource/roboto/700.css')]),
   Merriweather: () => Promise.all([import('@fontsource/merriweather/400.css'), import('@fontsource/merriweather/600.css'), import('@fontsource/merriweather/700.css')]),
+  'Libre Baskerville': () => Promise.all([import('@fontsource/libre-baskerville/400.css'), import('@fontsource/libre-baskerville/600.css'), import('@fontsource/libre-baskerville/700.css')]),
+  'Source Sans 3': () => Promise.all([import('@fontsource/source-sans-3/400.css'), import('@fontsource/source-sans-3/600.css'), import('@fontsource/source-sans-3/700.css')]),
+  'Source Serif 4': () => Promise.all([import('@fontsource/source-serif-4/400.css'), import('@fontsource/source-serif-4/600.css'), import('@fontsource/source-serif-4/700.css')]),
+  'IBM Plex Sans': () => Promise.all([import('@fontsource/ibm-plex-sans/400.css'), import('@fontsource/ibm-plex-sans/600.css'), import('@fontsource/ibm-plex-sans/700.css')]),
+  'IBM Plex Serif': () => Promise.all([import('@fontsource/ibm-plex-serif/400.css'), import('@fontsource/ibm-plex-serif/600.css'), import('@fontsource/ibm-plex-serif/700.css')]),
+  'EB Garamond': () => Promise.all([import('@fontsource/eb-garamond/400.css'), import('@fontsource/eb-garamond/600.css'), import('@fontsource/eb-garamond/700.css')]),
+  'Plus Jakarta Sans': () => Promise.all([import('@fontsource/plus-jakarta-sans/400.css'), import('@fontsource/plus-jakarta-sans/600.css'), import('@fontsource/plus-jakarta-sans/700.css')]),
+  Manrope: () => Promise.all([import('@fontsource/manrope/400.css'), import('@fontsource/manrope/600.css'), import('@fontsource/manrope/700.css')]),
+  Outfit: () => Promise.all([import('@fontsource/outfit/400.css'), import('@fontsource/outfit/600.css'), import('@fontsource/outfit/700.css')]),
+  'DM Sans': () => Promise.all([import('@fontsource/dm-sans/400.css'), import('@fontsource/dm-sans/600.css'), import('@fontsource/dm-sans/700.css')]),
+  // DM Serif Display ships one weight.
+  'DM Serif Display': () => import('@fontsource/dm-serif-display/400.css'),
+  'Space Grotesk': () => Promise.all([import('@fontsource/space-grotesk/400.css'), import('@fontsource/space-grotesk/600.css'), import('@fontsource/space-grotesk/700.css')]),
 };
 
 const loaded = new Map<string, Promise<unknown>>();

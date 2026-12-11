@@ -75,7 +75,7 @@ const K = 100; // pounds → pence
 
 /** 2026/27 (6 April 2026 – 5 April 2027). */
 export const UK_RATES_2026: UkRates = {
-  version: '2026-27.1',
+  version: '2026-27.2',
   taxYear: 2026,
   bands: {
     // England & Northern Ireland: basic 20% to £37,700, higher 40% to £125,140, additional 45%.
@@ -84,14 +84,16 @@ export const UK_RATES_2026: UkRates = {
       { upTo: 125_140, ratePct: 40 },
       { upTo: null, ratePct: 45 },
     ],
-    // Scotland (bands of taxable income above the personal allowance). Starter/basic bands
-    // follow the Scottish Budget; confirm the year's figures and override if they differ.
+    // Scotland, annual earnings above the PAYE threshold, as HMRC's employer table states them
+    // (gov.uk/guidance/rates-and-thresholds-for-employers-2026-to-2027): starter 19% up to
+    // £3,967, basic 20% to £16,956, intermediate 21% to £31,092, higher 42% to £62,430,
+    // advanced 45% to £125,140, top 48% above £125,140.
     scotland: [
-      { upTo: 2_827, ratePct: 19 },
-      { upTo: 14_921, ratePct: 20 },
+      { upTo: 3_967, ratePct: 19 },
+      { upTo: 16_956, ratePct: 20 },
       { upTo: 31_092, ratePct: 21 },
       { upTo: 62_430, ratePct: 42 },
-      { upTo: 112_570, ratePct: 45 },
+      { upTo: 125_140, ratePct: 45 },
       { upTo: null, ratePct: 48 },
     ],
     // Wales: Welsh rates are currently the same as England.

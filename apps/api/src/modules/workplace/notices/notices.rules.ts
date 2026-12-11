@@ -25,10 +25,18 @@ export function publishTarget(publishAt: Date | null, now: Date, immediate = fal
   return publishAt && publishAt.getTime() > now.getTime() + 60_000 ? 'SCHEDULED' : 'PUBLISHED';
 }
 
-/** `expiresAt` must be later than the publish time (or now). */
-export function datesError(publishAt: Date | null, expiresAt: Date | null, now: Date): string | null {
+/** The form picks whole minutes, so "now" chosen a moment ago must still pass. */
+export const PUBLISH_AT_TOLERANCE_MS = 2 * 60_000;
+
+/**
+ * `publishAt` cannot be in the past (no backdated notices) unless it is the value already saved on
+ * the draft; `expiresAt` must be later than the publish time (or now).
+ */
+export function datesError(publishAt: Date | null, expiresAt: Date | null, now: Date, savedPublishAt: Date | null = null): string | null {
   if (publishAt && Number.isNaN(publishAt.getTime())) return 'Publish at is not a valid date';
   if (expiresAt && Number.isNaN(expiresAt.getTime())) return 'Expires on is not a valid date';
+  const unchanged = !!savedPublishAt && !!publishAt && savedPublishAt.getTime() === publishAt.getTime();
+  if (publishAt && !unchanged && publishAt.getTime() < now.getTime() - PUBLISH_AT_TOLERANCE_MS) return 'Publish time cannot be in the past. Leave it empty to publish now';
   const start = publishAt && publishAt > now ? publishAt : now;
   if (expiresAt && expiresAt <= start) return 'Expiry must be after the publish time';
   return null;

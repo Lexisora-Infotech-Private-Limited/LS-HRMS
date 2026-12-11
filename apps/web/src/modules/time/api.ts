@@ -28,6 +28,7 @@ import type {
   TimesheetWeek,
 } from '@lexisora/shared';
 import { get } from '@/lib/api';
+import { useIsEmployee } from '@/lib/auth';
 
 /** Query keys (all under 'time' so a single invalidate refreshes the domain). */
 export const tk = {
@@ -62,29 +63,50 @@ export const tk = {
 };
 
 export const useToday = (enabled = true) =>
-  useQuery({ queryKey: tk.today, queryFn: () => get<AttendanceToday>('/attendance/me/today'), enabled, refetchInterval: 120_000 });
-
-export const useMonth = (employeeId: string | null, month: string) =>
   useQuery({
-    queryKey: tk.month(employeeId ?? 'me', month),
-    queryFn: () => get<AttendanceMonth>(employeeId ? `/attendance/employees/${employeeId}/month` : '/attendance/me/month', { month }),
+    queryKey: tk.today,
+    // Stamped with the round trip: the clock's server offset leaves out the network delay (punch.tsx).
+    queryFn: async () => {
+      const requestedAt = Date.now();
+      const t = await get<AttendanceToday>('/attendance/me/today');
+      return { ...t, requestedAt, receivedAt: Date.now() };
+    },
+    enabled,
+    // Punched in: re-read every 30 s as well, so a missed realtime push (tracker break, punch) can't
+    // leave this clock apart from the tracker's for long. Realtime events refresh it right away anyway.
+    refetchInterval: (q) => (q.state.data?.state === 'IN' ? 30_000 : 120_000),
+    refetchOnWindowFocus: true,
   });
 
+export const useMonth = (employeeId: string | null, month: string) => {
+  const isEmp = useIsEmployee();
+  return useQuery({
+    queryKey: tk.month(employeeId ?? 'me', month),
+    queryFn: () => get<AttendanceMonth>(employeeId ? `/attendance/employees/${employeeId}/month` : '/attendance/me/month', { month }),
+    enabled: !!employeeId || isEmp,
+  });
+};
+
 /** `live`: refetch every minute (today's strip keeps growing while someone is punched in). */
-export const useTimeline = (employeeId: string | null, date: string, live = false) =>
-  useQuery({
+export const useTimeline = (employeeId: string | null, date: string, live = false) => {
+  const isEmp = useIsEmployee();
+  return useQuery({
     queryKey: tk.timeline(employeeId ?? 'me', date),
     queryFn: () => get<AttendanceTimeline>(employeeId ? `/attendance/employees/${employeeId}/timeline` : '/attendance/me/timeline', { date }),
     refetchInterval: live ? 60_000 : false,
+    enabled: !!employeeId || isEmp,
   });
+};
 
-export const useMyIdCheck = () => useQuery({ queryKey: tk.idMine, queryFn: () => get<MyIdCheckCard>('/attendance/me/id-check') });
+export const useMyIdCheck = () => useQuery({ queryKey: tk.idMine, queryFn: () => get<MyIdCheckCard>('/attendance/me/id-check'), enabled: useIsEmployee() });
 export const useTeam = (date: string, enabled: boolean) => useQuery({ queryKey: tk.team(date), queryFn: () => get<TeamToday>('/attendance/team', { date }), enabled });
-export const useMyRegs = () => useQuery({ queryKey: tk.regsMine, queryFn: () => get<RegularizationRow[]>('/regularizations/mine') });
+export const useMyRegs = () => useQuery({ queryKey: tk.regsMine, queryFn: () => get<RegularizationRow[]>('/regularizations/mine'), enabled: useIsEmployee() });
 export const useRegs = (status: string, enabled = true) => useQuery({ queryKey: tk.regs(status), queryFn: () => get<RegularizationRow[]>('/regularizations', { status }), enabled });
 
-export const useWeek = (weekStart: string | null) =>
-  useQuery({ queryKey: tk.week(weekStart ?? 'default'), queryFn: () => get<TimesheetWeek>('/timesheets/me/week', weekStart ? { weekStart } : undefined) });
+export const useWeek = (weekStart: string | null) => {
+  const isEmp = useIsEmployee();
+  return useQuery({ queryKey: tk.week(weekStart ?? 'default'), queryFn: () => get<TimesheetWeek>('/timesheets/me/week', weekStart ? { weekStart } : undefined), enabled: isEmp });
+};
 export const useTsOptions = () => useQuery({ queryKey: tk.options, queryFn: () => get<TimesheetOptions>('/timesheets/options'), staleTime: 60_000 });
 
 export const useApprovals = (level: number, status: string, enabled = true) =>

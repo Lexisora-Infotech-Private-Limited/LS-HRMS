@@ -5,7 +5,13 @@ import { z } from 'zod';
  * Money is integer paise; day counts are numbers in 0.5 steps; dates are "YYYY-MM-DD".
  */
 
-const dateKey = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a valid date');
+const dateKey = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a valid date')
+  .refine((v) => {
+    const d = new Date(`${v}T00:00:00.000Z`);
+    return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
+  }, 'Use a real date (YYYY-MM-DD)');
 const period = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Use a month like 2026-09');
 const halfStep = (msg: string) => z.coerce.number().refine((n) => Math.abs(n * 2 - Math.round(n * 2)) < 1e-9, msg);
 
@@ -43,6 +49,9 @@ export const EMPLOYMENT_TYPE_LABEL: Record<string, string> = { FULL_TIME: 'Full-
 
 // ── Leave: apply / decide ──────────────────────────────────────────────────
 
+/** `halfDay` is for a one-day request; a multi-day request uses fromSession (start in the second half) / toSession (end after the first half). */
+export const HALF_DAY_SINGLE_ONLY = 'Half day applies to single-day leave · for several days, start from the second half or end after the first half';
+
 export const leaveApplySchema = z
   .object({
     leaveTypeId: z.string().min(1, 'Choose a leave type'),
@@ -57,7 +66,8 @@ export const leaveApplySchema = z
     /** Accept that the excess over balance becomes unpaid (CONVERT_TO_LOP setting). */
     acceptLop: z.boolean().default(false),
   })
-  .refine((v) => v.fromDate <= v.toDate, { message: 'To date must be on or after From date', path: ['toDate'] });
+  .refine((v) => v.fromDate <= v.toDate, { message: 'To date must be on or after From date', path: ['toDate'] })
+  .refine((v) => v.fromDate === v.toDate || v.halfDay === 'NONE', { message: HALF_DAY_SINGLE_ONLY, path: ['halfDay'] });
 export type LeaveApplyInput = z.infer<typeof leaveApplySchema>;
 
 export const leaveOnBehalfSchema = z
@@ -76,7 +86,8 @@ export const leaveOnBehalfSchema = z
     /** Approve immediately (HR entering an already-agreed leave). */
     autoApprove: z.boolean().default(true),
   })
-  .refine((v) => v.fromDate <= v.toDate, { message: 'To date must be on or after From date', path: ['toDate'] });
+  .refine((v) => v.fromDate <= v.toDate, { message: 'To date must be on or after From date', path: ['toDate'] })
+  .refine((v) => v.fromDate === v.toDate || v.halfDay === 'NONE', { message: HALF_DAY_SINGLE_ONLY, path: ['halfDay'] });
 export type LeaveOnBehalfInput = z.infer<typeof leaveOnBehalfSchema>;
 
 export const leaveDecisionSchema = z.object({ comment: z.string().trim().max(500).optional() });
@@ -87,7 +98,15 @@ export const leaveListQuery = z.object({
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
   year: z.coerce.number().int().min(2000).max(2100).optional(),
-  status: z.string().optional(),
+  /** Comma-separated LEAVE_REQUEST_STATUSES, or ALL (case-insensitive). */
+  status: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .optional()
+    .refine((v) => !v || v === 'ALL' || v.split(',').every((x) => (LEAVE_REQUEST_STATUSES as readonly string[]).includes(x.trim())), {
+      message: `status must be ALL or one or more of ${LEAVE_REQUEST_STATUSES.join(', ')} (comma-separated)`,
+    }),
   q: z.string().trim().optional(),
   departmentId: z.string().optional(),
   leaveTypeId: z.string().optional(),
@@ -135,6 +154,8 @@ export type LeavePreview = {
   warnings: string[];
   blocks: string[];
   approver: { id: string; name: string } | null;
+  /** The applicant's designation is set to auto-approve (Leave settings): approved on submit, no approver. */
+  autoApprove?: boolean;
   /** This leave type needs a supporting document for this many days (LeaveType.documentRequiredAfterDays). */
   documentRequired: boolean;
 };
@@ -178,6 +199,10 @@ export type LeaveRequestRow = {
    * is paid"): the leave was settled in salary, so it can no longer be cancelled.
    */
   payrollClosed: string | null;
+  /** Two-level approval: MANAGER = with the Reporting Manager, HR = manager approved, waiting for HR. */
+  approvalStage: 'MANAGER' | 'HR';
+  /** Who gave the manager approval (two-level approval), else null. */
+  managerApprovedByName: string | null;
   /** Actions the viewer may take. */
   can: { withdraw: boolean; cancel: boolean; requestCancel: boolean; approve: boolean; reject: boolean; decideCancellation: boolean };
 };
@@ -329,6 +354,13 @@ export const leaveSettingsSchema = z.object({
   teamOverlapWarnPct: z.coerce.number().int().min(0).max(100),
   /** Leave type (code) that late-mark penalties and late-arrival half days are taken from before LOP. */
   latePenaltyLeaveCode: z.string().trim().min(1).max(10).default('CL'),
+  /**
+   * Two-level approval: after the Reporting Manager approves, HR approves too (Admin can approve at
+   * either step, final). With no manager step (no approver, or the approver is HR) one HR approval is enough.
+   */
+  hrApprovalRequired: z.boolean().default(false),
+  /** Designations (e.g. CEO, MD) whose own time off is approved at once, with no approver. */
+  autoApproveDesignationIds: z.array(z.string().min(1)).max(50).default([]),
 });
 export type LeaveSettings = z.infer<typeof leaveSettingsSchema>;
 

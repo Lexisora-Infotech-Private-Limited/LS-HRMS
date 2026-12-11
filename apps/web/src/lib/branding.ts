@@ -65,6 +65,10 @@ function paint(b: Brand | null | undefined) {
   root.setProperty('--color-accent-900', `color-mix(in srgb, ${a} 35%, black)`);
   // Filled primary buttons ("Primary action" in the preview).
   root.setProperty('--color-btn-primary', a);
+  // Punch in / out buttons follow the brand too: highlight, body, and the darker 3D edge.
+  root.setProperty('--punch-1', `color-mix(in srgb, ${a} 62%, white)`);
+  root.setProperty('--punch-2', a);
+  root.setProperty('--punch-3', `color-mix(in srgb, ${a} 62%, black)`);
   // Sidebar in the secondary colour.
   applySidebar(root, b.accent2);
 }
@@ -84,6 +88,9 @@ function applySidebar(root: CSSStyleDeclaration, s: string) {
   root.setProperty('--color-sidebar-rail', fg);
   root.setProperty('--color-sidebar-rail-strong', `color-mix(in srgb, ${fg} 30%, ${s})`);
   root.setProperty('--color-sidebar-group', `color-mix(in srgb, ${fg} 62%, ${s})`);
+  // Heroes, active chips and table heads carry white text on the brand ink: a light secondary is
+  // darkened for them (the sidebar itself keeps the exact colour, with dark text).
+  if (fg !== '#ffffff') root.setProperty('--brand-ink-base', `color-mix(in srgb, ${s} 28%, #0b1220)`);
 }
 
 const BRAND_KEYS = [
@@ -93,6 +100,9 @@ const BRAND_KEYS = [
   '--color-accent-2-800',
   ...[100, 200, 300, 400, 500, 600, 700, 800, 900].map((n) => `--color-accent-${n}`),
   '--color-btn-primary',
+  '--punch-1',
+  '--punch-2',
+  '--punch-3',
   '--color-sidebar-bg',
   '--color-sidebar-text',
   '--color-sidebar-text-muted',
@@ -104,4 +114,5 @@ const BRAND_KEYS = [
   '--color-sidebar-rail',
   '--color-sidebar-rail-strong',
   '--color-sidebar-group',
+  '--brand-ink-base',
 ];

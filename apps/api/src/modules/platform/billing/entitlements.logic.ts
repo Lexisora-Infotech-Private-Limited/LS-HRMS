@@ -1,5 +1,6 @@
 import { FREE_SEATS } from '@lexisora/shared';
 import { seatAvailable } from './billing.logic';
+import { effectivePlan, planAllows } from '../rbac/rbac.logic';
 
 /**
  * Plan entitlements enforced on every request (spec-platform M10 / "Seat gate for other domains"):
@@ -79,4 +80,26 @@ export function readOnlyBlocks(method: string, path: string, status: string | nu
 /** A seat-consuming request when every seat is taken → 402. */
 export function seatBlocks(method: string, path: string, sub: SeatSub, used: number): boolean {
   return consumesSeat(method, path) && !hasFreeSeat(sub, used);
+}
+
+export const SUSPENDED_MESSAGE = 'This workspace is suspended. Contact Lexisora billing to reactivate it.';
+
+/** Whether the workspace is suspended, by Lexisora (tenant status) or for non-payment (subscription status). */
+export function isSuspended(tenantStatus: string | null | undefined, subStatus: string | null | undefined): boolean {
+  return tenantStatus === 'SUSPENDED' || subStatus === 'SUSPENDED';
+}
+
+/** Every request of a suspended workspace → 403, except signing out. */
+export function suspendedBlocks(path: string, tenantStatus: string | null | undefined, subStatus: string | null | undefined): boolean {
+  return isSuspended(tenantStatus, subStatus) && !(path === '/auth' || path.startsWith('/auth/'));
+}
+
+/**
+ * Drop the permissions the plan does not include (paid features on Free, or after a downgrade or
+ * cancellation). A workspace without a subscription row (the operator's own, or created before
+ * billing existed) keeps everything, exactly as today.
+ */
+export function filterByPlan(sub: { planCode: string; status: string } | null | undefined, permissions: readonly string[]): string[] {
+  const plan = effectivePlan(sub);
+  return permissions.filter((k) => planAllows(plan, k));
 }

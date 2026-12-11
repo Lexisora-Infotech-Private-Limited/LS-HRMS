@@ -7,7 +7,9 @@ import {
 } from '@lexisora/shared';
 import { PrismaService } from '../../core/prisma/prisma.service';
 import { notFound } from '../../core/http/errors';
-import { dbDate, hhmm } from './tracker.rules';
+import { AttendanceService } from '../time/services/attendance.service';
+import { PolicyService, toLocationRules } from '../time/services/policy.service';
+import { dbDate, hhmm, policyVersion, trackerPunchMode } from './tracker.rules';
 
 /** Defaults used when the time domain has not stored an AttendancePolicy row yet. */
 const POLICY_DEFAULTS = {
@@ -36,7 +38,11 @@ export type TrackerEmployee = {
  */
 @Injectable()
 export class TrackerContextService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly policies: PolicyService,
+    private readonly attendance: AttendanceService,
+  ) {}
 
   async employee(employeeId: string): Promise<TrackerEmployee> {
     const e = await this.prisma.employee.findUnique({
@@ -68,8 +74,16 @@ export class TrackerContextService {
     };
   }
 
-  audienceOf(e: Pick<TrackerEmployee, 'workMode'>): 'OFFICE' | 'REMOTE' {
-    return e.workMode === 'OFFICE' ? 'OFFICE' : 'REMOTE';
+  /**
+   * The audience, policy and location the attendance service uses for this employee's punches on
+   * the day of `now` (WFH override, HYBRID with a biometric IN, REMOTE → the remote location). The
+   * tracker must decide exactly as the web punch does, or one allows what the other refuses.
+   */
+  private async resolved(e: TrackerEmployee, now: Date) {
+    const lite = await this.policies.employee(e.id);
+    if (!lite) throw notFound('Employee');
+    const r = await this.attendance.resolve(lite, trackerWorkDate(now));
+    return { audience: r.audience as 'OFFICE' | 'REMOTE', policy: r.policy, location: toLocationRules(r.location) };
   }
 
   async shiftFor(e: TrackerEmployee, dateKey: string) {
@@ -90,42 +104,36 @@ export class TrackerContextService {
   }
 
   /**
-   * PUNCH when the employee's attendance policy allows desktop punch-in (the same rule the attendance
-   * service enforces: not biometric-mandatory, "Allow desktop app punch-in" on, location not biometric-only);
-   * otherwise MONITOR_ONLY. A day that already has a biometric IN is MONITOR_ONLY too.
-   * Office staff therefore stay MONITOR_ONLY under the default office policy, but get the Punch-in
-   * button once HR ticks "Allow desktop app punch-in" for office employees.
+   * PUNCH when a desktop punch would be accepted by the attendance service (same audience, policy and
+   * location as the web punch: not biometric-mandatory, "Allow desktop app punch-in" on, location not
+   * biometric-only); otherwise MONITOR_ONLY. A day that already has a biometric IN is MONITOR_ONLY too
+   * (except for REMOTE staff). Office staff stay MONITOR_ONLY under the default office policy, but get
+   * the Punch-in button once HR ticks "Allow desktop app punch-in" for office employees.
    */
   async modeFor(e: TrackerEmployee, now = new Date()): Promise<{ mode: TrackerMode; message: string | null }> {
-    const audience = this.audienceOf(e);
-    if (e.workLocationId) {
-      const loc = await this.prisma.workLocation.findUnique({ where: { id: e.workLocationId } }).catch(() => null);
-      if (loc && loc.punchMode === 'BIOMETRIC_ONLY' && !loc.isRemote) return { mode: 'MONITOR_ONLY', message: MONITOR_ONLY_MESSAGE };
-    }
-    const policy = await this.policyRow(audience);
-    if (policy.biometricMandatory || !policy.allowDesktopPunch) {
-      return {
-        mode: 'MONITOR_ONLY',
-        message: audience === 'OFFICE' ? MONITOR_ONLY_MESSAGE : 'Desktop punch-in is turned off in your attendance policy. The tracker records activity after you punch in.',
-      };
-    }
-    if (e.workMode !== 'REMOTE') {
-      const bio = await this.prisma.attendancePunch
-        .findFirst({ where: { employeeId: e.id, attendanceDate: dbDate(trackerWorkDate(now)), source: 'BIOMETRIC', status: 'ACCEPTED' } })
-        .catch(() => null);
-      if (bio) return { mode: 'MONITOR_ONLY', message: 'You punched in with biometric at the office today. The tracker records activity only.' };
-    }
-    return { mode: 'PUNCH', message: null };
+    return (await this.modeAndAudience(e, now)).decision;
+  }
+
+  private async modeAndAudience(e: TrackerEmployee, now: Date) {
+    const { audience, policy, location } = await this.resolved(e, now);
+    const biometricToday =
+      e.workMode !== 'REMOTE' &&
+      !!(await this.prisma.attendancePunch
+        .findFirst({ where: { employeeId: e.id, attendanceDate: dbDate(trackerWorkDate(now)), source: 'BIOMETRIC', status: 'ACCEPTED' }, select: { id: true } })
+        .catch(() => null));
+    return { audience, decision: trackerPunchMode({ audience, policy, location, biometricToday, officeMessage: MONITOR_ONLY_MESSAGE }) };
   }
 
   async policyFor(employeeId: string, now = new Date()): Promise<TrackerPolicyResponse> {
     const e = await this.employee(employeeId);
-    const audience = this.audienceOf(e);
+    const {
+      audience,
+      decision: { mode, message },
+    } = await this.modeAndAudience(e, now);
     const p = await this.policyRow(audience);
     const shift = await this.shiftFor(e, trackerWorkDate(now));
-    const { mode, message } = await this.modeFor(e, now);
     const intervalMin = e.screenshotIntervalOverrideMin ?? p.screenshotIntervalMinutes;
-    return {
+    const res: TrackerPolicyResponse = {
       idleThresholdMin: Math.min(60, Math.max(1, p.autoIdleMinutes)),
       screenshotIntervalMin: Math.min(60, Math.max(1, intervalMin)),
       screenshotsEnabled: p.screenshotsEnabled,
@@ -144,8 +152,13 @@ export class TrackerContextService {
       shiftName: shift?.name ?? null,
       breakAllowanceMin: shift?.breakMinutes ?? 60,
       modeMessage: message,
+      punchExempt: await this.attendance.isPunchExempt(e.userId),
       updatedAt: p.updatedAt.toISOString(),
       serverTime: new Date().toISOString(),
     };
+    // Trackers refetch the policy when this changes (heartbeat compares it). The policy row alone missed
+    // shift edits, shift allocations and per-employee overrides, so it carries a fingerprint of everything sent.
+    res.updatedAt = policyVersion(res, [p.updatedAt, shift?.updatedAt ?? null]);
+    return res;
   }
 }

@@ -11,6 +11,7 @@ import {
   ROLE_LABELS,
   ROOT_DOMAIN,
   TENANT_TABS,
+  changeAdminEmailSchema,
   createTenantSchema,
   defaultPermissionsFor,
   extendGraceSchema,
@@ -18,6 +19,7 @@ import {
   istDateKey,
   tenantNoteSchema,
   tenantsQuerySchema,
+  type ChangeAdminEmailInput,
   type CreateTenantInput,
   type DomainCheckDto,
   type ExtendGraceInput,
@@ -42,6 +44,7 @@ import { SEAT_STATUSES, platformActorName, platformAdminUserIds, platformTenantI
 import { platformReader } from '../privacy/privacy.guard';
 import { auditSummary } from '../privacy/privacy.service';
 import { BillingService } from '../billing/billing.service';
+import { workspaceInviteEmail } from '../../../core/mail/templates/workspace-invite-email';
 import { addCycle, mrrPaise, pctChange, planLabel, seatsBilled, type SubForMetrics } from '../billing/billing.logic';
 import { invalidateEntitlements } from '../billing/entitlements.guard';
 import { initialQuantity, isPaidPlan, nameFromEmail, seatsFigure, slugProblem, tenantInTab, tenantPlanCode, tenantStatusOf } from './tenants.logic';
@@ -242,7 +245,7 @@ export class TenantsService {
 
     const label = planLabel(input.planCode, cycle);
     if (input.planCode === 'GROWTH') await runAsTenant(tenant.id, () => this.billing.issueOpeningInvoice());
-    const inviteSent = await this.sendInvite(admin.email, adminName, input.company, domain, token, label);
+    const inviteSent = await this.sendInvite(admin.email, adminName, input.company, domain, token, label, paid ? quantity : null);
     const summary = `Provisioned ${input.company} (${domain}) on ${label}${paid ? ` · ${quantity} seats` : ''} · admin ${admin.email}`;
     await this.audit.record({ action: 'platform.tenant.created', entity: 'Tenant', entityId: tenant.id, meta: { summary, plan: input.planCode, seats: quantity } });
     await recordPlatformAccess(this.prisma.raw, tenant.id, { action: 'platform.tenant.created', entity: 'Tenant', entityId: tenant.id, actorName: actor, ip: requireContext().ip, meta: { summary: `Workspace created by Lexisora on ${label} · admin ${admin.email}` } });
@@ -253,24 +256,26 @@ export class TenantsService {
     return { tenant: rows.find((r) => r.id === tenant.id)!, adminEmail: admin.email, inviteSent, loginUrl: `${env.WEB_ORIGIN}/login` };
   }
 
-  private async sendInvite(to: string, name: string, company: string, domain: string, token: string, plan: string): Promise<boolean> {
-    const link = `${env.WEB_ORIGIN}/accept-invite?token=${encodeURIComponent(token)}`;
-    return this.mail.send({
-      to,
-      subject: `Your ${company} workspace on Lexisora HRMS is ready`,
-      text: [
-        `Hello ${name},`,
-        '',
-        `Lexisora has set up ${company} on Lexisora HRMS (${plan}).`,
-        '',
-        `Workspace: ${domain}`,
-        `Set your password and sign in: ${link}`,
-        '',
-        `This link is valid for ${INVITE_TTL_DAYS} days. You are the workspace administrator: invite your team from People → Employees, and set your colours and logo under SaaS → Branding.`,
-        '',
-        '— Lexisora HRMS',
-      ].join('\n'),
+  private async sendInvite(to: string, name: string, company: string, domain: string, token: string, plan: string, seats: number | null = null): Promise<boolean> {
+    const origin = env.WEB_ORIGIN.replace(/\/+$/, '');
+    const mail = workspaceInviteEmail({
+      name,
+      company,
+      domain,
+      email: to,
+      plan,
+      seats,
+      inviteUrl: `${origin}/accept-invite?token=${encodeURIComponent(token)}`,
+      loginUrl: `${origin}/login?workspace=${encodeURIComponent(domain)}`,
+      validDays: INVITE_TTL_DAYS,
+      validUntil: formatDate(new Date(Date.now() + INVITE_TTL_DAYS * DAY)),
     });
+    return this.mail.send({ to, subject: mail.subject, html: mail.html, text: mail.text });
+  }
+
+  /** Seats to show in the invite: purchased seats on a paid plan, none on Free. */
+  private static seatsOf(sub: { planCode: string; quantity: number } | null | undefined): number | null {
+    return sub && isPaidPlan(sub.planCode) ? sub.quantity : null;
   }
 
   async resendInvite(id: string): Promise<{ message: string }> {
@@ -282,12 +287,36 @@ export class TenantsService {
     for (const u of invited) {
       const token = randomBytes(24).toString('base64url');
       await this.db.user.update({ where: { id: u.id }, data: { inviteToken: token, inviteExpiresAt: new Date(Date.now() + INVITE_TTL_DAYS * DAY) } });
-      await this.sendInvite(u.email, u.name, t.name, t.domain, token, planLabel(sub?.planCode ?? 'FREE', sub?.cycle));
+      await this.sendInvite(u.email, u.name, t.name, t.domain, token, planLabel(sub?.planCode ?? 'FREE', sub?.cycle), TenantsService.seatsOf(sub));
     }
     const to = invited.map((u) => u.email).join(', ');
     await this.audit.record({ action: 'platform.tenant.invite_resent', entity: 'Tenant', entityId: id, meta: { summary: `Resent the admin invite for ${t.name} to ${to}` } });
     await recordPlatformAccess(this.prisma.raw, id, { action: 'platform.tenant.invite_resent', entity: 'Tenant', entityId: id, actorName: this.actor(), meta: { summary: `Admin invite resent to ${to}` } });
     return { message: `Invite sent to ${to}` };
+  }
+
+  /**
+   * Fix a mistyped admin email. Only while the invite is pending: once the admin has set a
+   * password the address is their login, and they change it themselves. The old invite link
+   * stops working because the token is replaced.
+   */
+  async changeAdminEmail(id: string, input: ChangeAdminEmailInput): Promise<{ message: string }> {
+    const t = await this.db.tenant.findUnique({ where: { id } });
+    if (!t) throw notFound('Tenant');
+    const invited = await this.db.user.findMany({ where: { tenantId: id, status: 'INVITED', role: { key: 'admin' } }, orderBy: { createdAt: 'asc' } });
+    if (!invited.length) throw badRequest('The admin has already accepted the invite, so they change their own email from their profile', 'NO_PENDING_INVITE');
+    const u = invited[0]!;
+    if (u.email === input.email) throw badRequest('That is already the admin’s email', 'SAME_EMAIL');
+    const taken = await this.db.user.findFirst({ where: { tenantId: id, email: input.email }, select: { id: true } });
+    if (taken) throw conflict('Someone in this workspace already uses that email');
+    const sub = await this.db.subscription.findUnique({ where: { tenantId: id } });
+    const token = randomBytes(24).toString('base64url');
+    await this.db.user.update({ where: { id: u.id }, data: { email: input.email, inviteToken: token, inviteExpiresAt: new Date(Date.now() + INVITE_TTL_DAYS * DAY) } });
+    const sent = await this.sendInvite(input.email, u.name, t.name, t.domain, token, planLabel(sub?.planCode ?? 'FREE', sub?.cycle), TenantsService.seatsOf(sub));
+    const summary = `Admin email changed from ${u.email} to ${input.email}`;
+    await this.audit.record({ action: 'platform.tenant.admin_email_changed', entity: 'Tenant', entityId: id, meta: { summary: `${t.name}: ${summary}`, from: u.email, to: input.email } });
+    await recordPlatformAccess(this.prisma.raw, id, { action: 'platform.tenant.admin_email_changed', entity: 'User', entityId: u.id, actorName: this.actor(), ip: requireContext().ip, meta: { summary } });
+    return { message: sent ? `Admin email changed. Invite sent to ${input.email}` : `Admin email changed to ${input.email}, but the invite email could not be sent. Use Resend admin invite.` };
   }
 
   // ── Lifecycle ────────────────────────────────────────────────────────────
@@ -430,6 +459,12 @@ export class TenantsController {
   @HttpCode(200)
   resendInvite(@Param('id') id: string) {
     return this.tenants.resendInvite(id);
+  }
+
+  @Post(':id/admin-email')
+  @HttpCode(200)
+  changeAdminEmail(@Param('id') id: string, @Body(new ZodPipe(changeAdminEmailSchema)) dto: ChangeAdminEmailInput) {
+    return this.tenants.changeAdminEmail(id, dto);
   }
 
   @Get(':id/invoices/:invoiceId/pdf')

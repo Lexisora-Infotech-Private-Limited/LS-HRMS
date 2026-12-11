@@ -13,6 +13,9 @@ import { backoffDelay } from '../engine/backoff';
  */
 type Handler = (payload: any) => void;
 
+/** A handshake that hasn't produced the Engine.IO open packet by then is abandoned and retried. */
+export const CONNECT_TIMEOUT_MS = 20_000;
+
 interface WsLike {
   readyState: number;
   send(data: string): void;
@@ -58,19 +61,28 @@ export class RealtimeClient {
     if (this.timer) clearTimeout(this.timer);
     if (this.pingWatch) clearTimeout(this.pingWatch);
     this.timer = null;
-    try {
-      this.ws?.close();
-    } catch {
-      /* ignore */
-    }
+    this.pingWatch = null;
+    const ws = this.ws;
     this.ws = null;
+    if (ws) {
+      ws.onmessage = ws.onclose = ws.onerror = null;
+      try {
+        ws.close();
+      } catch {
+        /* ignore */
+      }
+    }
     this.setConnected(false);
   }
 
-  /** Reconnect now (e.g. after the network came back). */
+  /**
+   * Reconnect now instead of waiting out the backoff (network came back, or a heartbeat just
+   * reached the server). A handshake already in flight is left alone — its watchdog ends it.
+   */
   kick() {
-    if (this.stopped || this.connected) return;
+    if (this.stopped || this.connected || this.ws) return;
     if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
     this.attempt = 0;
     this.connect();
   }
@@ -102,32 +114,46 @@ export class RealtimeClient {
     }
     this.ws = ws;
     ws.onmessage = (ev) => this.onPacket(String(ev.data));
-    ws.onclose = () => {
-      if (this.ws === ws) {
-        this.ws = null;
-        this.setConnected(false);
-        this.schedule();
-      }
-    };
-    ws.onerror = () => {
-      /* onclose follows */
-    };
+    // Node 22's WebSocket fires only `error` (no `close`) when the handshake fails, e.g. a 502 while
+    // the API restarts. Waiting for `close` left the tracker without realtime until it was restarted,
+    // so task-board moves never reached it. Error, close and a stalled handshake all reconnect.
+    ws.onclose = () => this.drop(ws);
+    ws.onerror = () => this.drop(ws);
+    this.watch(CONNECT_TIMEOUT_MS);
+  }
+
+  /** Forget a dead socket (once) and schedule the next attempt. */
+  private drop(ws: WsLike) {
+    if (this.ws !== ws) return;
+    this.ws = null;
+    if (this.pingWatch) clearTimeout(this.pingWatch);
+    this.pingWatch = null;
+    ws.onmessage = ws.onclose = ws.onerror = null;
+    try {
+      ws.close();
+    } catch {
+      /* ignore */
+    }
+    this.setConnected(false);
+    this.schedule();
   }
 
   private schedule() {
     if (this.stopped) return;
+    if (this.timer) clearTimeout(this.timer);
     const delay = backoffDelay(this.attempt++);
-    this.timer = setTimeout(() => this.connect(), delay);
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      this.connect();
+    }, delay);
   }
 
+  /** No open / ping within `ms`: the socket is dead even if no event says so. */
   private watch(ms: number) {
     if (this.pingWatch) clearTimeout(this.pingWatch);
+    const ws = this.ws;
     this.pingWatch = setTimeout(() => {
-      try {
-        this.ws?.close();
-      } catch {
-        /* ignore */
-      }
+      if (ws) this.drop(ws);
     }, ms);
   }
 
@@ -150,7 +176,7 @@ export class RealtimeClient {
       return;
     }
     if (type === '1') {
-      this.ws?.close();
+      if (this.ws) this.drop(this.ws);
       return;
     }
     if (type !== '4') return;
@@ -160,8 +186,7 @@ export class RealtimeClient {
       this.setConnected(true);
     } else if (sub === '4' || sub === '1') {
       // connect_error (bad token) or server-side disconnect
-      this.setConnected(false);
-      this.ws?.close();
+      if (this.ws) this.drop(this.ws);
     } else if (sub === '2') {
       const body = data.slice(2).replace(/^\d+/, ''); // strip an ack id if present
       try {

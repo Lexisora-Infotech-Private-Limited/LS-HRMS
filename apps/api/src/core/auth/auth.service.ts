@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import bcrypt from 'bcryptjs';
-import type { LoginInput, LoginResponse, SessionUser } from '@lexisora/shared';
-import { initialsOf } from '@lexisora/shared';
+import type { LoginBrandingPublic, LoginInput, LoginResponse, SessionUser } from '@lexisora/shared';
+import { fontPairOf, initialsOf, loginBrandingOf, withoutPlatformOnly } from '@lexisora/shared';
 import { env } from '../../config/env';
 import { PrismaService } from '../prisma/prisma.service';
 import { AppError, badRequest } from '../http/errors';
@@ -10,6 +10,7 @@ import { resetPasswordEmail } from '../mail/templates/reset-password-email';
 import { AuditService } from '../audit/audit.service';
 import { randomToken, sha256, TokenService } from './token.service';
 import { applyVcardAccess } from './vcard-access';
+import { isWorkspaceSuspended, planPermissions } from './entitlement-hooks';
 
 export type ClientMeta = { ip?: string; userAgent?: string };
 
@@ -35,6 +36,28 @@ export class AuthService {
     return t;
   }
 
+  /**
+   * The login page's look for a workspace, before anyone signs in. Only what the page shows (name,
+   * public logo, font, colours, layout, panel text) and only once the workspace published a theme or a
+   * login design; otherwise null and the page keeps the default Lexisora look. An unknown workspace
+   * also gets null, the same as one that never branded its login page.
+   */
+  async loginBranding(workspace: string): Promise<LoginBrandingPublic | null> {
+    if (!workspace.trim()) return null;
+    const t = await this.resolveTenant(workspace).catch(() => null);
+    if (!t) return null;
+    const published = (await this.prisma.raw.brandingVersion.count({ where: { tenantId: t.id, status: 'PUBLISHED', OR: [{ publishedById: { not: null } }, { version: { gt: 1 } }] } })) > 0;
+    if (!published && t.brandLogin === null) return null;
+    const { logoFileId, ...login } = loginBrandingOf(t.brandLogin);
+    const logo = logoFileId ?? t.logoFileId;
+    return {
+      productName: t.brandName ?? t.name,
+      logoUrl: logo ? `/api/v1/files/${logo}/public` : null,
+      fontKey: fontPairOf(t.brandFont).key,
+      login,
+    };
+  }
+
   async login(input: LoginInput, meta: ClientMeta): Promise<LoginResponse & { refreshToken: string }> {
     const tenant = await this.resolveTenant(input.workspace);
     const user = await this.prisma.raw.user.findUnique({
@@ -43,6 +66,8 @@ export class AuthService {
     });
     const ok = user?.passwordHash && (await bcrypt.compare(input.password, user.passwordHash));
     if (!user || !ok) throw new AppError(401, 'INVALID_CREDENTIALS', 'Email or password is incorrect');
+    // A deleted employee's official email signs in nowhere, as if it did not exist.
+    if (user.employee?.deletedAt) throw new AppError(401, 'INVALID_CREDENTIALS', 'Email or password is incorrect');
     if (user.status === 'DISABLED') throw new AppError(403, 'ACCOUNT_DISABLED', 'Your account is disabled');
     if (user.employee?.status === 'EXITED') throw new AppError(403, 'ACCOUNT_EXITED', 'Your employment has ended');
 
@@ -100,8 +125,13 @@ export class AuthService {
       this.log.warn(`Refresh token reuse detected for user ${row.userId}`);
       throw new AppError(401, 'SESSION_EXPIRED', 'Please sign in again');
     }
-    const user = await this.prisma.raw.user.findUnique({ where: { id: row.userId } });
-    if (!user || user.status === 'DISABLED') throw new AppError(401, 'SESSION_EXPIRED', 'Please sign in again');
+    const user = await this.prisma.raw.user.findUnique({ where: { id: row.userId }, include: { employee: { select: { deletedAt: true } } } });
+    if (!user || user.status === 'DISABLED' || user.employee?.deletedAt) throw new AppError(401, 'SESSION_EXPIRED', 'Please sign in again');
+    // A workspace suspended while someone was signed in: no new access tokens.
+    if (await isWorkspaceSuspended(row.tenantId)) {
+      await this.prisma.raw.refreshToken.updateMany({ where: { tenantId: row.tenantId, revokedAt: null }, data: { revokedAt: new Date() } });
+      throw new AppError(403, 'WORKSPACE_SUSPENDED', 'This workspace is suspended');
+    }
     const next = await this.issueRefresh(row.userId, row.tenantId, row.client, meta);
     await this.prisma.raw.refreshToken.update({ where: { id: row.id }, data: { revokedAt: new Date(), replacedBy: sha256(next) } });
     return {
@@ -109,6 +139,44 @@ export class AuthService {
       expiresIn: env.ACCESS_TOKEN_TTL_SEC,
       refreshToken: next,
       user: await this.sessionUser(row.userId),
+    };
+  }
+
+  // ── tracker → web ("Switch account" in the tracker signs the browser on that PC in too) ─────────
+  /** One-time web sign-in codes. In memory, 2-minute life, used once. */
+  private readonly oneTimeSignIns = new Map<string, { userId: string; tenantId: string; exp: number }>();
+
+  /** Minted only right after a password-checked "Switch account" in the tracker (see DevicesService). */
+  createOneTimeSignIn(userId: string, tenantId: string): { token: string; expiresAt: string } {
+    const now = Date.now();
+    for (const [k, v] of this.oneTimeSignIns) if (v.exp < now) this.oneTimeSignIns.delete(k);
+    const token = randomToken(32);
+    const exp = now + 2 * 60_000;
+    this.oneTimeSignIns.set(sha256(token), { userId, tenantId, exp });
+    return { token, expiresAt: new Date(exp).toISOString() };
+  }
+
+  /** The browser redeems the code: a normal web session for that person (same checks as login). */
+  async redeemOneTimeSignIn(token: string, meta: ClientMeta): Promise<LoginResponse & { refreshToken: string }> {
+    const key = sha256(token);
+    const h = this.oneTimeSignIns.get(key);
+    this.oneTimeSignIns.delete(key);
+    const expired = () => new AppError(401, 'SIGNIN_LINK_EXPIRED', 'This sign-in link has expired. Sign in with your email and password.');
+    if (!h || h.exp < Date.now()) throw expired();
+    const user = await this.prisma.raw.user.findUnique({ where: { id: h.userId }, include: { employee: true } });
+    if (!user || user.tenantId !== h.tenantId || user.employee?.deletedAt) throw expired();
+    if (user.status === 'DISABLED') throw new AppError(403, 'ACCOUNT_DISABLED', 'Your account is disabled');
+    if (user.employee?.status === 'EXITED') throw new AppError(403, 'ACCOUNT_EXITED', 'Your employment has ended');
+    if (await isWorkspaceSuspended(h.tenantId)) throw new AppError(403, 'WORKSPACE_SUSPENDED', 'This workspace is suspended');
+
+    await this.prisma.raw.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date(), status: 'ACTIVE' } });
+    const refreshToken = await this.issueRefresh(user.id, h.tenantId, 'web', meta);
+    await this.audit.recordRaw(h.tenantId, { actorUserId: user.id, actorName: user.name, action: 'auth.login', entity: 'User', entityId: user.id, meta: { client: 'web', via: 'tracker-switch' }, ip: meta.ip });
+    return {
+      accessToken: this.tokens.signAccess(user.id, h.tenantId),
+      expiresIn: env.ACCESS_TOKEN_TTL_SEC,
+      refreshToken,
+      user: await this.sessionUser(user.id),
     };
   }
 
@@ -143,9 +211,10 @@ export class AuthService {
       title,
       roleKey: u.role.key,
       roleName: u.role.name,
-      permissions: await applyVcardAccess(this.prisma, u.tenantId, { roleKey: u.role.key, employeeId: e?.id ?? null }, u.role.permissions),
+      permissions: withoutPlatformOnly(await planPermissions(u.tenantId, await applyVcardAccess(this.prisma, u.tenantId, { roleKey: u.role.key, employeeId: e?.id ?? null }, u.role.permissions)), u.isPlatformAdmin),
       isPlatformAdmin: u.isPlatformAdmin,
       workMode: e?.workMode ?? null,
+      punchExempt: !!e?.punchExempt,
       branding:
         published || t.logoFileId
           ? {
@@ -159,11 +228,21 @@ export class AuthService {
     };
   }
 
+  /**
+   * Product decision (2026-12-08): tell the person when the email is not registered, instead of the
+   * silent "if an account exists" reply. The controller rate-limits this endpoint per IP so it cannot
+   * be used to probe many addresses quickly.
+   */
   async forgotPassword(workspace: string, email: string) {
-    const tenant = await this.resolveTenant(workspace).catch(() => null);
-    if (!tenant) return; // do not reveal whether the workspace/user exists
-    const user = await this.prisma.raw.user.findUnique({ where: { tenantId_email: { tenantId: tenant.id, email } } });
-    if (!user) return;
+    const tenant = await this.resolveTenant(workspace); // 404 "No workspace found at that address", like sign-in
+    const user = await this.prisma.raw.user.findUnique({ where: { tenantId_email: { tenantId: tenant.id, email } }, include: { employee: { select: { deletedAt: true, status: true } } } });
+    // A deleted employee's email counts as not registered (same as sign-in).
+    if (!user || user.employee?.deletedAt) {
+      throw new AppError(404, 'EMAIL_NOT_FOUND', 'This email is not registered in this workspace. Check the address or contact your HR team.');
+    }
+    // No reset mail for a disabled or exited account: it could not sign in anyway.
+    if (user.status === 'DISABLED') throw new AppError(403, 'ACCOUNT_DISABLED', 'Your account is disabled. Contact your HR team.');
+    if (user.employee?.status === 'EXITED') throw new AppError(403, 'ACCOUNT_EXITED', 'Your employment has ended, so this account cannot be reset.');
     const token = randomToken(32);
     await this.prisma.raw.passwordResetToken.create({
       data: { tenantId: tenant.id, userId: user.id, tokenHash: sha256(token), expiresAt: new Date(Date.now() + 3600_000) },
@@ -177,6 +256,9 @@ export class AuthService {
   async resetPassword(token: string, password: string) {
     const row = await this.prisma.raw.passwordResetToken.findUnique({ where: { tokenHash: sha256(token) } });
     if (!row || row.usedAt || row.expiresAt < new Date()) throw badRequest('This reset link is invalid or has expired', 'RESET_INVALID');
+    // A reset must never re-open a deleted, disabled or exited account (it used to set ACTIVE).
+    const owner = await this.prisma.raw.user.findUnique({ where: { id: row.userId }, include: { employee: { select: { deletedAt: true, status: true } } } });
+    if (!owner || owner.status === 'DISABLED' || owner.employee?.deletedAt || owner.employee?.status === 'EXITED') throw badRequest('This reset link is invalid or has expired', 'RESET_INVALID');
     await this.prisma.raw.$transaction([
       this.prisma.raw.user.update({ where: { id: row.userId }, data: { passwordHash: await bcrypt.hash(password, 10), status: 'ACTIVE' } }),
       this.prisma.raw.passwordResetToken.update({ where: { id: row.id }, data: { usedAt: new Date() } }),
@@ -194,8 +276,9 @@ export class AuthService {
 
   /** Invited users (Add employee → onboarding invite) set their password here. */
   async acceptInvite(token: string, password: string, meta: ClientMeta) {
-    const u = await this.prisma.raw.user.findUnique({ where: { inviteToken: token }, include: { role: true } });
-    if (!u || (u.inviteExpiresAt && u.inviteExpiresAt < new Date())) throw badRequest('This invite link is invalid or has expired', 'INVITE_INVALID');
+    const u = await this.prisma.raw.user.findUnique({ where: { inviteToken: token }, include: { role: true, employee: { select: { deletedAt: true, status: true } } } });
+    // An invite sent before the employee was deleted (or the account disabled) no longer opens anything.
+    if (!u || u.status === 'DISABLED' || u.employee?.deletedAt || u.employee?.status === 'EXITED' || (u.inviteExpiresAt && u.inviteExpiresAt < new Date())) throw badRequest('This invite link is invalid or has expired', 'INVITE_INVALID');
     await this.prisma.raw.user.update({
       where: { id: u.id },
       data: { passwordHash: await bcrypt.hash(password, 10), inviteToken: null, inviteExpiresAt: null, status: 'ACTIVE', lastLoginAt: new Date() },

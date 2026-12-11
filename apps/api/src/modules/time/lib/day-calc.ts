@@ -54,6 +54,17 @@ export type TrackerDayLike = { workedSec: number; breakSec: number; idleSec: num
  * rest is idle (off worked time, and what payroll's idle rule looks at).
  */
 export type WebIdleLike = { idleMinutes: number; breakMinutes: number };
+
+/**
+ * Seconds the live punch clock subtracts so it shows worked time as `computeDay` counts it: the
+ * tracker's break + idle (deducted, and "I was working" claims not approved yet), or (no tracker
+ * data) the web idle spans except "Meeting".
+ */
+export function clockDeductedSeconds(tracker: TrackerDayLike | null, webIdle: { startedAt: Date; endedAt: Date; reason: string }[], untrackedBreakSec = 0): number {
+  if (tracker) return Math.max(0, Math.round(tracker.breakSec + tracker.idleSec + untrackedBreakSec));
+  const sec = webIdle.filter((s) => s.reason !== 'MEETING').reduce((t, s) => t + Math.max(0, s.endedAt.getTime() - s.startedAt.getTime()) / 1000, 0);
+  return Math.round(sec);
+}
 /**
  * Leave on the day. `plannedFirstHalf` / `plannedSecondHalf`: a half day the employee applied for
  * (not the automatic late-arrival half day), which moves the expected start / end to mid-shift.
@@ -72,10 +83,17 @@ export type DayInput = {
   tracker: TrackerDayLike | null;
   /** Used only when there is no tracker data for the day (the tracker already covers its own idle). */
   webIdle?: WebIdleLike | null;
+  /**
+   * Tracker days: break minutes saved on the web (signed out while punched in, web idle picked as
+   * Break) that no tracker segment covers. They count as break, not worked.
+   */
+  untrackedBreakMinutes?: number;
   lateExcused?: boolean;
   /** This day's place among the month's late arrivals if it is late (1 = first); see `lateOrdinal`. */
   lateOrdinal?: number;
   policy: PolicyLike;
+  /** HR's "Punch-in not required" (Employee.punchExempt): never late or absent; a working day counts as present. */
+  punchExempt?: boolean;
 };
 
 export type DayResult = {
@@ -117,6 +135,16 @@ export function shiftDurationMinutes(shift: Pick<ShiftLike, 'startMinute' | 'end
 /** Required payable minutes for a full day (shift duration − break); 480 for General. */
 export function requiredMinutes(shift: ShiftLike): number {
   return Math.max(0, shiftDurationMinutes(shift) - shift.breakMinutes);
+}
+
+/**
+ * Worked seconds that complete today's shift, for the "Your shift time is complete" pop-up: shift
+ * length − break, half of it on a half-day leave. null when no work is due (weekly off, holiday, full leave).
+ */
+export function requiredWorkSeconds(shift: ShiftLike, offDay: boolean, leaveFraction: number): number | null {
+  if (offDay || leaveFraction >= 1) return null;
+  const sec = Math.round(requiredMinutes(shift) * (1 - Math.max(0, leaveFraction)) * 60);
+  return sec > 0 ? sec : null;
 }
 
 export function shiftWindow(date: string, shift: Pick<ShiftLike, 'startMinute' | 'endMinute'>) {
@@ -212,11 +240,15 @@ export function punchLateness(input: { date: string; at: Date; shift: ShiftLike;
   return { expectedStart: start, ...m, lateHalfDay: m.isLate && !input.plannedFirstHalf && (isLateHalfDay(m.lateByMinutes, input.shift) || overLimit), overLimit };
 }
 
-/** Idle deduction for one day (E5, D12). */
-export function idleDeductible(idle: number, worked: number, shift: ShiftLike, policy: PolicyLike, presentFraction: number): number {
+/**
+ * Idle deduction for one day (E5, D12). SHORTFALL_ONLY charges idle only up to what is missing from
+ * the day's required minutes; on a half-day leave only the working half is required.
+ */
+export function idleDeductible(idle: number, worked: number, shift: ShiftLike, policy: PolicyLike, presentFraction: number, leaveFraction = 0): number {
   if (!policy.deductIdleFromPayroll || presentFraction <= 0 || idle <= 0) return 0;
   if (policy.idleDeductionMode === 'ALL_IDLE') return idle;
-  return Math.min(idle, Math.max(0, requiredMinutes(shift) - worked));
+  const required = Math.round(requiredMinutes(shift) * (1 - Math.min(1, Math.max(0, leaveFraction))));
+  return Math.min(idle, Math.max(0, required - worked));
 }
 
 export function computeDay(input: DayInput): DayResult {
@@ -255,9 +287,13 @@ export function computeDay(input: DayInput): DayResult {
   if (input.tracker) {
     const tBreak = Math.round(input.tracker.breakSec / 60);
     idle = Math.round(input.tracker.idleSec / 60);
-    deductedIdle = Math.round((input.tracker.idleDeductedSec ?? input.tracker.idleSec) / 60);
-    breakMinutes = tBreak + gapBreak;
-    presence = Math.max(0, gross - tBreak);
+    // All idle shown as Idle is off worked time, including "I was working" claims still waiting for
+    // approval (an approved claim leaves idleSec and the day is recomputed). Counting a pending claim
+    // in both Active and Idle made the month's tiles add the same minutes twice.
+    deductedIdle = idle;
+    const away = Math.max(0, Math.round(input.untrackedBreakMinutes ?? 0));
+    breakMinutes = tBreak + gapBreak + away;
+    presence = Math.max(0, gross - tBreak - away);
   } else {
     const webBreak = Math.max(0, Math.round(input.webIdle?.breakMinutes ?? 0));
     if (sessions.length === 1 && gross > 300 && !hasOpen) {
@@ -283,12 +319,13 @@ export function computeDay(input: DayInput): DayResult {
   const outEnd = plannedSecond ? secondHalfStart(expectedStart, shift) : expectedEnd;
   let isLate = false;
   let lateByMinutes = 0;
-  if (firstInAt && !offDay) ({ isLate, lateByMinutes } = lateMark(firstInAt, lateStart, shift.graceMinutes));
+  const exempt = !!input.punchExempt;
+  if (firstInAt && !offDay && !exempt) ({ isLate, lateByMinutes } = lateMark(firstInAt, lateStart, shift.graceMinutes));
   const chargeable = isLate && !input.lateExcused && !plannedFirst;
   const lateOverLimit = chargeable && isOverLateLimit(input.lateOrdinal ?? 0, date, shift);
   let lateHalfDay = chargeable && (isLateHalfDay(lateByMinutes, shift) || lateOverLimit);
   let isEarlyOut = false;
-  if (lastOutAt && !hasOpen && !offDay && (isPast || now > expectedEnd)) {
+  if (lastOutAt && !hasOpen && !offDay && !exempt && (isPast || now > expectedEnd)) {
     isEarlyOut = lastOutAt.getTime() < outEnd.getTime() - shift.earlyOutGraceMinutes * 60_000;
     if (isEarlyOut && policy.earlyOutCountsAsLate) isLate = true;
   }
@@ -304,7 +341,8 @@ export function computeDay(input: DayInput): DayResult {
   } else if (missed) {
     status = 'MISSED_PUNCH';
     leaveFraction = leaveHalf ? 0.5 : 0;
-  } else if (isToday && (hasOpen || presence < shift.minFullDayMinutes) && now < new Date(expectedEnd.getTime() + 4 * 3600_000)) {
+  } else if (isToday && (hasOpen || presence < (leaveHalf ? shift.minHalfDayMinutes : shift.minFullDayMinutes)) && now < new Date(expectedEnd.getTime() + 4 * 3600_000)) {
+    // Still in progress. On a half-day leave the working half is done once a half day is reached.
     status = 'PENDING';
     leaveFraction = leaveHalf ? 0.5 : 0;
   } else if (date > today) {
@@ -323,13 +361,25 @@ export function computeDay(input: DayInput): DayResult {
   } else {
     status = 'ABSENT';
   }
+  // Admin / CEO don't punch: a working day up to today (that isn't leave) counts as present.
+  if (exempt && !offDay && !leaveFull && date <= today) {
+    if (leaveHalf) {
+      status = 'HALF_DAY_LEAVE';
+      leaveFraction = 0.5;
+      presentFraction = 0.5;
+    } else {
+      status = 'PRESENT';
+      presentFraction = 1;
+      leaveFraction = 0;
+    }
+  }
   // A finished day without even a half day of presence (Absent, or the booked late half-day leave with
   // nothing worked in the other half) has no worked half to charge: no late half day — it would book /
   // keep half-day leave on top of the absence. A day still in progress (or a missed punch waiting for a
   // correction) keeps it.
   if (status !== 'PENDING' && status !== 'MISSED_PUNCH' && presence < shift.minHalfDayMinutes) lateHalfDay = false;
 
-  const idleDeductibleMinutes = idleDeductible(idle, worked, shift, policy, presentFraction);
+  const idleDeductibleMinutes = idleDeductible(idle, worked, shift, policy, presentFraction, leaveFraction);
   return {
     status,
     firstInAt,
@@ -411,6 +461,44 @@ export function summarizeMonth(days: MonthDayLike[], allowanceMinutes = 0) {
 }
 
 /** Late-mark penalty (B5): after the shift's `allowed` free marks, every N late marks cost `penaltyDays`. */
+/**
+ * Past working days that have no attendance row at all (the nightly job never materialised them:
+ * server down, employee added late) are absences, as that job would have recorded them: each counts
+ * 1 day LOP less any leave booked on it. Off days (weekly off per shift, holiday), days after
+ * `lastPast` (today / future) and regularized days are not counted. Days with a row are counted by
+ * the caller from the row.
+ */
+export function unrecordedLopDays(p: {
+  days: string[];
+  lastPast: string;
+  recorded: ReadonlySet<string>;
+  isOff: (date: string) => boolean;
+  leaveUnits: (date: string) => number;
+  regularized?: ReadonlySet<string>;
+}): number {
+  let lop = 0;
+  for (const d of p.days) {
+    if (d > p.lastPast || p.recorded.has(d) || p.isOff(d) || p.regularized?.has(d)) continue;
+    lop += Math.max(0, 1 - Math.min(1, p.leaveUnits(d)));
+  }
+  return round2(lop);
+}
+
+/**
+ * A corrected in/out pair: out at or before in is only a night shift running past midnight
+ * (e.g. 22:00 → 06:00), so it is accepted only when the employee's shift that day crosses midnight.
+ */
+export function reversedTimesError(inMinute: number, outMinute: number, shift: Pick<ShiftLike, 'startMinute' | 'endMinute'>): string | null {
+  if (outMinute > inMinute) return null;
+  return crossesMidnight(shift) ? null : 'The punch-out must be after the punch-in · your shift does not run past midnight';
+}
+
+/** A correction on a weekly off / holiday is only for a day that has punches (worked on the off day). */
+export function offDayCorrectionError(p: { weeklyOff: boolean; holidayName: string | null; hasPunches: boolean }): string | null {
+  if (p.hasPunches || (!p.weeklyOff && !p.holidayName)) return null;
+  return p.holidayName ? `${p.holidayName} is a holiday · no correction needed` : "It's a weekly off · no correction needed";
+}
+
 export function latePenaltyDays(lateMarks: number, perPenalty: number, penaltyDays: number, allowed = 0): number {
   if (perPenalty <= 0) return 0;
   return Math.floor(Math.max(0, lateMarks - allowed) / perPenalty) * penaltyDays;

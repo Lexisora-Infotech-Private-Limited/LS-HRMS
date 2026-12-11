@@ -35,6 +35,29 @@ const noOverlap = (segs: readonly Segment[]) => {
   for (let i = 1; i < s.length; i++) expect(s[i].startedAt).toBeGreaterThanOrEqual(s[i - 1].endedAt);
 };
 
+describe('attaching to a session opened on the web', () => {
+  it('counts from the web punch-in (since), not from the attach click', () => {
+    const e = make();
+    const out = e.punchIn(ist('17:10'), 'INT-1', { attached: true, since: ist('17:03') });
+    expect(out.events).toEqual([]); // attach sends no punch: the server session already exists
+    run(e, ist('17:10'), ist('17:20'));
+    expect(mins(e.totals(ist('17:20')).workedSec)).toBe(17);
+    expect(e.firstInAt).toBe(ist('17:03'));
+  });
+
+  it('ignores since for a normal punch-in, a future time, or another day', () => {
+    const own = make();
+    own.punchIn(ist('17:10'), 'INT-1', { since: ist('17:03') });
+    expect(own.openSegment!.startedAt).toBe(ist('17:10'));
+    const future = make();
+    future.punchIn(ist('17:10'), 'INT-1', { attached: true, since: ist('17:30') });
+    expect(future.openSegment!.startedAt).toBe(ist('17:10'));
+    const yesterday = make();
+    yesterday.punchIn(ist('17:10'), 'INT-1', { attached: true, since: ist('17:10') - 86_400_000 });
+    expect(yesterday.openSegment!.startedAt).toBe(ist('17:10'));
+  });
+});
+
 describe('TrackerEngine — punch, task switching, breaks (spec T3 acceptance #1)', () => {
   it('produces the per-task, break and worked totals and keeps span = worked + break + idle', () => {
     const e = make();
@@ -193,6 +216,17 @@ describe('idle resolutions', () => {
     expect((ist('11:51') - ist('11:00')) / 1000).toBe(spanInvariant(e, ist('11:51')));
   });
 
+  it('"Mark as idle" + reason → the same claim, tagged IDLE, with the reason as its note', () => {
+    const e = scenario();
+    const out = e.resolveIdle(ist('11:51'), 'WORKING', 'Power cut', 'IDLE');
+    expect(out.segments[0]).toMatchObject({ kind: 'IDLE_WORK', note: 'Power cut', claimType: 'IDLE' });
+    const t = e.totals(ist('11:51'));
+    expect(mins(t.workedSec)).toBe(43); // not work until approved
+    expect(mins(t.claimedSec)).toBe(8);
+    // "I was working" stays untagged
+    expect(scenario().resolveIdle(ist('11:51'), 'WORKING', 'Client call').segments[0]!.claimType).toBeUndefined();
+  });
+
   it('"Count it as a break" → BREAK segment, status back to working', () => {
     const e = scenario();
     const out = e.resolveIdle(ist('11:51'), 'BREAK');
@@ -236,6 +270,33 @@ describe('lock / suspend / app gaps', () => {
     e.resolveIdle(ist('13:52', 20), 'BREAK');
     const t = e.totals(ist('13:52', 20));
     expect(mins(t.breakSec)).toBe(47);
+  });
+
+  it('a task switch pushed while locked never turns the locked time into work', () => {
+    const e = make();
+    e.punchIn(ist('09:30'), 'AT-101');
+    e.lock(ist('13:00'), 'LOCK', ist('13:00'));
+    const sw = e.switchTask(ist('13:20'), 'AT-202');
+    expect(sw.segments.map((s) => [s.taskId, s.endedAt])).toEqual([['AT-101', ist('13:00')]]);
+    expect(mins(e.totals(ist('13:30')).workedSec)).toBe(210); // still frozen at 13:00
+    expect(e.unlock(ist('13:40'), 'UNLOCK').idleStarted).toBe(true);
+    e.resolveIdle(ist('13:40'), 'BREAK');
+    const t = e.totals(ist('13:40'));
+    expect(mins(t.workedSec)).toBe(210);
+    expect(mins(t.breakSec)).toBe(40);
+    noOverlap(e.snapshot().segments);
+  });
+
+  it('a break started while locked (web sign-out) starts where the PC went away', () => {
+    const e = make();
+    e.punchIn(ist('09:30'), 'AT-101');
+    e.lock(ist('13:00'), 'LOCK', ist('13:00'));
+    const br = e.startBreak(ist('13:20'));
+    expect(br.events[0]).toMatchObject({ type: 'BREAK_START', at: ist('13:00') });
+    expect(br.segments[0]?.endedAt).toBe(ist('13:00'));
+    const t = e.totals(ist('13:30'));
+    expect(mins(t.workedSec)).toBe(210);
+    expect(mins(t.breakSec)).toBe(30);
   });
 
   it('a short lock is voided back to work', () => {

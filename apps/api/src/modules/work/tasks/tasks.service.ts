@@ -57,11 +57,19 @@ export class TasksService {
   }
 
   private assertWritable(p: { status: string; name: string }) {
-    if (LOCKED_PROJECT.includes(p.status)) throw new AppError(423, 'PROJECT_LOCKED', `${p.name} is ${p.status.toLowerCase()} — its board is read-only`);
+    if (LOCKED_PROJECT.includes(p.status)) throw new AppError(423, 'PROJECT_LOCKED', `${p.name} is ${p.status.toLowerCase()} â€” its board is read-only`);
   }
 
   /** Employees who may be assigned on a board: the department lead + allocated members. */
   private async boardPeople(projectId: string, departmentId: string | null, isSystem: boolean): Promise<string[]> {
+    if (isSystem && departmentId) {
+      // Internal board: the department's lead and people.
+      const [d, people] = await Promise.all([
+        this.prisma.department.findFirst({ where: { id: departmentId }, select: { leadEmployeeId: true } }),
+        this.prisma.employee.findMany({ where: { departmentId, status: { not: 'EXITED' } }, select: { id: true } }),
+      ]);
+      return [...new Set([...(d?.leadEmployeeId ? [d.leadEmployeeId] : []), ...people.map((e) => e.id)])];
+    }
     if (isSystem || !departmentId) {
       const m = await this.prisma.projectMember.findMany({ where: { projectId }, select: { employeeId: true } });
       return m.map((x) => x.employeeId);
@@ -73,6 +81,43 @@ export class TasksService {
     return [...new Set([...(d?.leadEmployeeId ? [d.leadEmployeeId] : []), ...members.map((m) => m.employeeId)])];
   }
 
+  /**
+   * The assignee must be on the board. A project member from the board's own department who is not
+   * on it yet (projects staffed before members were auto-allocated) is allocated on the spot by the
+   * board manager doing the assignment, instead of a dead end.
+   */
+  private async ensureOnBoard(project: { id: string; isSystem: boolean }, departmentId: string | null, boardName: string, employeeId: string, by: { employeeId: string | null; canManage: boolean }) {
+    const people = await this.boardPeople(project.id, departmentId, project.isSystem);
+    if (people.includes(employeeId)) return;
+    if (departmentId && !project.isSystem && by.canManage) {
+      const [member, emp] = await Promise.all([
+        this.prisma.projectMember.count({ where: { projectId: project.id, employeeId } }),
+        this.prisma.employee.findFirst({ where: { id: employeeId, status: { not: 'EXITED' } }, select: { departmentId: true, userId: true } }),
+      ]);
+      if (member && emp?.departmentId === departmentId) {
+        await this.prisma.boardMember.createMany({ data: [{ tenantId: currentTenantId(), projectId: project.id, departmentId, employeeId, allocatedByEmployeeId: by.employeeId }], skipDuplicates: true });
+        if (emp.userId) this.events.accessChanged([emp.userId], project.id, departmentId);
+        return;
+      }
+    }
+    throw new AppError(422, 'ASSIGNEE_NOT_ON_BOARD', `The assignee must be a member of the ${boardName} board â€” add them to the project, or allocate them from the board's Members`);
+  }
+
+  /** Who can actually pass QA on this card, by name (the QA team, or the board / project leads when there is none). */
+  private async qaPassMessage(t: { key: string; assigneeEmployeeId: string | null; departmentId: string | null }, project: { id: string; leadEmployeeId: string | null }, me: string | null, qaReviewer: boolean): Promise<string> {
+    const team = await this.access.qaTeam(project.id);
+    let who = [...team];
+    if (!who.length) {
+      const d = t.departmentId ? await this.prisma.department.findFirst({ where: { id: t.departmentId }, select: { leadEmployeeId: true } }) : null;
+      who = [d?.leadEmployeeId, project.leadEmployeeId].filter((x): x is string => !!x);
+    }
+    const others = [...new Set(who)].filter((id) => id !== me && id !== t.assigneeEmployeeId);
+    const names = [...(await this.access.names(others)).values()].slice(0, 3);
+    const ask = names.length ? `ask ${names.join(', ')}` : 'ask a manager';
+    if (t.assigneeEmployeeId === me && qaReviewer) return `You can't pass QA on your own task Â· ${ask} to test ${t.key}`;
+    return `Only the ${team.size ? 'QA team' : 'board lead'} can pass ${t.key} Â· ${ask} to test it`;
+  }
+
   private recompute(projectId: string) {
     void this.metrics.recomputeProject(projectId).catch((e) => this.log.warn(`recompute ${projectId}: ${(e as Error).message}`));
   }
@@ -81,20 +126,19 @@ export class TasksService {
     return this.notifications.usersForEmployees(employeeIds);
   }
 
-  // ── Create ──────────────────────────────────────────────────────────────
+  // â”€â”€ Create â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   async create(input: TaskCreateInput) {
     const v = await this.access.viewer();
     const project = await this.access.requireProject(v, input.projectId);
     this.assertWritable(project);
-    if (!project.isSystem && !project.boardDepartmentIds.includes(input.departmentId)) throw badRequest('Pick one of the project’s team boards', 'BOARD_INVALID');
+    if (!project.isSystem && !project.boardDepartmentIds.includes(input.departmentId)) throw badRequest('Pick one of the projectâ€™s team boards', 'BOARD_INVALID');
     const dept = await this.prisma.department.findFirst({ where: { id: input.departmentId }, select: { id: true, name: true } });
     if (!dept) throw badRequest('Team board not found');
     const rights = await this.access.boardRights(v, project, input.departmentId);
     if (!rights.canView) throw this.access.boardLockedError(dept.name, dept.id);
     if (input.assigneeEmployeeId) {
-      const people = await this.boardPeople(project.id, input.departmentId, project.isSystem);
-      if (!people.includes(input.assigneeEmployeeId)) throw new AppError(422, 'ASSIGNEE_NOT_ON_BOARD', `The assignee must be a member of the ${dept.name} board`);
       if (!rights.canManage && input.assigneeEmployeeId !== v.employeeId) throw forbidden('Only the board lead can assign tasks to others');
+      await this.ensureOnBoard(project, input.departmentId, dept.name, input.assigneeEmployeeId, { employeeId: v.employeeId, canManage: rights.canManage });
     }
     if (input.moduleName) {
       const m = await this.prisma.projectModule.findFirst({ where: { projectId: project.id, name: input.moduleName } });
@@ -139,7 +183,7 @@ export class TasksService {
     return { id: task.id, key, warning };
   }
 
-  // ── My tasks (dashboard to-do, tracker, intern links) ─────────────────────
+  // â”€â”€ My tasks (dashboard to-do, tracker, intern links) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   async mine(): Promise<MyTask[]> {
     const v = await this.access.viewer();
     if (!v.employeeId) return [];
@@ -169,7 +213,7 @@ export class TasksService {
     }));
   }
 
-  // ── Detail ──────────────────────────────────────────────────────────────
+  // â”€â”€ Detail â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   async detail(id: string): Promise<TaskDetail> {
     const v = await this.access.viewer();
     const { task: t, project, rights } = await this.access.requireTask(v, id);
@@ -185,7 +229,7 @@ export class TasksService {
     const card = await this.cardFor(t, rights, v.employeeId, project);
     const writable = !LOCKED_PROJECT.includes(project.status);
     const canEdit = writable && (rights.canManage || (!!v.employeeId && t.assigneeEmployeeId === v.employeeId));
-    const canCancel = writable && canCancelTask({ canManage: rights.canManage, me: v.employeeId, reporterEmployeeId: t.reporterEmployeeId, status: t.status as TaskStatus, isStanding: t.isStanding });
+    const canCancel = writable && canCancelTask({ canManage: rights.canManage, me: v.employeeId, reporterEmployeeId: t.reporterEmployeeId, assigneeEmployeeId: t.assigneeEmployeeId, status: t.status as TaskStatus, isStanding: t.isStanding });
     return {
       ...card,
       canMove: card.canMove,
@@ -217,7 +261,7 @@ export class TasksService {
     };
   }
 
-  // ── Update fields ───────────────────────────────────────────────────────
+  // â”€â”€ Update fields â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   async update(id: string, input: TaskUpdateInput) {
     const v = await this.access.viewer();
     const { task: t, project, rights } = await this.access.requireTask(v, id);
@@ -244,9 +288,9 @@ export class TasksService {
     let statusChange: { from: TaskStatus; to: TaskStatus } | null = null;
     if (input.assigneeEmployeeId !== undefined && input.assigneeEmployeeId !== t.assigneeEmployeeId) {
       if (input.assigneeEmployeeId) {
-        const people = await this.boardPeople(project.id, t.departmentId, project.isSystem);
-        if (!people.includes(input.assigneeEmployeeId)) throw new AppError(422, 'ASSIGNEE_NOT_ON_BOARD', 'The assignee must be a member of this board');
         if (!rights.canManage && input.assigneeEmployeeId !== v.employeeId) throw forbidden('Only the board lead can assign tasks to others');
+        const board = t.departmentId ? await this.prisma.department.findFirst({ where: { id: t.departmentId }, select: { name: true } }) : null;
+        await this.ensureOnBoard(project, t.departmentId, board?.name ?? 'team', input.assigneeEmployeeId, { employeeId: v.employeeId, canManage: rights.canManage });
       } else if (!rights.canManage && !isAssignee) throw forbidden('Only the board lead can unassign this task');
       newAssignee = input.assigneeEmployeeId;
       data.assigneeEmployeeId = newAssignee;
@@ -285,11 +329,11 @@ export class TasksService {
     return this.detail(id);
   }
 
-  // ── Move (drag and drop / ← / "Move to … →") ────────────────────────────────
+  // â”€â”€ Move (drag and drop / â† / "Move to â€¦ â†’") â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   /**
    * One backend action for every move. Besides the status it drives the assignee's desktop timer
    * (work.rules timerAction): into In progress starts it, out of In progress stops it. Columns are
-   * ordered by overdue → due date → key, so the drop position (beforeTaskId) is ignored.
+   * ordered by overdue â†’ due date â†’ key, so the drop position (beforeTaskId) is ignored.
    */
   async move(id: string, input: TaskMoveInput): Promise<TaskMoveResult> {
     const v = await this.access.viewer();
@@ -300,25 +344,23 @@ export class TasksService {
     const from = t.status as TaskStatus;
     const to = input.toStatus as TaskStatus;
     const canMove = canMoveTask({ canManage: rights.canManage, canView: rights.canView, assigneeEmployeeId: t.assigneeEmployeeId, me, status: from, qaReviewer: rights.qaReviewer });
-    if (!canMove) throw forbidden(`${t.key} is assigned to someone else — only the board lead can move it`);
-    if (input.version !== undefined && input.version !== t.version) throw conflict(`${t.key} was just changed by someone else — the board has been refreshed`, 'VERSION_CONFLICT');
+    if (!canMove) throw forbidden(`${t.key} is assigned to someone else â€” only the board lead can move it`);
+    if (input.version !== undefined && input.version !== t.version) throw conflict(`${t.key} was just changed by someone else â€” the board has been refreshed`, 'VERSION_CONFLICT');
     if (from === to) return { task: await this.cardFor(t, rights, me, project), message: '' };
     if (to === 'OPEN' && t.assigneeEmployeeId && !rights.canManage && t.assigneeEmployeeId !== me) throw forbidden('Only the board lead can return a task to Open');
     // Same rule as the board's links and the drawer (work.rules allowedMoves): one column at a time,
     // and only the QA team passes QA. Picking up an unassigned card is checked just below.
     const moves = allowedMoves({ status: from, canManage: rights.canManage, canView: rights.canView, locked: false, assigneeEmployeeId: t.assigneeEmployeeId, me, qaReviewer: rights.qaReviewer });
     if (!moves.includes(to)) {
-      if (from === 'QA' && to === 'DONE') {
-        throw new AppError(403, 'QA_REVIEW_REQUIRED', t.assigneeEmployeeId === me && rights.qaReviewer ? `You can't pass QA on your own task · ask someone else on the QA team to test ${t.key}` : `Only the QA team can pass ${t.key} · it moves to Done after QA tests it`);
-      }
+      if (from === 'QA' && to === 'DONE') throw new AppError(403, 'QA_REVIEW_REQUIRED', await this.qaPassMessage(t, project, me, rights.qaReviewer));
       const next = moves.map((s) => STATUS_LABEL[s]);
-      throw new AppError(422, 'MOVE_ONE_STEP', `${t.key} moves one column at a time${next.length ? ` · from ${STATUS_LABEL[from]} it can go to ${next.join(' or ')}` : ''}`);
+      throw new AppError(422, 'MOVE_ONE_STEP', `${t.key} moves one column at a time${next.length ? ` Â· from ${STATUS_LABEL[from]} it can go to ${next.join(' or ')}` : ''}`);
     }
     // Leaving Open without an assignee: the mover picks the card up, so they must be on the board.
     if (!t.assigneeEmployeeId && to !== 'OPEN') {
       if (!me) throw new AppError(422, 'ASSIGNEE_REQUIRED', `Assign ${t.key} to a board member before moving it`);
       const people = await this.boardPeople(project.id, t.departmentId, project.isSystem);
-      if (!people.includes(me)) throw new AppError(422, 'ASSIGNEE_REQUIRED', `${t.key} has no assignee and you're not on this board — assign it to a board member first`);
+      if (!people.includes(me)) throw new AppError(422, 'ASSIGNEE_REQUIRED', `${t.key} has no assignee and you're not on this board â€” assign it to a board member first`);
     }
 
     const now = new Date();
@@ -334,7 +376,7 @@ export class TasksService {
         ...(plan.git !== 'none' ? { gitSyncStatus: 'PENDING' as const } : {}),
       },
     });
-    if (!res.count) throw conflict(`${t.key} was just changed by someone else — the board has been refreshed`, 'VERSION_CONFLICT');
+    if (!res.count) throw conflict(`${t.key} was just changed by someone else â€” the board has been refreshed`, 'VERSION_CONFLICT');
     await this.prisma.taskTransition.create({
       data: {
         tenantId: currentTenantId(),
@@ -361,7 +403,7 @@ export class TasksService {
     const assignee = fresh.assigneeEmployeeId;
     const names = await this.access.names([assignee, me, running?.employeeId]);
 
-    // Timer: one running timer per person — the tracker pauses its previous task when it switches.
+    // Timer: one running timer per person â€” the tracker pauses its previous task when it switches.
     const action = timerAction(from, to, !!running);
     let timerMsg: string | null = null;
     let cardTimer: RunningTimer | null = null;
@@ -407,7 +449,7 @@ export class TasksService {
     this.events.trackerTasksChanged(await this.userIds([assignee, t.assigneeEmployeeId]));
     this.recompute(project.id);
     const gitInfo = { action: git.action, status: git.status, branch: git.branch, targetBranch };
-    const message = timerMsg ? [timerMsg, gitNote(gitInfo)].filter(Boolean).join(' · ') : moveMessage(t.key, to, gitInfo);
+    const message = timerMsg ? [timerMsg, gitNote(gitInfo)].filter(Boolean).join(' Â· ') : moveMessage(t.key, to, gitInfo);
     return { task: card, message, git };
   }
 
@@ -438,7 +480,7 @@ export class TasksService {
     this.recompute(t.projectId);
   }
 
-  // ── Comments ────────────────────────────────────────────────────────────
+  // â”€â”€ Comments â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   async comment(id: string, body: string) {
     const v = await this.access.viewer();
     const { task: t, project } = await this.access.requireTask(v, id);
@@ -452,7 +494,7 @@ export class TasksService {
     return { id: c.id, authorName: c.authorName, body: c.body, createdAt: c.createdAt.toISOString() };
   }
 
-  // ── Git retry ───────────────────────────────────────────────────────────
+  // â”€â”€ Git retry â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   async retryGit(id: string) {
     const v = await this.access.viewer();
     const { task: t, project, rights } = await this.access.requireTask(v, id);
@@ -464,15 +506,15 @@ export class TasksService {
     const message =
       r.status === 'SYNCED'
         ? action === 'mr'
-          ? `${t.key} · merge request ${r.mrUrl ? 'ready' : 'synced'} (${r.branch})`
-          : `${t.key} · branch ${r.branch} ready`
+          ? `${t.key} Â· merge request ${r.mrUrl ? 'ready' : 'synced'} (${r.branch})`
+          : `${t.key} Â· branch ${r.branch} ready`
         : `GitLab sync failed: ${r.error ?? 'unknown error'}`;
     return { ...r, message };
   }
 
   /**
    * Tasks leaving the board (cancelled, deleted, project completed / cancelled): the same stop a move
-   * out of In progress sends (work.rules timerAction) — to whoever's tracker is timing the card and to
+   * out of In progress sends (work.rules timerAction) â€” to whoever's tracker is timing the card and to
    * its assignee, only if that task is still their active one (ifActive).
    */
   async stopTimers(tasks: { id: string; key: string; status: string; assigneeEmployeeId: string | null }[], by: string | null) {
@@ -489,7 +531,7 @@ export class TasksService {
 
   /**
    * Tasks cancelled in bulk (project completed / cancelled with open tasks): the same events a single
-   * cancel sends — timer stop, status change, board refresh and the assignees' tracker task lists.
+   * cancel sends â€” timer stop, status change, board refresh and the assignees' tracker task lists.
    */
   async tasksCancelled(projectId: string, tasks: { id: string; key: string; status: string; departmentId: string | null; assigneeEmployeeId: string | null }[], by: string | null) {
     if (!tasks.length) return;
@@ -501,18 +543,18 @@ export class TasksService {
     this.events.trackerTasksChanged(await this.userIds(tasks.map((t) => t.assigneeEmployeeId)));
   }
 
-  // ── Cancel / delete ─────────────────────────────────────────────────────
+  // â”€â”€ Cancel / delete â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   async remove(id: string, reason?: string) {
     const v = await this.access.viewer();
     const { task: t, project, rights } = await this.access.requireTask(v, id);
     this.assertWritable(project);
     if (t.isStanding) throw new AppError(422, 'STANDING_TASK', `${t.key} is a standing task and cannot be cancelled`);
     if (t.status === 'CANCELLED') throw new AppError(422, 'ALREADY_CANCELLED', `${t.key} is already cancelled`);
-    if (!canCancelTask({ canManage: rights.canManage, me: v.employeeId, reporterEmployeeId: t.reporterEmployeeId, status: t.status as TaskStatus, isStanding: t.isStanding })) {
-      throw forbidden(`Only the board lead can cancel ${t.key} · ask your lead if it is no longer needed`);
+    if (!canCancelTask({ canManage: rights.canManage, me: v.employeeId, reporterEmployeeId: t.reporterEmployeeId, assigneeEmployeeId: t.assigneeEmployeeId, status: t.status as TaskStatus, isStanding: t.isStanding })) {
+      throw forbidden(`Only the board lead can cancel ${t.key} Â· ask your lead if it is no longer needed`);
     }
     // Hard delete only an untouched card: the cached loggedMinutes lags, and tracker / timesheet rows
-    // keep the task id as a plain column — any time against it means cancel (keep the row) instead.
+    // keep the task id as a plain column â€” any time against it means cancel (keep the row) instead.
     const untouched = (t.status === 'OPEN' || t.status === 'ALLOTTED') && t.loggedMinutes === 0 && t.openingLoggedMinutes === 0;
     if (untouched && !(await this.metrics.hasTimeRecords(id))) {
       await this.prisma.task.delete({ where: { id } });

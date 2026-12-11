@@ -45,6 +45,7 @@ export class ProfileService {
 
   private tabsFor(ctx: RequestContext, rel: { self: boolean; hr: boolean; manager: boolean }): ProfileTab[] {
     const tabs: ProfileTab[] = ['overview'];
+    if (rel.self || rel.hr || rel.manager) tabs.push('career');
     if (rel.self || rel.hr) tabs.push('documents');
     tabs.push('assets');
     if (rel.self || hasPerm(ctx, 'employees.compensation')) tabs.push('pay');
@@ -156,6 +157,7 @@ export class ProfileService {
       editable: hr || rel.self
         ? {
             fullName: e.fullName,
+            empCode: e.empCode,
             phone: e.phone,
             personalEmail: e.personalEmail,
             departmentId: e.departmentId,
@@ -175,6 +177,7 @@ export class ProfileService {
             emergencyContactName: e.emergencyContactName,
             emergencyContactPhone: e.emergencyContactPhone,
             photoFileId: e.photoFileId,
+            ...(hr ? { probationEndDate: dbDateKey(e.probationEndDate), contractEndDate: dbDateKey(e.contractEndDate), punchExempt: e.punchExempt } : {}),
           }
         : {},
       identity: hr && currentRegion() !== 'GB' ? await this.identityFor(e) : null,
@@ -183,7 +186,7 @@ export class ProfileService {
   }
 
   /** HR edit form: masked PAN / Aadhaar on file and the current card images (front / back). */
-  private async identityFor(e: { id: string; panEnc: string | null; aadhaarLast4: string | null }): Promise<ProfileIdentity> {
+  private async identityFor(e: { id: string; panEnc: string | null; aadhaarLast4: string | null; bankAccountLast4: string | null; bankIfsc: string | null; bankName: string | null; uan: string | null; esicNumber: string | null }): Promise<ProfileIdentity> {
     const docs = await this.prisma.employeeDocument.findMany({
       where: { employeeId: e.id, docType: { in: ['PAN', 'PAN_BACK', 'AADHAAR', 'AADHAAR_BACK'] }, isCurrent: true, deletedAt: null },
       select: { docType: true, fileId: true },
@@ -192,6 +195,11 @@ export class ProfileService {
     return {
       panMasked: e.panEnc ? maskPan(this.crypto.decrypt(e.panEnc)) : null,
       aadhaarMasked: e.aadhaarLast4 ? maskAadhaar(e.aadhaarLast4) : null,
+      bankAccountMasked: e.bankAccountLast4 ? maskAccount(e.bankAccountLast4) : null,
+      bankIfsc: e.bankIfsc,
+      bankName: e.bankName,
+      uan: e.uan,
+      esicNumber: e.esicNumber,
       panFrontFileId: file('PAN'),
       panBackFileId: file('PAN_BACK'),
       aadhaarFrontFileId: file('AADHAAR'),
@@ -217,6 +225,7 @@ export class ProfileService {
       fileId: d.fileId,
       rejectionReason: d.rejectionReason,
       canVerify: canVerify && d.status === 'PENDING',
+      expiresOn: d.expiresOn,
     }));
   }
 

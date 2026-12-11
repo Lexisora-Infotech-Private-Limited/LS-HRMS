@@ -18,7 +18,8 @@ export type LookupType =
   | 'leaveTypes'
   | 'rooms'
   | 'ledgers'
-  | 'teams';
+  | 'teams'
+  | 'approvers';
 
 /**
  * Dropdown options for forms. Backed by GET /lookups?types=a,b (implemented by the

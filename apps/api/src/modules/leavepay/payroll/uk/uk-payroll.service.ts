@@ -10,6 +10,7 @@ import {
   taxYearStartOfPeriod,
   ukPayrollProfileSchema,
   updateUkPayrollSchema,
+  type ComplianceItem,
   type UkFpsSummary,
   type UkPayrollProfile,
   type UkStatutory,
@@ -229,7 +230,7 @@ export class UkPayrollService {
       totals: t,
       dueToHmrcPence: t.taxPence + t.niEmployeePence + t.niEmployerPence + t.studentLoanPence + t.postgradLoanPence,
       payHmrcBy: `${nextPeriod(run.period)}-22`,
-      submission: log[runId] ?? { status: 'NOT_SUBMITTED', at: null, reference: null, note: 'Not sent yet. Send on or before payday.' },
+      submission: log[runId] ?? { status: 'NOT_SUBMITTED', at: null, reference: null, note: 'Not uploaded yet. Lexisora does not send the FPS to HMRC: download the data and submit it with HMRC-recognised payroll software on or before payday.' },
     };
   }
 
@@ -296,20 +297,50 @@ export class UkPayrollService {
     return { data: Buffer.from(lines.join('\r\n') + '\r\n', 'utf8'), filename: `FPS-${run.period}-${run.runNo}.csv` };
   }
 
-  /** Record the FPS as sent. Without HMRC credentials this is a stub acceptance. */
+  /**
+   * Compliance centre (UK, payroll managers): finalised pay runs of the last 12 months whose FPS
+   * nobody has marked as uploaded. An FPS is due to HMRC on or before each pay day.
+   */
+  async fpsComplianceItems(canSee: boolean): Promise<ComplianceItem[]> {
+    if (!canSee || currentRegion() !== 'GB') return [];
+    const since = new Date(Date.now() - 365 * 86_400_000);
+    const runs = await this.prisma.payrollRun.findMany({ where: { status: { in: ['FINALIZED', 'PAID'] }, periodEnd: { gte: since } }, select: { id: true, period: true }, orderBy: { period: 'asc' } });
+    const log = await this.settings.get<FpsLog>(FPS_SETTING, {});
+    const missing = runs.filter((r) => !log[r.id]);
+    if (!missing.length) return [];
+    return [
+      {
+        key: 'payroll.fps',
+        area: 'HMRC payroll',
+        title: `FPS not marked as uploaded for ${missing.length} pay run${missing.length === 1 ? '' : 's'}`,
+        severity: 'overdue',
+        count: missing.length,
+        detail: `${missing.map((r) => periodLabel(r.period)).join(', ')}. Export the FPS, upload it with HMRC-recognised software, then mark it as uploaded.`,
+        dueDate: null,
+        link: '/payroll',
+      },
+    ];
+  }
+
+  /**
+   * Record that someone uploaded the FPS to HMRC outside Lexisora. Nothing is sent: live RTI
+   * submission needs the employer's HMRC credentials and is not built, so no HMRC-looking
+   * reference is invented here.
+   */
   async submitFps(runId: string): Promise<UkFpsSummary> {
     this.assertUk();
     await this.loadRun(runId);
     const log = { ...(await this.settings.get<FpsLog>(FPS_SETTING, {})) };
     const at = new Date().toISOString();
+    const by = requireContext().userName ?? null;
     log[runId] = {
       status: 'STUB_ACCEPTED',
       at,
-      reference: `STUB-${runId.slice(-6).toUpperCase()}-${at.slice(0, 10).replace(/-/g, '')}`,
-      note: 'Recorded in Lexisora. Live sending to HMRC needs the company’s HMRC Government Gateway credentials and an RTI connection; until then upload the FPS file with HMRC-recognised software.',
+      reference: null,
+      note: `Marked as uploaded${by ? ` by ${by}` : ''}. Lexisora did not send this FPS to HMRC; check the acknowledgement in your HMRC-recognised software.`,
     };
     await this.settings.set(FPS_SETTING, log);
-    await this.audit.record({ action: 'payroll.uk.fps.submitted', entity: 'PayrollRun', entityId: runId, meta: { mode: 'stub', by: requireContext().userName ?? null } });
+    await this.audit.record({ action: 'payroll.uk.fps.submitted', entity: 'PayrollRun', entityId: runId, meta: { mode: 'marked-manually', sentToHmrc: false, by } });
     return this.fps(runId);
   }
 }

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Param, Patch, Post, Query, Req, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query, Req, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Request } from 'express';
 import { memoryStorage } from 'multer';
@@ -9,21 +9,27 @@ import {
   idleClaimsQuery,
   pairStartSchema,
   screenshotIntervalUpdateSchema,
+  screenshotsDeleteSchema,
   screenshotsQuery,
   trackerBatchSchema,
   trackerHeartbeatSchema,
   trackerLoginSchema,
   trackerPunchSchema,
+  trackerSwitchSchema,
+  trackerHandoverSchema,
   type DaySummariesQuery,
   type IdleClaimDecideInput,
   type IdleClaimsQuery,
   type PairStartInput,
   type ScreenshotIntervalUpdateInput,
+  type ScreenshotsDeleteInput,
   type ScreenshotsQuery,
   type TrackerBatch,
   type TrackerHeartbeatInput,
   type TrackerLoginInput,
   type TrackerPunchInput,
+  type TrackerSwitchInput,
+  type TrackerHandoverInput,
 } from '@lexisora/shared';
 import { Public, RequirePerm } from '../../core/auth/decorators';
 import { requireContext } from '../../core/context/request-context';
@@ -143,8 +149,25 @@ export class TrackerDeviceController {
   @UseGuards(DeviceOnlyGuard)
   @Post('unpair')
   @HttpCode(200)
-  unpair(@Req() req: Request) {
-    return this.devices.unpairCurrent(deviceIdOf(req)!);
+  unpair(@Req() req: Request, @Body() body?: { awayBreak?: unknown }) {
+    // awayBreak: signed out while punched in → on break until back (the session stays open).
+    return this.devices.unpairCurrent(deviceIdOf(req)!, { awayBreak: body?.awayBreak === true });
+  }
+
+  /** "Switch account": another employee takes this paired device over with their own password (no pairing code). */
+  @UseGuards(DeviceOnlyGuard)
+  @Post('device/switch')
+  @HttpCode(200)
+  switchAccount(@Body(new ZodPipe(trackerSwitchSchema)) dto: TrackerSwitchInput, @Req() req: Request) {
+    return this.devices.switchAccount(deviceIdOf(req)!, dto, req.ip);
+  }
+
+  /** The web hand-over: follow whoever signed in on the web on this PC (one-time code, no password). */
+  @UseGuards(DeviceOnlyGuard)
+  @Post('device/handover')
+  @HttpCode(200)
+  handover(@Body(new ZodPipe(trackerHandoverSchema)) dto: TrackerHandoverInput, @Req() req: Request) {
+    return this.devices.handover(deviceIdOf(req)!, dto, req.ip);
   }
 }
 
@@ -172,6 +195,19 @@ export class TrackerReviewController {
   @Get('screenshots')
   screenshots(@Query(new ZodPipe(screenshotsQuery)) q: ScreenshotsQuery) {
     return this.review.listScreenshots(q);
+  }
+
+  // Delete is enforced to Admin/CEO + HR inside ReviewService (RM/lead can view but not delete).
+  @Delete('screenshots/:id')
+  @HttpCode(200)
+  deleteScreenshot(@Param('id') id: string) {
+    return this.review.deleteScreenshot(id);
+  }
+
+  @Post('screenshots/delete')
+  @HttpCode(200)
+  deleteScreenshots(@Body(new ZodPipe(screenshotsDeleteSchema)) dto: ScreenshotsDeleteInput) {
+    return this.review.deleteScreenshots(dto.ids);
   }
 
   @Get('employees/:id/screenshot-interval')

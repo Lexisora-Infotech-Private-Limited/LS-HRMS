@@ -176,6 +176,8 @@ function Detail({ stepId, onDone }: { stepId: string; onDone: () => void }) {
   const t = d.timesheet;
   const pending = d.items.filter((i) => i.status === 'PENDING');
   const offDayWork = t.days.map((day, i) => ({ day, minutes: (t.dayTotals[i] ?? 0) + (t.pendingRow[i] ?? 0) })).filter((x) => (x.day.holiday || x.day.weeklyOff) && x.minutes > 0);
+  // Time logged on a day attendance shows as absent with no punches (or on full-day leave).
+  const mismatchDays = t.days.map((day, i) => ({ day, minutes: (t.dayTotals[i] ?? 0) + (t.pendingRow[i] ?? 0) })).filter((x) => x.day.mismatch);
 
   function doReturn() {
     if (comment.trim().length < 5) return setErr('Add a comment for the employee (at least 5 characters)');
@@ -214,6 +216,18 @@ function Detail({ stepId, onDone }: { stepId: string; onDone: () => void }) {
       {offDayWork.length > 0 && (
         <div className="note">
           Worked on {offDayWork.map((x) => `${x.day.holiday ?? 'weekly off'} (${x.day.dow} ${x.day.label}) ${hmm(x.minutes)}`).join(', ')}. Final approval credits comp-off for these days automatically — a full or half day depending on the hours.
+        </div>
+      )}
+      {mismatchDays.length > 0 && (
+        <div className="note" role="alert">
+          <div className="row" style={{ gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
+            {mismatchDays.map((x) => (
+              <Tag key={x.day.date} tone="danger" title={`Attendance: ${x.day.leave && x.day.leave.fraction >= 1 ? x.day.leave.label : 'absent, no punches'} · worked ${hmm(x.day.attendanceWorkedMinutes)}`}>
+                <Icon name="alert" size={12} /> {x.day.dow} {x.day.label} · {x.day.leave && x.day.leave.fraction >= 1 ? 'on leave' : 'absent'} · {hmm(x.minutes)} logged
+              </Tag>
+            ))}
+          </div>
+          Hours are logged on {mismatchDays.length === 1 ? 'a day' : 'days'} attendance has no punches for. Check with {t.employee.name} before approving — you can still approve or send the week back.
         </div>
       )}
       <div className="time-kpi3 ta-kpis">

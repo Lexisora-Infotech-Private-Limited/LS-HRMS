@@ -43,6 +43,22 @@ export function rtwStatus(check: RtwCheckLike | null, today: string): { status: 
   return { status: 'CURRENT', daysToFollowUp: days };
 }
 
+/**
+ * Why a person may not start or keep working (null when they may). Only a current check,
+ * including one whose follow-up is coming up or overdue while the permission is still valid,
+ * gives the employer a statutory excuse.
+ */
+export function rtwWorkBlocker(check: RtwCheckLike | null, today: string): string | null {
+  const { status } = rtwStatus(check, today);
+  if (status === 'MISSING') return 'No right to work check is on file';
+  if (status === 'EXPIRED') return 'Their permission to work has ended and no follow-up check is recorded';
+  if (status === 'NO_RIGHT') return 'Their right to work check found no right to work in the UK';
+  return null;
+}
+
+/** The weekly "staff without a valid check" summary goes out on Mondays. */
+export const isMondayKey = (dateKey: string) => new Date(`${dateKey}T00:00:00.000Z`).getUTCDay() === 1;
+
 export type RtwInputLike = {
   method: RtwMethod;
   documentType: string;

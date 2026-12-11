@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../../../core/prisma/prisma.service';
 import { runAsTenant } from '../../../core/context/request-context';
@@ -8,11 +8,15 @@ import { todayKey, yearOf } from '../common/dates';
 import { LeaveAdminService } from './leave-admin.service';
 import { LeaveRequestsService } from './leave-requests.service';
 import { tenantsForCron } from '../../../core/region/region-cache';
+import { DelegationService } from '../../../core/org/delegation.service';
+import { ExpensesService } from '../expenses/expenses.service';
 
-/** Leave schedules: monthly/annual credits, year-end, comp-off expiry, approver reminders + escalation. */
+/** Leave schedules: monthly/annual credits (with catch-up), year-end, comp-off expiry, approver reminders + escalation. */
 @Injectable()
-export class LeaveJobs {
+export class LeaveJobs implements OnApplicationBootstrap {
   private readonly log = new Logger('LeaveJobs');
+  /** The start-up catch-up runs once per process. */
+  private bootCatchUpDone = false;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -20,6 +24,8 @@ export class LeaveJobs {
     private readonly requests: LeaveRequestsService,
     private readonly notifications: NotificationsService,
     private readonly audit: AuditService,
+    private readonly expenses: ExpensesService,
+    private readonly delegation: DelegationService,
   ) {}
 
   private async eachTenant(name: string, fn: () => Promise<unknown>) {
@@ -33,20 +39,37 @@ export class LeaveJobs {
     }
   }
 
-  /** 00:30 IST on the 1st: due credit rules (monthly EL 1.5, quarterly, and yearly on 1 Jan) + year-end on 1 Jan. */
-  @Cron('30 0 1 * *', { timeZone: 'Asia/Kolkata' })
+  /**
+   * Start-up catch-up (once per process, per tenant, errors isolated per tenant): a server that was
+   * down at 00:30 on the 1st credits the missed periods when it comes back.
+   */
+  onApplicationBootstrap() {
+    if (this.bootCatchUpDone || process.env.NODE_ENV === 'test') return;
+    this.bootCatchUpDone = true;
+    setTimeout(() => void this.monthlyCredits().catch((e) => this.log.error(`Start-up leave catch-up: ${(e as Error).message}`)), 20_000).unref?.();
+  }
+
+  /**
+   * 00:30 IST daily: due credit rules (monthly EL 1.5, quarterly, and yearly on 1 Jan) + year-end in
+   * January. Every missing period of the current cycle up to today's is credited (idempotent per
+   * rule + period via LeaveCreditBatch), so a missed 1st is caught up the next day.
+   */
+  @Cron('30 0 * * *', { timeZone: 'Asia/Kolkata' })
   async monthlyCredits() {
     const today = todayKey();
     await this.eachTenant('leave.credits', async () => {
-      if (today.slice(5, 10) === '01-01') {
-        try {
-          await this.admin.runYearEnd(yearOf(today) - 1);
-        } catch (e) {
-          this.log.warn(`Year-end: ${(e as Error).message}`);
-        }
-      }
-      await this.admin.runDueRules(today);
+      const r = await this.admin.catchUp(today);
+      if (r.yearEnd || r.runs) this.log.log(`Leave credits: ${r.yearEnd ? `year-end ${yearOf(today) - 1} · ` : ''}${r.runs} credit run(s)`);
     });
+  }
+
+  /**
+   * 09:00 IST daily: pending requests whose first day has passed remind the approver; from 3 days
+   * past the start HR (leave.manage) is told too. Never approves or rejects anything.
+   */
+  @Cron('0 9 * * *', { timeZone: 'Asia/Kolkata' })
+  async overdueReminders() {
+    await this.eachTenant('leave.overdue', () => this.requests.remindOverdue());
   }
 
   /** 01:15 IST daily: expire comp-off grants. */
@@ -61,6 +84,15 @@ export class LeaveJobs {
     await this.eachTenant('leave.reroute', async () => {
       const n = await this.requests.rerouteStuck();
       if (n) this.log.log(`Rerouted ${n} time-off request(s) to an approver who can decide them`);
+    });
+  }
+
+  /** 10:20 IST daily: expense claim reminders and escalation (company approval SLA). */
+  @Cron('20 10 * * *', { timeZone: 'Asia/Kolkata' })
+  async expenseReminders() {
+    await this.eachTenant('expenses.reminders', async () => {
+      const r = await this.expenses.remindAndEscalate(await this.delegation.sla());
+      if (r.escalated) this.log.log(`Escalated ${r.escalated} expense claim(s)`);
     });
   }
 

@@ -19,6 +19,8 @@ const IdCardPage = lazy(() => import('./pages/IdCardPage'));
 const VisitingCardPage = lazy(() => import('./pages/VisitingCardPage'));
 const VisitingCardDesignerPage = lazy(() => import('./pages/VisitingCardDesignerPage'));
 const RightToWorkPage = lazy(() => import('./pages/RightToWorkPage'));
+const CompliancePage = lazy(() => import('./pages/CompliancePage'));
+const ResignationsPage = lazy(() => import('./pages/ResignationsPage'));
 
 const s = (el: ReactNode) => <Suspense fallback={<Loading />}>{el}</Suspense>;
 
@@ -33,6 +35,8 @@ export const routes: RouteObject[] = [
   { path: 'vault', element: guard('vault.self', s(<VaultPage />)) },
   // UK only (the nav item is shown for region GB; the page and API refuse other regions).
   { path: 'right-to-work', element: guard('rtw.manage', s(<RightToWorkPage />)) },
+  { path: 'compliance', element: guard('compliance.view', s(<CompliancePage />)) },
+  { path: 'resignations', element: guard(['employees.manage', 'employees.view'], s(<ResignationsPage />)) },
   // Recruitment
   { path: 'jobs', element: guard('jobs.manage', s(<JobsPage />)) },
   { path: 'candidates', element: guard(['candidates.view', 'candidates.manage'], s(<CandidatesPage />)) },

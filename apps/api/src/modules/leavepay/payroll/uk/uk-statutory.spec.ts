@@ -36,6 +36,15 @@ describe('tax codes', () => {
     expect(ukPayrollProfileSchema.safeParse({ taxCode: 'S1257L' }).success).toBe(true);
     expect(ukPayrollProfileSchema.safeParse({ taxCode: '12A57' }).success).toBe(false);
   });
+  it('D2 / D3 exist only in Scotland (advanced and top rates)', () => {
+    expect(parseTaxCode('SD2')).toMatchObject({ kind: 'FLAT', regime: 'scotland', flat: 'D2' });
+    expect(parseTaxCode('SD3')).toMatchObject({ kind: 'FLAT', regime: 'scotland', flat: 'D3' });
+    for (const code of ['D2', 'D3', 'CD2', 'CD3']) {
+      expect(() => parseTaxCode(code)).toThrow(/only in Scotland/);
+      expect(ukPayrollProfileSchema.safeParse({ taxCode: code }).success).toBe(false);
+    }
+    for (const code of ['SD2', 'SD3', 'D0', 'D1', 'SD0', 'CD1']) expect(ukPayrollProfileSchema.safeParse({ taxCode: code }).success).toBe(true);
+  });
 });
 
 describe('PAYE', () => {
@@ -70,9 +79,16 @@ describe('PAYE', () => {
     // A large K code on small pay hits the 50% limit.
     expect(paye('K9999', 100_000)).toBe(50_000);
   });
-  it('Scottish bands', () => {
-    // S1257L £3,000: taxable £1,951 → 236×19% + 1,008×20% + 707×21%.
-    expect(paye('S1257L', 300_000)).toBe(4_484 + 20_160 + 14_847);
+  it('Scottish bands (2026/27 HMRC employer table)', () => {
+    // S1257L £3,000 in month 1: free pay £1,048.25 → taxable £1,951. Month-1 band tops
+    // (annual ÷ 12, rounded up): £3,967 → 331, £16,956 → 1,413.
+    // 331×19% + 1,082×20% + 538×21% = £62.89 + £216.40 + £112.98.
+    expect(paye('S1257L', 300_000)).toBe(6_289 + 21_640 + 11_298);
+  });
+  it('Scottish advanced rate runs to £125,140 before the 48% top rate', () => {
+    // S1257L £12,000 in month 1: taxable £10,951. Tops 331 / 1,413 / 2,591 / 5,203 / 10,429.
+    // 331×19% + 1,082×20% + 1,178×21% + 2,612×42% + 5,226×45% + 522×48%.
+    expect(paye('S1257L', 1_200_000)).toBe(6_289 + 21_640 + 24_738 + 109_704 + 235_170 + 25_056);
   });
 });
 
@@ -245,6 +261,12 @@ describe('UK pay item', () => {
     expect(calculateItemUk(input({ profile: { ...ukPayrollProfileSchema.parse({ taxCode: '1257L' }), taxCode: 'BAD' } })).errors[0]).toContain('Invalid tax code');
     const low = calculateItemUk(input({ structure: [{ code: 'BASIC', label: 'Basic', monthlyPaise: 100_000, annualPaise: 1_200_000 }], grossFixedPaise: 100_000 }));
     expect(low.warnings.join(' ')).toContain('minimum wage');
+  });
+
+  it('a stored rest-of-UK D2 code flags that one person instead of failing the whole pay run', () => {
+    const profile = { ...ukPayrollProfileSchema.parse({ taxCode: '1257L' }), taxCode: 'D2' };
+    const r = calculateItemUk(input({ profile }));
+    expect(r.errors.join(' ')).toContain('Invalid tax code D2');
   });
 
   it('student loan and postgraduate loan lines', () => {

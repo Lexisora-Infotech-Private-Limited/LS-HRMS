@@ -74,6 +74,8 @@ describe('Logo upload', () => {
     expect(checkLogo('image/svg+xml', Buffer.from('<svg><rect/></svg>')).ok).toBe(true);
     expect(checkLogo('image/svg+xml', Buffer.from('hello'))).toMatchObject({ ok: false });
     expect(checkLogo('image/jpeg', png(128))).toMatchObject({ ok: false, message: 'Use an SVG or PNG logo' });
-    expect(checkLogo('image/png', Buffer.alloc(3 * 1024 * 1024))).toMatchObject({ ok: false, message: 'Keep the logo under 2 MB' });
+    // A 6 MB PNG is fine; anything over 7 MB is refused.
+    expect(checkLogo('image/png', Buffer.concat([png(128), Buffer.alloc(6 * 1024 * 1024)])).ok).toBe(true);
+    expect(checkLogo('image/png', Buffer.alloc(8 * 1024 * 1024))).toMatchObject({ ok: false, message: 'Keep the logo under 7 MB' });
   });
 });

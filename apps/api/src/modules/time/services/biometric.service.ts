@@ -10,6 +10,17 @@ import { deviceTimeZoneMinutes, directionFromStatus, instantToLocal, localToInst
 import { istHm, istMinuteOf } from '../lib/time-utils';
 import { AttendanceService } from './attendance.service';
 
+/** "::ffff:203.0.113.5" → "203.0.113.5"; empty → null. */
+export function normalizeIp(ip: string | null | undefined): string | null {
+  const v = (ip ?? '').trim();
+  if (!v) return null;
+  return v.startsWith('::ffff:') ? v.slice(7) : v;
+}
+/** Both spellings Express may have stored for the same address. */
+export function ipVariants(ip: string): string[] {
+  return ip.includes(':') ? [ip] : [ip, `::ffff:${ip}`];
+}
+
 export { directionFromStatus, localToInstant, parseAttLog, type AttLogLine } from '../lib/adms';
 
 /** Biometric devices (ZKTeco ADMS push protocol) — spec-time I. */
@@ -88,8 +99,17 @@ export class BiometricService {
     return { ok: true };
   }
 
+  /**
+   * Devices pinging the server that no company has registered yet. They belong to no tenant, so a
+   * global list would show one company's new device (serial, office IP) to every other company,
+   * which could then claim it and receive its punches. Only devices calling from the same public IP
+   * as the person asking (the office where the device is being set up) are shown.
+   */
   async unclaimed() {
-    return this.prisma.raw.unclaimedBiometricDevice.findMany({ orderBy: { lastSeenAt: 'desc' }, take: 20 });
+    const ip = normalizeIp(requireContext().ip);
+    if (!ip) return [];
+    const rows = await this.prisma.raw.unclaimedBiometricDevice.findMany({ where: { ip: { in: ipVariants(ip) } }, orderBy: { lastSeenAt: 'desc' }, take: 20 });
+    return rows;
   }
 
   async enrollments(): Promise<EnrollmentRow[]> {

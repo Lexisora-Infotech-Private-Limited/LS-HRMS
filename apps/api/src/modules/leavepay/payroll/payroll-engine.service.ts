@@ -51,8 +51,8 @@ export type EngineRow = {
   adjustmentIds: string[];
 };
 
-const ADJ_SIGN: Record<string, 1 | -1> = { LOP_REVERSAL: 1, IDLE_REVERSAL: 1, BONUS: 1, REIMBURSEMENT: 1, MANUAL_EARNING: 1, LOP_RECOVERY: -1, IDLE_RECOVERY: -1, RECOVERY: -1, MANUAL_DEDUCTION: -1 };
-export const ADJ_LABEL: Record<string, string> = { LOP_REVERSAL: 'LOP reversal', IDLE_REVERSAL: 'Idle deduction reversal', BONUS: 'Bonus', REIMBURSEMENT: 'Reimbursement', MANUAL_EARNING: 'Other earning', LOP_RECOVERY: 'LOP recovery', IDLE_RECOVERY: 'Idle recovery', RECOVERY: 'Recovery', MANUAL_DEDUCTION: 'Other deduction' };
+const ADJ_SIGN: Record<string, 1 | -1> = { OVERTIME: 1, LOP_REVERSAL: 1, IDLE_REVERSAL: 1, BONUS: 1, REIMBURSEMENT: 1, MANUAL_EARNING: 1, LOP_RECOVERY: -1, IDLE_RECOVERY: -1, RECOVERY: -1, MANUAL_DEDUCTION: -1 };
+export const ADJ_LABEL: Record<string, string> = { OVERTIME: 'Overtime', LOP_REVERSAL: 'LOP reversal', IDLE_REVERSAL: 'Idle deduction reversal', BONUS: 'Bonus', REIMBURSEMENT: 'Reimbursement', MANUAL_EARNING: 'Other earning', LOP_RECOVERY: 'LOP recovery', IDLE_RECOVERY: 'Idle recovery', RECOVERY: 'Recovery', MANUAL_DEDUCTION: 'Other deduction' };
 export const adjSigned = (type: string, amountPaise: number) => (ADJ_SIGN[type] ?? 1) * Math.abs(amountPaise);
 
 /**
@@ -98,7 +98,13 @@ export class PayrollEngineService {
     const emps = await this.prisma.employee.findMany({
       where: {
         ...(opts.employeeIds ? { id: { in: opts.employeeIds } } : {}),
-        OR: [{ status: { in: ['ACTIVE', 'NOTICE_PERIOD'] } }, { status: 'EXITED', exitDate: { gte: dd(b.start) } }],
+        // Serving notice: only while the last working day is in or after this period (an exit HR hasn't completed
+        // must not produce ₹0 payslips; the pre-check flags it). ONBOARDING joiners are flagged there too, not paid.
+        OR: [
+          { status: 'ACTIVE' },
+          { status: 'NOTICE_PERIOD', OR: [{ exitDate: null }, { exitDate: { gte: dd(b.start) } }] },
+          { status: 'EXITED', exitDate: { gte: dd(b.start) } },
+        ],
         AND: [{ OR: [{ joiningDate: null }, { joiningDate: { lte: dd(lock) } }] }],
       },
       include: { department: true, branch: true, leavepayPayrollProfile: true },

@@ -1,7 +1,21 @@
 import { app, clipboard, dialog, powerMonitor, screen, shell as electronShell, type MenuItemConstructorOptions } from 'electron';
 import { randomUUID } from 'node:crypto';
-import type { PairStatusResponse, ScreenshotMeta, TrackerEvent, TrackerLoginResponse, TrackerMode, TrackerPunchInput, TrackerTask, TrackerToday } from '@lexisora/shared';
-import { clock, compareVersions, hm, istDayKey, shortDate } from '@tracker-shared/format';
+import { existsSync, renameSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import type {
+  PairStatusResponse,
+  ScreenshotMeta,
+  TrackerBreakCommand,
+  TrackerEvent,
+  TrackerLoginResponse,
+  TrackerMode,
+  TrackerPunchInput,
+  TrackerSwitchResponse,
+  TrackerTask,
+  TrackerToday,
+} from '@lexisora/shared';
+import { TRACKER_PROTOCOL, TRACKER_WEB_SIGNIN_PATH } from '@lexisora/shared';
+import { clock, compareVersions, hm, hms, istDayKey, shortDate } from '@tracker-shared/format';
 import {
   CONFIRM_CODES,
   commandSchema,
@@ -19,6 +33,7 @@ import { TrackerEngine, type EngineSnapshot } from '../engine/engine';
 import { combine, computeTotals, localSpans, timelineFromSpans, type Bar, type DayTotals, type TimelineSpan } from '../engine/summary';
 import { EngineError, type EngineConfig, type EngineEvent, type EngineOutput, type Segment } from '../engine/types';
 import { ApiClient, ApiError, isLoopback, normalizeServerUrl, type LatestRelease } from '../services/api-client';
+import { canInstallNow, installerName, launchInstaller, updatesDir, verifyInstaller, type UpdateStage } from '../services/updater';
 import type { KeyProtector } from '../services/crypto-box';
 import { OutboxStore } from '../services/outbox-store';
 import { RealtimeClient } from '../services/realtime';
@@ -41,6 +56,8 @@ export interface UiShell {
   /** Bring the main window to the front and flash the taskbar button (idle prompt). */
   attention(): void;
   mainFocused(): boolean;
+  /** The main window is on screen (not hidden in the tray, not minimized). */
+  mainVisible(): boolean;
   widgetOpen(): void;
   widgetClose(): void;
   widgetToggle(): void;
@@ -49,6 +66,8 @@ export interface UiShell {
   tray(dot: vm.DotState, tooltip: string): void;
   notify(title: string, body: string, onClick?: () => void): void;
   quit(): void;
+  /** Normal main window title again (it names the reason while a shutdown is held). */
+  resetTitle?(): void;
 }
 
 export interface ControllerOptions {
@@ -82,7 +101,11 @@ const SOCKET = {
   tasksUpdated: 'tasks.updated',
   syncNow: 'command.syncNow',
   switchTask: 'command.switchTask',
+  breakCommand: 'command.break',
 } as const;
+
+/** "Punched in on the web portal at 19:08 · tracking started" */
+const PUNCH_VIA: Record<string, string> = { WEB: 'on the web portal', MOBILE: 'on the mobile app', DESKTOP: 'on this PC', REGULARIZATION: 'by HR', SYSTEM: 'by HR' };
 
 /** From the task board (TrackerSwitchCommand): start `taskId`, or stop `ifActive` when taskId is null. */
 type SwitchCommand = { taskId?: string | null; ifActive?: string | null; key?: string | null; by?: string | null };
@@ -124,6 +147,8 @@ export class TrackerController {
   private creds: Credentials | null;
   private cache: CacheDoc;
   private pair: PairState | null = null;
+  /** "Someone signed in on the web on this PC — switch the tracker to them?" (lexisora-tracker://handover). */
+  private handover: (NonNullable<ViewState['handover']> & { token: string }) | null = null;
 
   private view: View = 'boot';
   private tab: TrackerTab = 'track';
@@ -132,9 +157,14 @@ export class TrackerController {
   private modeMessage: string | null = null;
   private lastIdleSec = 0;
   private punchBusy = false;
+  /** When this device last punched in / out itself: older "today" replies must not re-attach. */
+  private lastLocalPunchAt = 0;
   private confirmBusy = false;
   private unpairState: ViewState['unpair'] = { busy: false, progress: null };
   private update: LatestRelease | null = null;
+  /** Automatic update progress for `update` (Windows installed app only). */
+  private upd: { stage: UpdateStage; version: string; progress: number | null; error: string | null; path: string | null } | null = null;
+  private updWaitLogged = false;
   private lastShot: { at: number; taskKey: string } | null = null;
   private capturing = false;
   private forcedOffline = false;
@@ -145,10 +175,22 @@ export class TrackerController {
   private pairTimer: ReturnType<typeof setTimeout> | null = null;
   private todayTimer: ReturnType<typeof setTimeout> | null = null;
   private todayInFlight: Promise<void> | null = null;
+  /** Bumped on every account change: /today replies requested before it are dropped. */
+  private todayGen = 0;
+  /** The push channel reconnected: apply a missed web sign-out break once the server view is current. */
+  private breakCatchUp = false;
   private lastTickWall: number | null = null;
   private lastSave = 0;
   private lastTray = '';
   private lastState: ViewState | null = null;
+  /** "Start your day?" pop-up: open, when "Not now" was last pressed, and whether it opened the window itself. */
+  private startPrompt = { open: false, dismissedAt: null as number | null, openedWindow: false };
+  /** "Your shift time is complete" pop-up: open, and when the worked time was last checked (every 15 s). */
+  private shiftDone = { open: false, checkedAt: 0 };
+  /** Windows shutdown / sign-out held while punched in: "You haven't punched out" pop-up. */
+  private shutdownAsk = { open: false, logoff: false };
+  /** Settles when the first policy / today / tasks fetch after start-up is done (or failed). */
+  private bootstrapped: Promise<void> = Promise.resolve();
 
   constructor(private readonly opts: ControllerOptions) {
     this.local = new LocalStore(opts.userData, opts.protector);
@@ -193,6 +235,14 @@ export class TrackerController {
   // ── lifecycle ────────────────────────────────────────────────────────────
   init() {
     this.log.add(`Lexisora Tracker v${this.opts.appVersion} started`);
+    if (this.cache.updatingTo) {
+      // Back after an automatic update: say so (or that it didn't go through), then forget it.
+      const done = compareVersions(this.opts.appVersion, this.cache.updatingTo) >= 0;
+      this.log.add(done ? `Updated to v${this.opts.appVersion}` : `The update to v${this.cache.updatingTo} didn't install · it will be tried again`, done ? 'info' : 'warn');
+      if (done) setTimeout(() => this.opts.shell.toast(`Lexisora Tracker updated to v${this.opts.appVersion}`), 3000);
+      this.cache.updatingTo = null;
+      this.saveCache();
+    }
     if (this.store.corruptLines > 1) this.log.add(`${this.store.corruptLines} unreadable outbox lines were kept aside`, 'warn');
     this.pruneAcks();
     if (!this.prefs.firstRunDone) {
@@ -221,7 +271,7 @@ export class TrackerController {
       if (snap) this.local.snapshot.write(this.engine.snapshot());
     }
     this.attachPower();
-    this.tickTimer = setInterval(() => this.onTick(), 1000);
+    this.scheduleTick();
     this.ready = true;
     this.saveSnapshot();
     this.push();
@@ -249,7 +299,7 @@ export class TrackerController {
   async shutdown() {
     if (this.shuttingDown) return;
     this.shuttingDown = true;
-    if (this.tickTimer) clearInterval(this.tickTimer);
+    if (this.tickTimer) clearTimeout(this.tickTimer);
     if (this.view === 'home') this.handleOutput(this.engine.appQuit(this.now()));
     this.saveSnapshot();
     this.saveCache();
@@ -264,10 +314,58 @@ export class TrackerController {
   onSystemShutdown() {
     if (this.shuttingDown) return;
     this.shuttingDown = true;
+    const stillIn = this.view === 'home' && this.engine.status !== 'OUT';
     if (this.view === 'home') this.handleOutput(this.engine.appQuit(this.now()));
     this.saveSnapshot();
     this.saveCache();
-    this.log.add('Windows is shutting down · tracking paused');
+    // "Shut down anyway": the time while the PC is off is never counted as work (asked about on next start).
+    this.log.add(stillIn ? 'Windows is shutting down while punched in · tracking paused' : 'Windows is shutting down · tracking paused');
+  }
+
+  /**
+   * Windows asks to shut down / restart / sign out (query-session-end). Still punched in and working →
+   * hold it and ask "punch out or take a break?" (people forget to punch out); the returned text is what
+   * Windows' "preventing shutdown" screen shows. null = let Windows go on.
+   */
+  onQuerySessionEnd(reasons: string[]): string | null {
+    if (this.shuttingDown || this.view !== 'home' || !this.creds) return null;
+    if (!vm.shouldHoldShutdown({ status: this.engine.status, mode: this.mode, attached: this.engine.attached, reasons })) return null;
+    const logoff = reasons.includes('logoff') && !reasons.includes('shutdown');
+    this.shutdownAsk = { open: true, logoff };
+    this.shiftDone.open = false;
+    this.log.add(`Windows ${logoff ? 'sign-out' : 'shutdown / restart'} while punched in · asked to punch out or take a break`);
+    // Whatever happens next (even "Shut down anyway"), the time so far is saved.
+    this.saveSnapshot();
+    this.saveCache();
+    this.sync.trigger(0);
+    this.tab = 'track';
+    this.openMain('track');
+    this.opts.shell.attention();
+    this.push();
+    return vm.SHUTDOWN_HOLD_TITLE;
+  }
+
+  private async answerShutdownAsk(action: 'punchOut' | 'break' | 'keep'): Promise<CommandResult> {
+    this.shutdownAsk.open = false;
+    this.opts.shell.resetTitle?.();
+    if (action === 'keep') {
+      this.log.add('Shutdown cancelled · kept working');
+      this.push();
+      return ok();
+    }
+    const again = this.shutdownAsk.logoff ? 'sign out' : 'shut down your PC';
+    let r: CommandResult;
+    if (action === 'punchOut') r = await this.punchOut(true);
+    else r = this.engine.status === 'WORKING' ? await this.handle({ type: 'break.toggle' }) : ok();
+    if (!r.ok) {
+      if (this.engine.status === 'WORKING') this.shutdownAsk.open = true;
+      this.push();
+      return r;
+    }
+    // Get it to the server before the PC goes off.
+    if (this.isOnline()) await Promise.race([this.sync.flush(), sleep(3000)]);
+    this.push();
+    return ok(`${action === 'punchOut' ? 'Punched out' : 'On break'} · you can ${again} now`);
   }
 
   /** Tray → Quit: "Punch out before quitting?" [Punch out & quit] / [Quit (tracking stops)] / [Cancel]. */
@@ -356,6 +454,8 @@ export class TrackerController {
       // While a forward clock jump is unconfirmed (it may be sleep without a suspend signal) the
       // idle detector waits: skipped ticks cost nothing, worked time comes from segment spans.
       if (!this.clock.unsettled) this.handleOutput(this.engine.tick(now, idleSec, this.screenLocked()));
+      this.checkShiftDone(now);
+      this.maybeInstall(); // a downloaded update goes in as soon as the user isn't punched in
       if (now - this.lastSave > 15_000) {
         this.saveSnapshot();
         this.saveCache();
@@ -381,7 +481,9 @@ export class TrackerController {
     if (out.shotDue) void this.captureScreenshot();
     if (out.breakReminderDue) this.onBreakReminder();
     if (queued) {
-      this.sync.trigger();
+      // A break starting / ending goes up at once: the web clock pauses / resumes when it reaches the server.
+      const breakChange = out.events.some((e) => e.type === 'BREAK_START' || e.type === 'BREAK_END');
+      this.sync.trigger(breakChange ? 150 : undefined);
       this.saveSnapshot();
     }
   }
@@ -413,7 +515,9 @@ export class TrackerController {
       if (this.creds) {
         // Report the state right away (the task board shows Running / Paused from it).
         void this.heartbeat();
-        if (kind === 'RESUME') void this.refreshToday();
+        // Back at the PC and not punched in yet today: ask (after today's state is fresh, so a web punch counts).
+        const today = kind === 'RESUME' || !this.cache.today ? this.refreshToday() : Promise.resolve();
+        void today.catch(() => undefined).then(() => this.offerStart('WAKE'));
       }
     }
     this.push();
@@ -451,6 +555,23 @@ export class TrackerController {
   private queueClockChange(c: ClockChange) {
     const ev = clockChangeEvent(c, this.engine.activeTaskId, randomUUID());
     if (this.store.append('event', ev.clientId, ev)) this.sync.trigger();
+  }
+
+  /**
+   * The PC clock a few seconds off the server: the tracker follows the server's time (see
+   * TrustedClock.alignToServer), so breaks / punches / segments carry the same seconds the web shows
+   * and stores. `wallAsked`: PC time the request was sent; the server's time is taken at the middle of
+   * the round trip. Returns the ms the tracker's time moved (0 = none).
+   */
+  private alignClock(t: TrackerToday, wallAsked: number): number {
+    const server = t.clock?.serverNow ? Date.parse(t.clock.serverNow) : NaN;
+    const half = Math.max(0, (Date.now() - wallAsked) / 2);
+    const moved = this.clock.alignToServer(server + half, half);
+    if (moved) {
+      const s = Math.abs(moved) / 1000;
+      this.log.add(`PC clock ${s < 10 ? s.toFixed(1) : Math.round(s)} s ${moved > 0 ? 'behind' : 'ahead of'} the server · tracker uses server time`);
+    }
+    return moved;
   }
 
   /** A server-verified time (heartbeat / sync): once the PC clock agrees again, follow it. */
@@ -495,9 +616,9 @@ export class TrackerController {
     every(60_000, () => void this.heartbeat());
     every(60_000, () => void this.refreshToday());
     every(10 * 60_000, () => void this.refreshTasks());
-    every(4 * 3600_000, () => void this.checkUpdate(false));
+    every(3600_000, () => void this.checkUpdate(false));
     every(3600_000, () => this.pruneQueue());
-    void this.bootstrapFetch();
+    this.bootstrapped = this.bootstrapFetch().catch(() => undefined);
   }
 
   private stopOnline() {
@@ -532,8 +653,12 @@ export class TrackerController {
     rt.on(SOCKET.tasksUpdated, () => void this.refreshTasks());
     rt.on(SOCKET.syncNow, () => void this.sync.flush());
     rt.on(SOCKET.switchTask, (p: SwitchCommand | null) => void this.remoteSwitch(p));
+    rt.on(SOCKET.breakCommand, (p: TrackerBreakCommand | null) => this.remoteBreak(p));
     rt.onStatus = (connected) => {
-      if (connected) void this.refreshToday();
+      if (!connected) return;
+      this.breakCatchUp = true;
+      void this.refreshToday().then(() => this.catchUpBreak());
+      void this.catchUpTasks();
     };
     this.rt = rt;
     if (!this.forcedOffline) rt.start();
@@ -554,6 +679,9 @@ export class TrackerController {
       if (r.deviceStatus === 'REVOKED') return this.onRevoked('This device was revoked by HR. Sign in again to pair it.');
       if (r.serverTime) this.verifyClock(r.serverTime);
       if (!this.cache.policy || r.policyUpdatedAt !== this.cache.policy.updatedAt) void this.refreshPolicy(!!this.cache.policy);
+      // The server answers but the push channel is down (e.g. it was restarted): reconnect now
+      // instead of waiting out the backoff, so task-board moves reach this tracker again.
+      this.rt?.kick();
     } catch {
       /* connectivity is tracked by onOutcome */
     }
@@ -583,6 +711,36 @@ export class TrackerController {
     this.opts.shell.notify('Lexisora Tracker', msg);
     this.saveSnapshot();
     this.push();
+  }
+
+  /**
+   * The push channel (re)connected: replay the board moves it missed while it was down. A card that
+   * left In progress is dropped by refreshTasks; a card that became In progress meanwhile is started
+   * exactly as its (lost) switch command would have done.
+   */
+  private async catchUpTasks() {
+    const wipBefore = new Set(this.cache.tasks.filter((t) => t.status === 'WIP').map((t) => t.id));
+    await this.refreshTasks();
+    const started = this.cache.tasks.find((t) => !t.isStanding && t.status === 'WIP' && !wipBefore.has(t.id));
+    if (started && this.engine.activeTaskId !== started.id) await this.remoteSwitch({ taskId: started.id, key: started.key, by: null });
+  }
+
+  /**
+   * The push channel (re)connected: a web sign-out break it missed (or the end of one) is applied from
+   * today's server clock. Without this the tracker kept reporting WORKING and the server ended the
+   * break 90 s later, so time away counted as work. Only with nothing unsynced here, so the server's
+   * view of this tracker's own breaks is current.
+   */
+  private catchUpBreak() {
+    if (!this.breakCatchUp) return;
+    const t = this.cache.today;
+    // Wait (the next /today reply re-checks) until the server has everything this PC sent: nothing
+    // queued, and no ack newer than the reply — else a break just ended here would be started again.
+    if (!t || t.date !== istDayKey(this.now()) || this.engine.prompting || this.store.queue.size > 0 || Object.keys(this.cache.acks).length > 0) return;
+    this.breakCatchUp = false;
+    const onBreak = !!t.clock?.breakSince;
+    if (onBreak && this.engine.status === 'WORKING') this.remoteBreak({ action: 'START', reason: 'SIGN_OUT' });
+    else if (!onBreak && this.engine.status === 'BREAK' && this.cache.awayBreak) this.remoteBreak({ action: 'END', reason: 'SIGN_OUT' });
   }
 
   /** Stop timing `taskId` if it is the active task (time goes to "No task" until I pick one). */
@@ -641,9 +799,18 @@ export class TrackerController {
     if (!this.creds) return Promise.resolve();
     if (this.todayInFlight) return this.todayInFlight;
     const requestedAt = this.now();
+    const wallAsked = Date.now();
+    const gen = this.todayGen;
     this.todayInFlight = this.api
       .today()
-      .then((t) => this.applyToday(t, requestedAt))
+      // Asked for before a switch / sign-out: that reply is the previous person's day.
+      .then((t) => {
+        if (gen !== this.todayGen) return;
+        // Moved forward: the request time in the new time base. Moved back: handed-out time holds still,
+        // so it stays as it was (shifting it back would make this reply look older than the last one).
+        const moved = this.alignClock(t, wallAsked);
+        this.applyToday(t, requestedAt + Math.max(0, moved));
+      })
       .catch(() => undefined)
       .finally(() => {
         this.todayInFlight = null;
@@ -661,6 +828,9 @@ export class TrackerController {
 
   /** New server baseline for today (all devices, everything synced before `requestedAt`). */
   private applyToday(t: TrackerToday, requestedAt: number) {
+    // An older request answering late (the 60 s refresh racing a punch) never overwrites a newer reply.
+    const prev = this.cache.today?.requestedAt;
+    if (prev !== undefined && requestedAt < prev) return;
     this.cache.today = { ...t, requestedAt, fetchedAt: this.now() };
     for (const [id, [at]] of Object.entries(this.cache.acks)) if (at < requestedAt) delete this.cache.acks[id];
     for (const b of t.byTask)
@@ -675,18 +845,42 @@ export class TrackerController {
       this.mode = t.mode;
       void this.refreshPolicy(false);
     }
-    this.reconcileSession(t);
+    this.reconcileSession(t, requestedAt);
+    this.catchUpBreak();
     this.saveCache();
     this.push();
   }
 
+  /** Account change (switch, re-pair, sign-out, revoke): drop in-flight replies and the old handover offer. */
+  private forgetSessionReplies() {
+    this.todayGen++;
+    this.todayInFlight = null;
+    this.breakCatchUp = false;
+    this.handover = null;
+    // Used by the sign-out / switch that just finished; a later sign-out decides afresh.
+    this.cache.signOutBreak = false;
+  }
+
+  /**
+   * An open server session this device starts tracking on its own: punched in on the web, mobile or
+   * biometric, or by this device itself (its local state was lost), or by a tracker that is gone
+   * (signed out, re-paired, PC off). Only a session another PC's tracker is recording right now is
+   * offered ("Continue tracking here"): two devices recording it would overlap.
+   */
+  private autoAttachable(t: Pick<TrackerToday, 'status' | 'punchSource' | 'punchDeviceId' | 'punchDeviceLive'> | null): boolean {
+    if (!t || t.status === 'OUT') return false;
+    return t.punchSource !== 'DESKTOP' || !t.punchDeviceId || t.punchDeviceId === this.creds?.deviceId || t.punchDeviceLive === false;
+  }
+
   /**
    * Keep this device in step with the attendance session on the server:
-   *  - MONITOR_ONLY: the biometric IN starts tracking, the biometric OUT stops it;
-   *  - a session closed on the web portal (or by HR) detaches this device;
-   *  - an open web session is offered as "Continue tracking here" (see buildState).
+   *  - a punch-in anywhere (web, mobile, biometric) starts tracking here from that punch-in, and
+   *    opens the tracker, so web and tracker always show the same session;
+   *  - a session closed on the web portal (or by HR, or the biometric OUT) detaches this device;
+   *  - a session another PC's tracker opened is offered as "Continue tracking here" (see buildState).
+   * `requestedAt`: a reply requested before this device's last own punch is stale for attaching.
    */
-  private reconcileSession(t: TrackerToday) {
+  private reconcileSession(t: TrackerToday, requestedAt?: number) {
     if (this.punchBusy || this.store.queue.nextPunch()) return;
     const now = this.now();
     if (t.date && t.date !== istDayKey(now)) return;
@@ -716,14 +910,22 @@ export class TrackerController {
       this.opts.shell.widgetClose();
       return;
     }
-    if (st === 'OUT' && mode === 'MONITOR_ONLY') {
-      this.handleOutput(this.engine.punchIn(now, this.engine.activeTaskId ?? this.defaultTaskId(), { attached: true }));
-      this.cache.sessionStartedAt = now;
-      const msg = `Biometric IN${t.punchedInAt ? ` at ${clock(Date.parse(t.punchedInAt))}` : ''} · tracking started`;
-      this.log.add(msg);
-      this.opts.shell.notify('Lexisora Tracker', msg);
-      if (this.prefs.showTrayWidget) this.opts.shell.widgetOpen();
-    }
+    if (st !== 'OUT' || this.view !== 'home') return;
+    if (requestedAt !== undefined && requestedAt < this.lastLocalPunchAt) return;
+    if (mode !== 'MONITOR_ONLY' && !this.autoAttachable(t)) return;
+    this.handleOutput(this.engine.punchIn(now, this.engine.activeTaskId ?? this.defaultTaskId(), { attached: true, since: this.attachSince(t, now) }));
+    this.cache.sessionStartedAt = now;
+    const at = t.punchedInAt ? ` at ${clock(Date.parse(t.punchedInAt))}` : '';
+    const msg =
+      mode === 'MONITOR_ONLY' || t.punchSource === 'BIOMETRIC'
+        ? `Biometric IN${at} · tracking started`
+        : `Punched in ${PUNCH_VIA[t.punchSource ?? ''] ?? 'elsewhere'}${at} · tracking started`;
+    this.log.add(msg);
+    this.opts.shell.notify('Lexisora Tracker', msg, () => this.openMain('track'));
+    this.tab = 'track';
+    this.openMain('track');
+    if (this.prefs.showTrayWidget) this.opts.shell.widgetOpen();
+    this.saveSnapshot();
   }
 
   private pruneQueue() {
@@ -746,15 +948,121 @@ export class TrackerController {
     try {
       const r = await this.api.latestRelease();
       if (r && compareVersions(r.version, this.opts.appVersion) > 0) {
+        const fresh = this.update?.version !== r.version;
         this.update = r;
-        this.log.add(`Update v${r.version} available`);
-        return ok(manual ? `Update v${r.version} available · see Settings` : undefined);
+        if (fresh) this.log.add(`Update v${r.version} available`);
+        if (!this.autoUpdates()) return ok(manual ? `Update v${r.version} available · see Settings` : undefined);
+        if (this.upd?.stage === 'ready' && this.upd.version === r.version) {
+          if (manual && this.maybeInstall()) return ok(`Installing v${r.version} · the tracker restarts in a moment`);
+          return ok(manual ? `Update v${r.version} is ready · it installs by itself after you punch out` : undefined);
+        }
+        void this.fetchUpdate(r);
+        return ok(manual ? `Update v${r.version} found · downloading it now, it installs by itself` : undefined);
       }
       this.update = null;
+      this.upd = null;
       return ok(manual ? (r ? "You're on the latest version" : 'Updates are rolled out by your IT team') : undefined);
     } catch (e) {
       return manual ? fail('UPDATE_CHECK_FAILED', "Couldn't check for updates. Try again later.") : ok();
     }
+  }
+
+  /** Automatic install works for the installed Windows app (not dev runs, not Linux / macOS). */
+  private autoUpdates(): boolean {
+    return process.platform === 'win32' && app.isPackaged && !this.opts.isDev;
+  }
+
+  /** Background download of the new installer → checked → ready (then installed when not punched in). */
+  private async fetchUpdate(r: LatestRelease) {
+    if (this.upd && this.upd.version === r.version && (this.upd.stage === 'downloading' || this.upd.stage === 'ready' || this.upd.stage === 'installing')) return;
+    const name = installerName(r.version);
+    this.upd = { stage: 'downloading', version: r.version, progress: 0, error: null, path: null };
+    this.updWaitLogged = false;
+    this.push();
+    try {
+      const dir = updatesDir(this.opts.userData, name);
+      const dest = join(dir, name);
+      const expect = { sizeBytes: r.sizeBytes ?? null, sha256: r.sha256 ?? null };
+      if (!existsSync(dest) || (await verifyInstaller(dest, expect))) {
+        rmSync(dest, { force: true });
+        const part = `${dest}.part`;
+        this.log.add(`Downloading update v${r.version}`);
+        let lastPush = 0;
+        await this.api.downloadInstaller(part, (got, total) => {
+          const all = total ?? r.sizeBytes ?? null;
+          if (this.upd) this.upd.progress = all ? Math.min(99, Math.floor((got * 100) / all)) : null;
+          if (Date.now() - lastPush > 500) {
+            lastPush = Date.now();
+            this.push();
+          }
+        });
+        const bad = await verifyInstaller(part, expect);
+        if (bad) {
+          rmSync(part, { force: true });
+          throw new Error(bad);
+        }
+        renameSync(part, dest);
+      }
+      if (this.update?.version !== r.version) return; // a newer check replaced it meanwhile
+      this.upd = { stage: 'ready', version: r.version, progress: 100, error: null, path: dest };
+      this.log.add(`Update v${r.version} downloaded`);
+      this.maybeInstall();
+    } catch (e) {
+      const why = e instanceof Error ? e.message : String(e);
+      this.upd = { stage: 'failed', version: r.version, progress: null, error: why, path: null };
+      this.log.add(`Update v${r.version} download failed: ${why}`, 'warn');
+    }
+    this.push();
+  }
+
+  /** Installs a downloaded update when it is safe (not punched in). Called every tick, after download and punch out. */
+  private maybeInstall(): boolean {
+    const u = this.upd;
+    if (!u || u.stage !== 'ready' || !u.path) return false;
+    if (!canInstallNow({ signedIn: this.view === 'home', status: this.engine.status, shuttingDown: this.shuttingDown })) {
+      if (!this.updWaitLogged) {
+        this.updWaitLogged = true;
+        this.log.add(`Update v${u.version} ready · installs by itself after you punch out`);
+      }
+      return false;
+    }
+    u.stage = 'installing';
+    this.cache.updatingTo = u.version;
+    this.saveCache();
+    this.log.add(`Installing update v${u.version} · the tracker restarts in a moment`);
+    this.opts.shell.toast(`Updating Lexisora Tracker to v${u.version} · it opens again in a moment`);
+    this.push();
+    try {
+      launchInstaller(u.path, process.execPath);
+    } catch (e) {
+      u.stage = 'failed';
+      u.error = e instanceof Error ? e.message : String(e);
+      this.cache.updatingTo = null;
+      this.log.add(`Could not start the update: ${u.error}`, 'warn');
+      this.push();
+      return false;
+    }
+    setTimeout(() => void this.shutdown().finally(() => this.opts.shell.quit()), 800);
+    return true;
+  }
+
+  /** Stage of the automatic update for `update` ("available" = manual download only, e.g. not Windows). */
+  private updView(): { stage: UpdateStage; progress: number | null; error: string | null } {
+    const u = this.upd && this.update && this.upd.version === this.update.version ? this.upd : null;
+    return u ? { stage: u.stage, progress: u.progress, error: u.error } : { stage: 'available', progress: null, error: null };
+  }
+
+  /** Settings → "Install now" (only when not punched in; otherwise it installs after punch out). */
+  private installNow(): CommandResult {
+    const u = this.upd;
+    if (!u || u.stage === 'failed' || u.stage === 'available') {
+      void this.checkUpdate(true);
+      return ok('Checking for the update again…');
+    }
+    if (u.stage === 'downloading') return ok(`Downloading v${u.version}${u.progress != null ? ` · ${u.progress}%` : ''}`);
+    if (u.stage === 'installing') return ok(`Installing v${u.version}…`);
+    if (this.maybeInstall()) return ok(`Installing v${u.version} · the tracker restarts in a moment`);
+    return fail('PUNCHED_IN', `Punch out first · v${u.version} installs by itself after you punch out`);
   }
 
   // ── commands (renderer IPC, tray, widget) ────────────────────────────────
@@ -784,14 +1092,31 @@ export class TrackerController {
         this.conn.success();
         return ok(`Server set to ${this.api.baseUrl}`);
       }
+      case 'account.switch':
+        return this.switchAccount(cmd);
+      case 'handover.answer':
+        return this.answerHandover(cmd.accept);
       case 'pair.poll':
         return this.pollPair(true);
       case 'pair.newCode':
         return this.newCode();
+      case 'pair.copyCode': {
+        // Only the 6 digits: text selected across the code boxes also copies the gaps between them.
+        const code = (this.pair?.code ?? '').replace(/\D/g, '');
+        if (code.length !== 6 || this.pair?.status === 'EXPIRED') return fail('NO_CODE', 'Get a new code first');
+        clipboard.writeText(code);
+        return ok('Code copied · paste it in the web portal under My profile → Devices');
+      }
       case 'pair.cancel':
         return this.cancelPair();
       case 'punchIn':
         return this.punchIn();
+      case 'startPrompt':
+        return this.answerStartPrompt(cmd.action);
+      case 'shiftDone':
+        return this.answerShiftDone(cmd.action);
+      case 'shutdownAsk':
+        return this.answerShutdownAsk(cmd.action);
       case 'punchOut':
         return this.punchOut(!!cmd.confirmed);
       case 'attach':
@@ -801,7 +1126,7 @@ export class TrackerController {
       case 'task.switch':
         return this.switchTask(cmd.taskId);
       case 'idle.resolve':
-        return this.resolveIdle(cmd.resolution, cmd.note);
+        return this.resolveIdle(cmd.resolution, cmd.note, cmd.claimType);
       case 'tab':
         return this.setTab(cmd.tab);
       case 'sync.force':
@@ -836,6 +1161,8 @@ export class TrackerController {
       }
       case 'update.check':
         return this.checkUpdate(true);
+      case 'update.install':
+        return this.installNow();
       case 'simulate':
         return this.simulate(cmd.kind);
     }
@@ -845,6 +1172,103 @@ export class TrackerController {
     if (tab && this.view === 'home') this.tab = tab;
     this.opts.shell.showMain();
     this.push();
+  }
+
+  /**
+   * Started by Windows at sign-in (`--hidden`) on a paired PC: wait briefly for the first sync (a web
+   * punch-in may already be open), then show the tracker. Not punched in → the "Start your day?" pop-up.
+   */
+  async startupLaunch() {
+    await Promise.race([this.bootstrapped, new Promise((r) => setTimeout(r, 8000))]);
+    if (this.shuttingDown || !this.creds) return;
+    if (!this.offerStart('BOOT')) this.openMain('track');
+  }
+
+  /** Show the start pop-up (opening the window) when the rules allow it. Returns true when shown. */
+  private offerStart(reason: 'BOOT' | 'WAKE'): boolean {
+    if (!this.creds || this.view !== 'home' || this.shuttingDown || this.startPrompt.open) return false;
+    // Admin / CEO don't punch in: never asked to.
+    if (this.cache.policy?.punchExempt) return false;
+    const now = this.now();
+    const day = this.dayView(now);
+    const show = vm.shouldOfferStart({
+      reason,
+      status: this.engine.status,
+      mode: this.mode,
+      prompting: this.engine.prompting,
+      punchQueued: !!this.store.queue.nextPunch(),
+      workedTodaySec: day.clockSec ?? day.totals.workedSec,
+      dismissedAt: this.startPrompt.dismissedAt,
+      now,
+    });
+    if (!show) return false;
+    const wasVisible = this.opts.shell.mainVisible();
+    this.startPrompt = { ...this.startPrompt, open: true, openedWindow: !wasVisible };
+    this.log.add(reason === 'BOOT' ? 'Start-up: asked to punch in' : 'Back at the PC: asked to punch in');
+    this.openMain('track');
+    this.opts.shell.attention();
+    return true;
+  }
+
+  private async answerStartPrompt(action: 'punchIn' | 'dismiss'): Promise<CommandResult> {
+    const { openedWindow } = this.startPrompt;
+    this.startPrompt = { open: false, openedWindow: false, dismissedAt: action === 'dismiss' ? this.now() : this.startPrompt.dismissedAt };
+    if (action === 'dismiss') {
+      // Opened only for the question: back to the tray.
+      if (openedWindow) this.opts.shell.hideMain();
+      this.push();
+      return ok();
+    }
+    if (this.mode !== 'PUNCH') {
+      this.push();
+      return ok();
+    }
+    const r = await this.punchIn();
+    if (!r.ok) {
+      this.startPrompt = { ...this.startPrompt, open: true, openedWindow };
+      this.push();
+    }
+    return r;
+  }
+
+  /**
+   * Worked time reached the shift's required time today (server `requiredSeconds`): ask once a day,
+   * "continue working or punch out?". Opens the window and flashes it; a toast when it isn't in front.
+   */
+  private checkShiftDone(now: number) {
+    if (this.shiftDone.open || this.shutdownAsk.open || now - this.shiftDone.checkedAt < 15_000) return;
+    this.shiftDone.checkedAt = now;
+    if (this.engine.status !== 'WORKING' || this.engine.prompting || this.startPrompt.open || this.shuttingDown) return;
+    const today = istDayKey(now);
+    const t = this.cache.today && this.cache.today.date === today ? this.cache.today : null;
+    if (!t?.requiredSeconds || this.cache.shiftDoneAskedDay === today) return;
+    const day = this.dayView(now);
+    const workedSec = day.clockSec ?? day.totals.workedSec;
+    const ask = vm.shouldAskShiftDone({ status: this.engine.status, prompting: this.engine.prompting, workedSec, requiredSec: t.requiredSeconds, askedDay: this.cache.shiftDoneAskedDay, today });
+    if (!ask) return;
+    this.shiftDone.open = true;
+    this.cache.shiftDoneAskedDay = today;
+    this.saveCache();
+    this.log.add(`Shift time complete (${hm(workedSec)} worked) · asked to continue or punch out`);
+    const focused = this.opts.shell.mainFocused();
+    this.tab = 'track';
+    this.openMain('track');
+    this.opts.shell.attention();
+    if (!focused) this.opts.shell.notify('Your shift time is complete', 'Continue working, or punch out now?', () => this.openMain('track'));
+  }
+
+  private async answerShiftDone(action: 'continue' | 'punchOut'): Promise<CommandResult> {
+    this.shiftDone.open = false;
+    if (action === 'continue') {
+      this.log.add('Shift time complete · chose to continue working');
+      this.push();
+      return ok('OK · keep going, your time is still being tracked');
+    }
+    // Already past the required time, so no "Punch out before shift end?" question on top.
+    const r = await this.punchOut(true);
+    if (!r.ok && this.engine.status === 'WORKING') this.shiftDone.open = true;
+    this.push();
+    return r;
   }
 
   /** Tray left-click: toggle the mini widget (or open the window while not paired). */
@@ -1083,28 +1507,226 @@ export class TrackerController {
       modeMessage: p.login.modeMessage,
       user: { name: u.name, initials: u.initials, email: u.email, empCode: u.empCode, workMode: u.workMode, tenantName: u.tenantName },
     };
-    if (this.prefs.lastPairedEmail && this.prefs.lastPairedEmail !== u.email) {
+    this.pair = null;
+    this.adoptCredentials(creds);
+    this.log.add('Device paired');
+    this.opts.shell.toast(`${creds.hostname} paired`);
+  }
+
+  /** Start working as `creds` (after pairing or "Switch account"): home screen, online loops, that person's data. */
+  private adoptCredentials(creds: Credentials) {
+    if (this.prefs.lastPairedEmail && this.prefs.lastPairedEmail !== creds.user.email) {
       // A different person on this PC: never replay someone else's queued time.
       this.store.clear();
       this.engine = this.makeEngine(null);
       this.cache = emptyCache();
     }
-    this.prefs.lastPairedEmail = u.email;
+    this.prefs.lastPairedEmail = creds.user.email;
     this.savePrefs();
+    this.forgetSessionReplies();
     this.local.writeCredentials(creds);
     this.creds = creds;
     this.api.token = creds.deviceToken;
-    this.mode = p.login.mode;
-    this.modeMessage = p.login.modeMessage;
-    this.pair = null;
+    this.mode = creds.mode;
+    this.modeMessage = creds.modeMessage;
     this.view = 'home';
     this.tab = 'track';
     this.loginForm = { ...this.loginForm, error: null, notice: null, notEligible: false };
-    this.log.add('Device paired');
-    this.opts.shell.toast(`${creds.hostname} paired`);
     this.startOnline();
     this.saveCache();
     this.saveSnapshot();
+  }
+
+  /**
+   * "Switch account" (a shared or borrowed PC): someone else signs in on this paired tracker without a
+   * pairing code. Step 1 (not confirmed) checks the sign-in with the server and asks for confirmation
+   * naming both people. Step 2 closes what the current person tracked (on break if punched in, as with
+   * sign-out), syncs it, and the server moves the device to the new person, whose punch, summary and
+   * tasks then load from the server.
+   */
+  private async switchAccount(cmd: { workspace: string; email: string; password: string; confirmed?: boolean }): Promise<CommandResult> {
+    if (!this.creds) return this.login(cmd.workspace, cmd.email, cmd.password);
+    const current = this.creds.user;
+    if (cmd.email === current.email.toLowerCase()) return fail('ALREADY_SIGNED_IN', `You're already signed in as ${current.name}.`);
+    if (this.unpairState.busy) return fail('BUSY', 'Please wait…');
+    if (!this.isOnline()) return fail('OFFLINE', 'Connect to the internet to switch accounts.');
+    const signIn = { workspace: cmd.workspace, email: cmd.email, password: cmd.password };
+    const punchedIn = this.engine.status !== 'OUT';
+    const monitorOnly = this.mode === 'MONITOR_ONLY';
+
+    if (!cmd.confirmed) {
+      // Check the password first, so the warning can name who will be signed in.
+      const r = await this.api.switchAccount({ ...signIn, dryRun: true });
+      return fail(CONFIRM_CODES.switchAccount, `${current.name} is already signed in on this tracker`, { current: current.name, next: r.user.name, punchedIn, monitorOnly });
+    }
+    return this.performSwitch((awayBreak) => this.api.switchAccount({ ...signIn, awayBreak }));
+  }
+
+  /**
+   * lexisora-tracker://handover?t=<code>: someone signed in (or punched in) on the web portal on this PC.
+   * The tracker follows them: it asks the server who that is (the code is not used up), and when it is
+   * someone else than the person signed in here it opens and asks "switch the tracker to them?".
+   * No password and no pairing code: the code proves their web session, this device is already paired.
+   */
+  async handleDeepLink(raw: string) {
+    let url: URL;
+    try {
+      url = new URL(raw);
+    } catch {
+      return;
+    }
+    if (url.protocol !== `${TRACKER_PROTOCOL}:` || (url.hostname || url.pathname.replace(/^\/+/, '')) !== 'handover') return;
+    const token = url.searchParams.get('t') ?? '';
+    if (!/^[A-Za-z0-9_-]{20,200}$/.test(token)) return;
+    this.log.add('Web sign-in on this PC · checking who it is');
+    if (!this.creds) {
+      // Not paired yet: the normal sign-in + pairing applies (an unpaired PC is not a trusted device yet).
+      this.loginForm = { ...this.loginForm, notice: 'Sign in here once to pair this PC. After that the tracker follows whoever signs in on the web on this PC.' };
+      this.openMain('track');
+      this.push();
+      return;
+    }
+    if (this.unpairState.busy || this.handover?.busy) return;
+    try {
+      const r = await this.api.handover({ token, dryRun: true });
+      // Working right now (tracking here, or punched in on the server): ask first — they go on break.
+      const serverStatus = this.cache.today?.date === istDayKey(this.now()) ? this.cache.today.status : undefined;
+      const punchedIn = this.engine.status !== 'OUT' || (serverStatus !== undefined && serverStatus !== 'OUT');
+      if (!punchedIn) {
+        // Nobody is working on this tracker: it simply follows the web sign-in, no question.
+        const from = this.creds.user.name;
+        this.log.add(`Web sign-in on this PC by ${r.user.name} · switching the tracker`);
+        const res = await this.performSwitch((awayBreak) => this.api.handover({ token, awayBreak })).catch(toFailure);
+        if (res.ok) {
+          this.opts.shell.notify('Lexisora Tracker', `Tracker switched from ${from} to ${r.user.name} (signed in on the web portal on this PC)`);
+          return;
+        }
+        // Didn't go through (e.g. sync pending): show the question with the reason, so they can retry.
+        this.handover = { token, current: from, next: r.user.name, punchedIn: false, monitorOnly: this.mode === 'MONITOR_ONLY', busy: false, error: res.error ?? null };
+        this.openMain('track');
+        this.opts.shell.attention();
+        return;
+      }
+      this.handover = {
+        token,
+        current: this.creds.user.name,
+        next: r.user.name,
+        punchedIn,
+        monitorOnly: this.mode === 'MONITOR_ONLY',
+        busy: false,
+        error: null,
+      };
+      this.openMain('track');
+      this.opts.shell.attention();
+    } catch (e) {
+      const err = e instanceof ApiError ? e : null;
+      if (err?.code === 'ALREADY_SIGNED_IN') this.log.add(`Web sign-in on this PC · already ${this.creds.user.name}`);
+      else {
+        const msg = err?.message ?? "Couldn't switch the tracker to your web sign-in.";
+        this.log.add(msg, 'warn');
+        this.opts.shell.notify('Lexisora Tracker', msg);
+      }
+    } finally {
+      this.push();
+    }
+  }
+
+  private async answerHandover(accept: boolean): Promise<CommandResult> {
+    const h = this.handover;
+    if (!h) return ok();
+    if (!accept) {
+      this.handover = null;
+      this.log.add(`Kept ${h.current} signed in (web sign-in by ${h.next} ignored)`);
+      return ok();
+    }
+    h.busy = true;
+    h.error = null;
+    this.push();
+    const r = await this.performSwitch((awayBreak) => this.api.handover({ token: h.token, awayBreak })).catch(toFailure);
+    if (r.ok) this.handover = null;
+    else Object.assign(h, { busy: false, error: r.error });
+    return r;
+  }
+
+  /**
+   * The switch itself ("Switch account" and the web hand-over): close what the current person tracked
+   * (on break if punched in, as with sign-out), sync it, then `callServer` moves the device to the new
+   * person, whose punch, summary and tasks load from the server.
+   */
+  private async performSwitch(callServer: (awayBreak: boolean) => Promise<TrackerSwitchResponse>): Promise<CommandResult> {
+    if (!this.creds) return fail('NOT_PAIRED', 'Pair this device first');
+    const current = this.creds.user;
+    if (this.unpairState.busy) return fail('BUSY', 'Please wait…');
+    if (this.engine.prompting) return fail('IDLE_UNRESOLVED', `Choose how to count ${current.name}'s idle time first`);
+    const punchedIn = this.engine.status !== 'OUT';
+    const monitorOnly = this.mode === 'MONITOR_ONLY';
+
+    this.unpairState = { busy: true, progress: 'Switching account…' };
+    this.push();
+    try {
+      if (punchedIn) {
+        // Close what was tracked so far without punching out: the current person goes on break (as with
+        // sign-out); a biometric (monitor-only) session just stops tracking here.
+        const biometricSession = this.engine.attached && monitorOnly;
+        this.handleOutput(this.engine.punchOut(this.now(), { detach: true }));
+        this.cache.sessionStartedAt = null;
+        this.cache.signOutBreak = !biometricSession;
+        this.saveCache();
+        this.log.add(`${current.name} · on break (account switched)`);
+      }
+      const awayBreak = !!this.cache.signOutBreak;
+      if (this.store.queue.size) {
+        this.unpairState = { busy: true, progress: `Syncing ${current.name}'s time…` };
+        this.push();
+        await this.sync.flush();
+        const left = this.store.queue.size;
+        if (left) return fail('SYNC_PENDING', `${plural(left, 'entry').replace('entrys', 'entries')} of ${current.name}'s time not synced yet. Check the connection and try again.`);
+      }
+      // The old device's socket closes first: the server revoking it must not sign the new person out here.
+      this.stopOnline();
+      let r: TrackerSwitchResponse;
+      try {
+        r = await callServer(awayBreak);
+        if (!r.deviceToken || !r.deviceId) throw new ApiError(500, 'SWITCH_FAILED', 'The server did not finish the switch. Try again.');
+      } catch (e) {
+        this.startOnline(); // still the current person's tracker
+        throw e;
+      }
+      this.sync.stop();
+      this.update = null;
+      if (this.upd?.stage !== 'installing') this.upd = null;
+      this.lastShot = null;
+      this.pendingSwitch = null;
+      this.lastLocalPunchAt = 0;
+      this.startPrompt = { open: false, dismissedAt: null, openedWindow: false };
+      this.opts.shell.widgetClose();
+      const workspace = r.workspace ?? this.creds.workspace;
+      this.prefs.lastWorkspace = workspace;
+      this.prefs.lastEmail = r.user.email;
+      this.adoptCredentials({
+        serverUrl: this.api.baseUrl,
+        workspace,
+        deviceId: r.deviceId,
+        deviceToken: r.deviceToken,
+        hostname: r.device?.hostname ?? this.creds.hostname,
+        os: r.device?.os ?? this.creds.os,
+        pairedAt: r.device?.pairedAt ?? iso(this.now()),
+        mode: r.mode,
+        modeMessage: r.modeMessage,
+        user: r.user,
+      });
+      this.log.add(`Account switched · ${current.name} → ${r.user.name}`);
+      this.opts.shell.toast(`Signed in as ${r.user.name}`);
+      // "Switch account" here: the web portal in this PC's browser follows (signs out the previous person).
+      if (r.webSignIn && /^https?:\/\//i.test(this.api.baseUrl)) {
+        const url = `${this.api.baseUrl.replace(/\/+$/, '')}${TRACKER_WEB_SIGNIN_PATH}?t=${encodeURIComponent(r.webSignIn.token)}`;
+        void electronShell.openExternal(url).catch(() => undefined);
+        this.log.add(`Web portal opened as ${r.user.name}`);
+      }
+      return ok(`Signed in as ${r.user.name}`);
+    } finally {
+      this.unpairState = { busy: false, progress: null };
+    }
   }
 
   private async newCode(): Promise<CommandResult> {
@@ -1132,6 +1754,7 @@ export class TrackerController {
     const now = this.now();
     if (this.engine.status !== 'OUT') this.handleOutput(this.engine.punchOut(now, { detach: true }));
     this.cache.sessionStartedAt = null;
+    this.forgetSessionReplies();
     this.stopOnline();
     this.sync.stop();
     this.local.clearCredentials();
@@ -1154,14 +1777,24 @@ export class TrackerController {
       return ok();
     }
     if (this.unpairState.busy) return fail('BUSY', 'Signing out…');
-    const ownSession = this.engine.status !== 'OUT' && !this.engine.attached;
-    if (ownSession && !cmd.confirmed && !cmd.discard) return fail(CONFIRM_CODES.unpairPunchOut, 'Punch out and unpair?');
+    // Punched in (here or on the web): signing out puts you on break — you stay punched in, the timer
+    // pauses and the time until you're back (sign in again, punch, or the tracker works again) counts
+    // as break on the server. Biometric sessions (monitor only) just stop tracking.
+    const punchedIn = this.engine.status !== 'OUT';
+    const biometricSession = punchedIn && this.engine.attached && this.mode === 'MONITOR_ONLY';
+    if (punchedIn && !cmd.confirmed && !cmd.discard) return fail(CONFIRM_CODES.unpairPunchOut, 'Go on break and sign out?');
     if (this.engine.prompting) return fail('IDLE_UNRESOLVED', 'Choose how to count your idle time first');
-    if (this.engine.status !== 'OUT') {
-      this.handleOutput(this.engine.punchOut(this.now(), { detach: this.engine.attached }));
+    if (punchedIn) {
+      // Close what was tracked so far without punching out (the server keeps the session open).
+      this.handleOutput(this.engine.punchOut(this.now(), { detach: true }));
       this.cache.sessionStartedAt = null;
-      this.log.add(ownSession ? 'Punched out' : 'Tracking stopped');
+      // Kept until the sign-out finishes: a retry (entries had to sync first) still starts the break.
+      this.cache.signOutBreak = !biometricSession;
+      this.saveCache();
+      this.log.add(biometricSession ? 'Tracking stopped (signed out)' : 'Signed out · on break until you are back');
     }
+    // The server starts the break only if the session is still open, so a stale flag does nothing.
+    const awayBreak = !!this.cache.signOutBreak;
     const queued = this.store.queue.size;
     if (queued > 0 && !cmd.discard) {
       if (!this.isOnline()) return fail(CONFIRM_CODES.unpairOffline, `${plural(queued, 'entry').replace('entrys', 'entries')} not synced — connect first`, { queued });
@@ -1176,7 +1809,7 @@ export class TrackerController {
       this.unpairState = { busy: true, progress: 'Unpairing…' };
       this.push();
       try {
-        await this.api.unpair();
+        await this.api.unpair(awayBreak);
       } catch {
         /* the credential is removed locally either way */
       }
@@ -1186,6 +1819,7 @@ export class TrackerController {
   }
 
   private finishSignOut(discard: boolean) {
+    this.forgetSessionReplies();
     this.stopOnline();
     this.sync.stop();
     if (discard) this.store.clear();
@@ -1195,6 +1829,7 @@ export class TrackerController {
     this.engine = this.makeEngine(null);
     this.cache = emptyCache();
     this.update = null;
+    if (this.upd?.stage !== 'installing') this.upd = null;
     this.lastShot = null;
     this.saveSnapshot();
     this.saveCache();
@@ -1212,7 +1847,10 @@ export class TrackerController {
   }
 
   private punchBlocked(now: number): string | null {
-    if (this.update?.mandatory) return `Update required · install v${this.update.version} to punch in`;
+    if (this.update?.mandatory) {
+      if (this.upd && this.upd.version === this.update.version && this.upd.stage !== 'failed') return `Update required · v${this.update.version} is installing by itself, the tracker reopens in a moment`;
+      return `Update required · install v${this.update.version} to punch in`;
+    }
     const oldest = this.store.queue.oldestCreatedAt();
     return vm.offlineBlock({
       online: this.isOnline(),
@@ -1234,6 +1872,7 @@ export class TrackerController {
     if (blocked) return fail('PUNCH_BLOCKED', blocked);
     const snap = this.engine.snapshot();
     const prevStart = this.cache.sessionStartedAt;
+    this.lastLocalPunchAt = now;
     const out = this.engine.punchIn(now, this.engine.activeTaskId ?? this.defaultTaskId());
     this.handleOutput(out, { punch: 'skip' });
     this.cache.sessionStartedAt = now;
@@ -1259,9 +1898,11 @@ export class TrackerController {
     if (this.engine.prompting) return fail('IDLE_UNRESOLVED', 'Choose how to count your idle time first');
     const now = this.now();
     if (!confirmed) {
-      const q = vm.earlyPunchOutPrompt(now, this.cache.policy);
+      const t = this.cache.today && this.cache.today.date === istDayKey(now) ? this.cache.today : null;
+      const q = vm.earlyPunchOutPrompt(now, this.cache.policy, t?.punchOutBy);
       if (q) return fail(CONFIRM_CODES.earlyPunchOut, q);
     }
+    this.lastLocalPunchAt = now;
     const out = this.engine.punchOut(now);
     this.handleOutput(out, { punch: 'skip' });
     this.cache.sessionStartedAt = null;
@@ -1320,12 +1961,35 @@ export class TrackerController {
     this.push();
   }
 
-  private attach(): CommandResult {
+  /**
+   * Where this device's record of an open server session starts: the session's punch-in (so the
+   * tracker's worked time matches the web clock), but after anything already tracked today on any
+   * device, so the new segment never overlaps one the server already has.
+   */
+  private attachSince(t: TrackerToday, now: number): number {
+    const start = t.punchedInAt ? Date.parse(t.punchedInAt) : NaN;
+    if (!Number.isFinite(start) || start >= now) return now;
+    const day = istDayKey(now);
+    const ends: number[] = [];
+    if (t.date === day) for (const x of t.timeline ?? []) ends.push(Date.parse(x.endAt));
+    if (this.engine.dayKey === day) for (const s of this.engine.segments) ends.push(s.endedAt);
+    const since = Math.min(Math.max(start, ...ends.filter(Number.isFinite)), now);
+    // Not over a break the server has (signed out while punched in, a web break): that stays break.
+    const clock = t.date === day ? t.clock : null;
+    const b = this.cache.today;
+    const offset = clock && b ? vm.serverOffsetMs(clock.serverNow, b.requestedAt, b.fetchedAt) : 0;
+    return vm.attachFrom(since, now, clock, offset);
+  }
+
+  private async attach(): Promise<CommandResult> {
     if (this.engine.status !== 'OUT') return fail('ALREADY_TRACKING', 'Already tracking on this device');
+    // Fresh server state first: a break started or ended since the last refresh decides where tracking starts.
+    await this.refreshToday();
+    if (this.engine.status !== 'OUT') return ok('Tracking continues on this device');
     const t = this.cache.today;
     if (!t || t.status === 'OUT') return fail('NO_SESSION', 'There is no open session to continue. Punch in instead.');
     const now = this.now();
-    this.handleOutput(this.engine.punchIn(now, this.engine.activeTaskId ?? this.defaultTaskId(), { attached: true }));
+    this.handleOutput(this.engine.punchIn(now, this.engine.activeTaskId ?? this.defaultTaskId(), { attached: true, since: this.attachSince(t, now) }));
     this.cache.sessionStartedAt = now;
     const src = vm.serverSessionView(t)?.label ?? 'Open session';
     this.log.add(`${src} · tracking continues here`);
@@ -1338,8 +2002,51 @@ export class TrackerController {
     if (this.engine.status === 'OUT') return fail('NOT_PUNCHED_IN', 'Punch in first');
     const wasBreak = this.engine.status === 'BREAK';
     this.handleOutput(this.engine.toggleBreak(this.now()));
+    // Ending the break here also ends a sign-out break on the server (BREAK_END).
+    this.cache.awayBreak = false;
     this.log.add(wasBreak ? 'Break ended' : 'Break started');
     return ok();
+  }
+
+  /**
+   * Signed out of the web portal while punched in (START): the break starts here too, so tracking,
+   * the timeline and the timer show a break. Signed in again (END): a break started that way ends.
+   * A break the user started themselves is left alone.
+   */
+  private remoteBreak(p: TrackerBreakCommand | null) {
+    if (!p || this.view !== 'home') return;
+    // Not tracking here: the fresh break state still decides where "Continue tracking here" starts.
+    this.scheduleTodayRefresh();
+    if (this.engine.prompting) return;
+    const now = this.remoteAt(p.at);
+    if (p.action === 'START') {
+      if (this.engine.status !== 'WORKING') return;
+      this.handleOutput(this.engine.toggleBreak(now));
+      this.cache.awayBreak = true;
+      const msg = 'Signed out of the web portal · you are on break until you are back';
+      this.log.add(msg);
+      this.opts.shell.notify('Lexisora Tracker', msg, () => this.openMain('track'));
+    } else {
+      if (this.engine.status !== 'BREAK' || !this.cache.awayBreak) return;
+      this.handleOutput(this.engine.toggleBreak(now));
+      this.cache.awayBreak = false;
+      this.log.add('Signed in again · break ended');
+    }
+    this.saveCache();
+    this.saveSnapshot();
+    this.push();
+  }
+
+  /**
+   * When a remote break command took effect: the server's own second (`at`) when it is just before now —
+   * the tracker follows the server's clock, so that is the same second the web stopped at — never before
+   * the running segment began, never in the future. Anything else (old command, clock not aligned): now.
+   */
+  private remoteAt(at: string | undefined): number {
+    const now = this.now();
+    const t = at ? Date.parse(at) : NaN;
+    if (!Number.isFinite(t) || t > now || now - t > 10_000) return now;
+    return Math.max(t, this.engine.openSegment?.startedAt ?? t);
   }
 
   private switchTask(taskId: string): CommandResult {
@@ -1351,10 +2058,12 @@ export class TrackerController {
     return ok();
   }
 
-  private resolveIdle(resolution: 'WORKING' | 'BREAK' | 'IDLE', note?: string): CommandResult {
+  private resolveIdle(resolution: 'WORKING' | 'BREAK' | 'IDLE', note?: string, claimType?: 'WORKING' | 'IDLE'): CommandResult {
     if (!this.engine.prompting) return fail('NO_IDLE', 'There is no idle time to classify');
     if (resolution === 'WORKING' && this.cache.policy && !this.cache.policy.idleClaimsAllowed) return fail('CLAIMS_OFF', 'Idle claims are turned off by HR');
-    const out = this.engine.resolveIdle(this.now(), resolution, note || undefined);
+    const idleReason = resolution === 'WORKING' && claimType === 'IDLE';
+    if (idleReason && !note?.trim()) return fail('REASON_REQUIRED', 'Type why you were idle');
+    const out = this.engine.resolveIdle(this.now(), resolution, note || undefined, idleReason ? 'IDLE' : undefined);
     const idleMs = out.segments.filter((s) => s.resolution).reduce((sum, s) => sum + (s.endedAt - s.startedAt), 0);
     const mins = idleMs ? Math.max(1, Math.round(idleMs / 60_000)) : 0;
     this.handleOutput(out);
@@ -1363,8 +2072,9 @@ export class TrackerController {
       this.pendingSwitch = null;
       void this.remoteSwitch(cmd);
     }
-    const msg =
-      resolution === 'WORKING'
+    const msg = idleReason
+      ? `Idle reason sent for review · ${mins} min counts as work once approved`
+      : resolution === 'WORKING'
         ? 'Idle marked as work · sent for PL review'
         : resolution === 'BREAK'
           ? 'Idle counted as break'
@@ -1610,15 +2320,17 @@ export class TrackerController {
   }
 
   /** Server baseline (everything synced from any device) + this device's not-yet-counted segments + the live span. */
-  private dayView(now: number): { totals: DayTotals; screenshots: number; bars: Bar[]; baseline: CacheDoc['today'] } {
+  private dayView(now: number): { totals: DayTotals; screenshots: number; bars: Bar[]; baseline: CacheDoc['today']; clockSec: number | null } {
     const live = this.engine.live(now);
     const b = this.cache.today && this.cache.today.date === this.engine.dayKey ? this.cache.today : null;
     const segs = this.engine.segments;
     const local: readonly Segment[] = b ? segs.filter((s) => this.store.queue.has(s.clientId) || s.clientId in this.cache.acks) : segs;
     const delta = computeTotals(local, live);
-    const totals = b
+    const merged = b
       ? combine({ workedSeconds: b.workedSeconds, breakSeconds: b.breakSeconds, idleSeconds: b.idleSeconds, idlePendingSeconds: b.idlePendingSeconds, screenshots: b.screenshots, byTask: b.byTask }, delta)
       : delta;
+    // Punched in and out on the web without the tracker: attendance counts that time as worked, so do we.
+    const totals = b?.untrackedSeconds ? { ...merged, workedSec: merged.workedSec + b.untrackedSeconds } : merged;
     const day = this.engine.dayKey;
     const pendingShots = this.store.queue.pending('shot').filter((e) => istDayKey(Date.parse((e.payload as ScreenshotMeta).capturedAt)) === day).length;
     const ackedShots = Object.values(this.cache.acks).filter(([, shot]) => shot).length;
@@ -1627,7 +2339,53 @@ export class TrackerController {
       ? (b.timeline ?? []).map((x) => ({ kind: x.kind, label: x.kind === 'WORK' ? x.taskKey : null, from: Date.parse(x.startAt), to: Date.parse(x.endAt) }))
       : [];
     const bars = timelineFromSpans([...serverSpans, ...localSpans(local, live, (id) => this.taskKey(id))]);
-    return { totals, screenshots, bars, baseline: b };
+    return { totals, screenshots, bars, baseline: b, clockSec: this.webClockSec(now, b, local, live) };
+  }
+
+  /**
+   * The web's worked clock (same formula, same server numbers) whenever the server has an open session,
+   * corrected for what only this device knows yet: break / idle not synced, a break started or ended
+   * here (see vm.deviceClockSeconds). Null only without an open session (own totals then).
+   */
+  private webClockSec(now: number, b: CacheDoc['today'] | null, local: readonly Segment[], live: ReturnType<TrackerEngine['live']>): number | null {
+    const c = b?.clock;
+    if (!b || !c?.openSessionStart) return null;
+    // Everything but work is deducted on the server, claimed idle too until its claim is approved (day-calc).
+    const deducted = local.filter((s) => s.kind !== 'WORK');
+    const breakEnds = local.filter((s) => s.kind === 'BREAK').map((s) => s.endedAt);
+    return vm.deviceClockSeconds(c, now, vm.serverOffsetMs(c.serverNow, b.requestedAt, b.fetchedAt), {
+      status: this.engine.status,
+      unsyncedDeductedSec: deducted.reduce((t, s) => t + Math.max(0, (s.endedAt - s.startedAt) / 1000), 0),
+      localBreakEndAt: breakEnds.length ? Math.max(...breakEnds) : null,
+      openBreakAt: live.open?.kind === 'BREAK' ? live.open.startedAt : null,
+      unsyncedSpans: deducted.map((s) => ({ from: s.startedAt, to: s.endedAt })),
+      localOutAt: this.engine.lastOutAt,
+      queuedPunches: this.store.queue
+        .pending('punch')
+        .map((e) => e.payload as TrackerPunchInput)
+        .map((p) => ({ direction: p.direction, at: p.at ? Date.parse(p.at) : NaN }))
+        .filter((p) => Number.isFinite(p.at)),
+    });
+  }
+
+  /** Where the web clock's seconds turn, in local ms (null when the tracker shows its own totals). */
+  private clockAnchor(): number | null {
+    const b = this.cache.today;
+    const c = b?.clock;
+    if (!b || !c?.openSessionStart || this.engine.status === 'OUT') return null;
+    const open = Date.parse(c.openSessionStart);
+    return Number.isFinite(open) ? open - vm.serverOffsetMs(c.serverNow, b.requestedAt, b.fetchedAt) : null;
+  }
+
+  /** The 1-second loop, turning just after the web clock's second turns (so both show the same second). */
+  private scheduleTick() {
+    if (this.shuttingDown) return;
+    const anchor = this.clockAnchor();
+    const delay = anchor === null ? 1000 : vm.msToNextSecond(this.now(), anchor);
+    this.tickTimer = setTimeout(() => {
+      this.onTick();
+      this.scheduleTick();
+    }, delay);
   }
 
   private buildState(): ViewState {
@@ -1635,6 +2393,14 @@ export class TrackerController {
     const p = this.cache.policy;
     const status = this.engine.status;
     const prompting = this.engine.prompting;
+    // Punched in some other way (button, web, task board) while the start pop-up was up: it's answered.
+    if (this.startPrompt.open && status !== 'OUT') this.startPrompt = { ...this.startPrompt, open: false, openedWindow: false };
+    // Punched out (button, web, biometric) or went on break while the shift pop-up was up: it's answered.
+    if (this.shiftDone.open && status !== 'WORKING') this.shiftDone.open = false;
+    if (this.shutdownAsk.open && status !== 'WORKING') {
+      this.shutdownAsk.open = false;
+      this.opts.shell.resetTitle?.();
+    }
     const sv = vm.statusView(status, prompting);
     const day = this.dayView(now);
     const tasks = this.taskList();
@@ -1667,8 +2433,10 @@ export class TrackerController {
       statusLabel: sv.label,
       statusTone: sv.tone,
       shiftLabel: vm.shiftLabel(p),
-      workedSec: Math.floor(day.totals.workedSec),
-      worked: hm(day.totals.workedSec),
+      // Same second as the web clock when in step with the server; own totals otherwise.
+      workedSec: Math.floor(day.clockSec ?? day.totals.workedSec),
+      worked: hm(day.clockSec ?? day.totals.workedSec),
+      workedClock: hms(day.clockSec ?? day.totals.workedSec),
       breakTime: hm(day.totals.breakSec),
       idleTime: hm(day.totals.idleSec),
       idleClaimed: day.totals.claimedSec >= 60 ? hm(day.totals.claimedSec) : null,
@@ -1676,8 +2444,18 @@ export class TrackerController {
       showTaskSearch: tasks.length > 8,
       activeTask: active ? { id: active.id, key: active.key, title: active.title } : null,
       idle: this.idleView(now),
+      startPrompt:
+        this.startPrompt.open && status === 'OUT' && !prompting
+          ? vm.startPromptView({ mode: this.mode, shiftLabel: vm.shiftLabel(p), blocked: this.punchBlocked(now), workedTodaySec: day.clockSec ?? day.totals.workedSec })
+          : null,
+      shiftDone:
+        this.shiftDone.open && status === 'WORKING' && !prompting
+          ? vm.shiftDoneView({ workedSec: day.clockSec ?? day.totals.workedSec, shiftLabel: vm.shiftLabel(p), canPunch: !(this.mode === 'MONITOR_ONLY' && this.engine.attached) })
+          : null,
+      shutdownAsk: this.shutdownAsk.open && status === 'WORKING' ? vm.shutdownAskView({ logoff: this.shutdownAsk.logoff, workedSec: day.clockSec ?? day.totals.workedSec }) : null,
       punch: { blocked: this.punchBlocked(now), helper: vm.punchHelper(p), busy: this.punchBusy },
-      serverSession: this.mode === 'PUNCH' && status === 'OUT' && !this.store.queue.nextPunch() && !this.punchBusy ? vm.serverSessionView(today) : null,
+      // Sessions this device follows on its own (web, mobile, biometric, its own) never show the card.
+      serverSession: this.mode === 'PUNCH' && status === 'OUT' && !this.store.queue.nextPunch() && !this.punchBusy && !this.autoAttachable(today) ? vm.serverSessionView(today) : null,
       monitorNote: this.mode === 'MONITOR_ONLY' ? (this.modeMessage ?? vm.MONITOR_ONLY_MESSAGE) : null,
       nextShot: vm.nextShotLabel({ enabled: this.engine.config.screenshotsEnabled, status, paused: this.engine.shotsPaused, seconds: this.engine.nextShotInSec() }),
       lastInput: vm.lastInputLabel(this.lastIdleSec),
@@ -1704,12 +2482,17 @@ export class TrackerController {
         mode: this.mode,
         device: this.creds ? { hostname: this.creds.hostname, pairedAt: this.creds.pairedAt } : null,
         appVersion: this.opts.appVersion,
-        update: this.update ? { version: this.update.version, mandatory: !!this.update.mandatory, notes: this.update.notes ?? null } : null,
+        update: this.update ? { version: this.update.version, mandatory: !!this.update.mandatory, notes: this.update.notes ?? null, ...this.updView() } : null,
       }),
+      account: this.creds ? { name: this.creds.user.name, email: this.creds.user.email } : null,
+      handover:
+        this.handover && this.creds
+          ? { current: this.handover.current, next: this.handover.next, punchedIn: this.handover.punchedIn, monitorOnly: this.handover.monitorOnly, busy: this.handover.busy, error: this.handover.error }
+          : null,
       prefs: { launchAtStartup: this.prefs.launchAtStartup, showTrayWidget: this.prefs.showTrayWidget, breakReminders: this.prefs.breakReminders },
       device: this.creds ? { hostname: this.creds.hostname, pairedAt: this.creds.pairedAt } : null,
       update: this.update
-        ? { version: this.update.version, mandatory: !!this.update.mandatory, notes: this.update.notes ?? null, hasUrl: !!(this.update.url ?? this.update.downloadUrl) }
+        ? { version: this.update.version, mandatory: !!this.update.mandatory, notes: this.update.notes ?? null, hasUrl: !!(this.update.url ?? this.update.downloadUrl), ...this.updView() }
         : null,
       unpair: { ...this.unpairState },
       widget: { open: this.opts.shell.widgetVisible(), lastShot: this.lastShot ? `Last shot ${clock(this.lastShot.at)} · ${this.lastShot.taskKey}` : null },

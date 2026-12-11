@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import nodemailer, { type Transporter } from 'nodemailer';
 import { env } from '../../config/env';
+import { textToHtml } from './templates/text-to-html';
 
 export type MailAttachment = { filename: string; content: Buffer | string; contentType?: string };
 export type MailInput = {
@@ -25,13 +26,34 @@ export class MailService {
     auth: env.SMTP_USER ? { user: env.SMTP_USER, pass: env.SMTP_PASS } : undefined,
   });
 
+  private failureHooks: ((subject: string, to: string, error: Error) => void)[] = [];
+  /** Integrations page: hear about failed sends (recipient masked, never the body). */
+  onFailure(hook: (subject: string, to: string, error: Error) => void) {
+    this.failureHooks.push(hook);
+  }
+
   async send(m: MailInput): Promise<boolean> {
     try {
-      await this.transport.sendMail({ from: env.MAIL_FROM, ...m });
+      // Text-only mails get an HTML part too, so links are clickable instead of a raw URL.
+      await this.transport.sendMail({ from: env.MAIL_FROM, ...m, html: m.html ?? textToHtml(m.text) });
       return true;
     } catch (e) {
       this.log.error(`Mail to ${m.to} failed: ${(e as Error).message}`);
+      const to = (Array.isArray(m.to) ? m.to : [m.to]).map(maskEmail).join(', ');
+      for (const h of this.failureHooks) {
+        try {
+          h(m.subject, to, e as Error);
+        } catch {
+          /* never let logging break mail */
+        }
+      }
       return false;
     }
   }
+}
+
+/** a***@example.com */
+export function maskEmail(e: string): string {
+  const [u, d] = e.split('@');
+  return d ? `${(u ?? '').slice(0, 1)}***@${d}` : '***';
 }

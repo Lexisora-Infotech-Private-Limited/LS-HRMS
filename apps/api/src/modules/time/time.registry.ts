@@ -19,6 +19,12 @@ import { PolicyService } from './services/policy.service';
 import { RegularizationService } from './services/regularization.service';
 import { TimesheetService } from './services/timesheet.service';
 import { tenantsForCron } from '../../core/region/region-cache';
+import { DelegationService } from '../../core/org/delegation.service';
+import { ComplianceRegistry } from '../../core/registry/compliance.registry';
+import { IntegrationRegistry } from '../../core/integrations/integrations.service';
+import { AssistantService } from '../../core/assistant/assistant.service';
+import { registerTimeAssistantTools } from './time.assistant';
+import { WorkforceService } from './services/workforce.service';
 
 /**
  * Registries, event consumers, jobs and schedules of the time domain.
@@ -47,20 +53,62 @@ export class TimeRegistry implements OnModuleInit, OnApplicationBootstrap {
     private readonly regs: RegularizationService,
     private readonly idchecks: IdCheckService,
     private readonly bio: BiometricService,
+    private readonly delegation: DelegationService,
+    private readonly workforce: WorkforceService,
+    private readonly compliance: ComplianceRegistry,
+    private readonly integrations: IntegrationRegistry,
+    private readonly assistant: AssistantService,
   ) {}
 
   onModuleInit() {
+    // AI HR assistant: the asker's own attendance and the holidays that apply to them.
+    registerTimeAssistantTools(this.assistant, this.prisma);
+
+    // Integrations page: biometric devices (ZKTeco ADMS push), with how recently each called in.
+    this.integrations.register(async () => {
+      const devs = await this.prisma.biometricDevice.findMany({ where: { status: 'ACTIVE' }, select: { name: true, lastSeenAt: true } });
+      if (!devs.length) return { key: 'biometric', label: 'Biometric attendance devices', category: 'Time & devices', state: 'not_connected', detail: 'Add a ZKTeco (ADMS push) device to take punches from a fingerprint or face reader.', link: '/attendance?view=devices' };
+      const stale = devs.filter((d) => !d.lastSeenAt || Date.now() - d.lastSeenAt.getTime() > 86_400_000);
+      const last = devs.map((d) => d.lastSeenAt).filter((d): d is Date => !!d).sort((a, b) => b.getTime() - a.getTime())[0];
+      return {
+        key: 'biometric',
+        label: 'Biometric attendance devices',
+        category: 'Time & devices',
+        state: stale.length ? 'attention' : 'connected',
+        detail: stale.length ? `${stale.length} of ${devs.length} device${devs.length === 1 ? '' : 's'} not heard from in 24 hours: ${stale.slice(0, 3).map((d) => d.name).join(', ')}. Check power and network.` : `${devs.length} device${devs.length === 1 ? '' : 's'} sending punches.`,
+        link: '/attendance?view=devices',
+        lastActivityAt: last?.toISOString() ?? null,
+      };
+    });
+
+    // Out-of-office delegation: timesheet steps and attendance corrections follow the delegate.
+    this.delegation.register('timesheets', { reassign: (from, to) => this.approvals.delegateAway(from, to), release: (from, to) => this.approvals.delegationEnded(from, to) });
+    this.delegation.register('workforce', { reassign: (from, to) => this.workforce.delegateAway(from, to), release: (from, to) => this.workforce.delegationEnded(from, to) });
+    this.delegation.register('regularizations', { reassign: (from, to) => this.regs.delegateAway(from, to), release: (from, to) => this.regs.delegationEnded(from, to) });
+
+    // Overtime and shift swaps waiting on me; working-time picture in the Compliance centre.
+    this.approvalCounts.register(async (ctx) => {
+      const p = await this.workforce.overtimePending(ctx);
+      return p.count ? { key: 'overtime', label: 'Overtime', count: p.count, link: '/workforce?tab=team', oldestAt: p.oldestAt } : null;
+    });
+    this.approvalCounts.register(async (ctx) => {
+      const p = await this.workforce.swapsPending(ctx);
+      return p.count ? { key: 'shiftSwaps', label: 'Shift swaps', count: p.count, link: '/workforce?tab=swaps', oldestAt: p.oldestAt } : null;
+    });
+    this.compliance.register('time.workingTime', (ctx) => this.workforce.complianceItems(ctx));
+
     this.lookups.register('shifts', () => this.masters.shiftOptions());
     this.lookups.register('locations', () => this.masters.locationOptions());
 
     this.approvalCounts.register(async (ctx) => {
       if (!hasPerm(ctx, 'timesheet.approve.l1') && !hasPerm(ctx, 'timesheet.approve.l2')) return null;
       const c = await this.approvals.pendingCounts(ctx);
-      return { key: 'timesheets', label: 'Timesheets', count: c.l1 + c.l2, link: '/approvals' };
+      return { key: 'timesheets', label: 'Timesheets', count: c.l1 + c.l2, link: '/approvals', oldestAt: c.l1 + c.l2 ? await this.approvals.pendingOldest(ctx) : null };
     });
     this.approvalCounts.register(async (ctx) => {
       if (!hasPerm(ctx, 'attendance.regularize.approve') && !hasPerm(ctx, 'attendance.manage')) return null;
-      return { key: 'regularizations', label: 'Attendance corrections', count: await this.regs.pendingCount(ctx), link: '/approvals?tab=corrections' };
+      const count = await this.regs.pendingCount(ctx);
+      return { key: 'regularizations', label: 'Attendance corrections', count, link: '/approvals?tab=corrections', oldestAt: count ? await this.regs.pendingOldest(ctx) : null };
     });
 
     fileAccessCheckers.push((fileId) => this.idchecks.canOpenPhoto(fileId).catch(() => false));
@@ -129,9 +177,16 @@ export class TimeRegistry implements OnModuleInit, OnApplicationBootstrap {
     }
   }
 
-  /** Startup catch-up: finish days left "in progress" while the server was down (the night job missed them). */
+  /** Startup catch-up: finish days left "in progress" and materialise days of this month the night job missed. */
   onApplicationBootstrap() {
-    setTimeout(() => void this.forEachTenant(() => this.attendance.finalizeStale()), 15_000).unref?.();
+    setTimeout(
+      () =>
+        void this.forEachTenant(async () => {
+          await this.attendance.finalizeStale();
+          await this.attendance.backfillMissingDays();
+        }),
+      15_000,
+    ).unref?.();
   }
 
   /** Close sessions left open past shift end + policy.missedPunchAutoCloseHours (default 6 h), then finish stale days. */
@@ -161,19 +216,44 @@ export class TimeRegistry implements OnModuleInit, OnApplicationBootstrap {
     await this.forEachTenant(() => this.approvals.remindOverdue());
   }
 
+  /** 10:15 IST daily: remind approvers of waiting attendance corrections; escalate overdue ones (company SLA). */
+  @Cron('15 10 * * *', { timeZone: 'Asia/Kolkata' })
+  async correctionReminders() {
+    await this.forEachTenant(async () => {
+      const r = await this.regs.remindAndEscalate(await this.delegation.sla());
+      if (r.escalated) this.log.log(`Escalated ${r.escalated} attendance correction(s)`);
+    });
+  }
+
   /** Every 15 min: biometric devices silent for 30+ min during working hours → alert HR once. */
   @Cron('*/15 * * * *')
   async biometricHealth() {
     await this.forEachTenant(() => this.bio.offlineCheck());
   }
 
-  /** 00:30 IST: materialise yesterday's attendance days (absences, weekly offs) for everyone, and any older day still in progress. */
+  /**
+   * 00:30 IST: materialise yesterday's attendance days (absences, weekly offs) for everyone, any day
+   * of this month still missing (a night this job didn't run), and any older day still in progress.
+   */
   @Cron('30 0 * * *', { timeZone: 'Asia/Kolkata' })
   async closeYesterday() {
     const y = addDays(istKeyOf(new Date()), -1);
     await this.forEachTenant(async () => {
       await this.attendance.recomputeRange(null, y, y);
+      await this.attendance.backfillMissingDays();
       await this.attendance.finalizeStale();
+      // Overtime from the finished day (only when the company turned overtime on).
+      const ot = await this.workforce.detectOvertime(y);
+      if (ot) this.log.log(`${ot} overtime entr${ot === 1 ? 'y' : 'ies'} found for ${y}`);
     });
+  }
+
+  /**
+   * 09:00 IST: attendance corrections still pending after their date remind the approver; from 3 days
+   * past the date HR (attendance.manage) is told too. Never approves or rejects anything.
+   */
+  @Cron('0 9 * * *', { timeZone: 'Asia/Kolkata' })
+  async overdueCorrections() {
+    await this.forEachTenant(() => this.regs.remindOverdue());
   }
 }

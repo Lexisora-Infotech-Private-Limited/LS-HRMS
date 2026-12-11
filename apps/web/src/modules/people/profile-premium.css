@@ -17,10 +17,10 @@
   position: relative; overflow: hidden; isolation: isolate; border-radius: 22px; color: #eef3fb;
   display: flex; align-items: flex-end; justify-content: space-between; gap: 20px 28px; flex-wrap: wrap; padding: 28px 30px;
   background:
-    radial-gradient(55% 100% at 100% 0, rgba(59, 130, 246, .32), transparent 60%),
+    radial-gradient(55% 100% at 100% 0, color-mix(in srgb, var(--color-accent-500) 42%, transparent), transparent 60%),
     radial-gradient(45% 90% at 0 100%, rgba(45, 212, 191, .16), transparent 60%),
-    linear-gradient(135deg, #0b1d44, var(--rc-navy, #0a1b3d) 60%, #071432);
-  box-shadow: 0 24px 50px -28px rgba(7, 20, 50, .7);
+    linear-gradient(135deg, var(--brand-ink), var(--brand-ink-2) 60%, var(--brand-ink-3));
+  box-shadow: 0 24px 50px -28px color-mix(in srgb, var(--brand-ink-3) 70%, transparent);
 }
 .ep-hero-art { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1; color: rgba(255, 255, 255, .07); pointer-events: none; }
 .ep-hero-id { display: flex; align-items: center; gap: 22px; min-width: 0; flex: 1 1 420px; }
@@ -31,7 +31,7 @@
   box-shadow: 0 16px 34px -14px rgba(0, 0, 0, .7);
 }
 .ep-photo > span {
-  width: 100%; height: 100%; border-radius: 50%; overflow: hidden; display: grid; place-items: center; border: 3px solid #0b1d44;
+  width: 100%; height: 100%; border-radius: 50%; overflow: hidden; display: grid; place-items: center; border: 3px solid var(--brand-ink);
   font-family: var(--font-heading); font-size: 36px; font-weight: 700; letter-spacing: .02em;
   color: hsl(var(--h) 60% 26%); background: linear-gradient(180deg, #fff, hsl(var(--h) 80% 93%));
 }
@@ -39,7 +39,7 @@
 /* Live presence: the ring takes the person's status colour. */
 .ep-photo.has-presence { background: var(--presence); transition: background .2s ease; }
 .ep-hero .pp-presence { color: rgba(226, 234, 246, .82); font-size: 14px; letter-spacing: 0; }
-.ep-photo-dot { position: absolute; right: 6px; bottom: 6px; width: 18px; height: 18px; border-radius: 50%; border: 3px solid #0b1d44; background: #94a3b8; }
+.ep-photo-dot { position: absolute; right: 6px; bottom: 6px; width: 18px; height: 18px; border-radius: 50%; border: 3px solid var(--brand-ink); background: #94a3b8; }
 .ep-photo-dot.k-active { background: #22c55e; }
 .ep-photo-dot.k-intern { background: #8b5cf6; }
 .ep-photo-dot.k-notice { background: #f59e0b; }
@@ -49,7 +49,7 @@
 .ep-hero-text { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
 .ep-code {
   align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px;
-  font-size: 12px; font-weight: 700; letter-spacing: .06em; color: #bfd6ff; background: rgba(147, 197, 253, .12); border: 1px solid rgba(147, 197, 253, .25);
+  font-size: 12px; font-weight: 700; letter-spacing: .06em; color: color-mix(in srgb, var(--color-accent-300) 60%, #fff); background: color-mix(in srgb, var(--color-accent-300) 12%, transparent); border: 1px solid color-mix(in srgb, var(--color-accent-300) 25%, transparent);
 }
 .ep-hero h2 { margin: 0; font-size: clamp(28px, 3vw, 38px); line-height: 1.08; letter-spacing: -.02em; color: #fff; }
 .ep-hero-meta { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13.5px; color: rgba(226, 234, 246, .82); }

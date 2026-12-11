@@ -39,6 +39,12 @@
 
   --color-btn-primary: #0047ab;
 
+  /* Punch in / out buttons (topbar pill + dashboard round button): green in the built-in theme,
+     the brand's primary colour when a theme is published (lib/branding.ts). Same colour both ways. */
+  --punch-1: #34d399;
+  --punch-2: #059669;
+  --punch-3: #04694a;
+
   --color-sidebar-bg: #061533;
   --color-sidebar-border: color-mix(in srgb, #ffffff 8%, transparent);
   --color-sidebar-text: #e9eefb;
@@ -51,6 +57,15 @@
   --color-sidebar-rail: #6fa3ff;
   --color-sidebar-rail-strong: #2f74ff;
   --color-sidebar-group: #6fa3ff;
+
+  /* Brand ink: the deep colour of heroes, active chips, table heads and strong text. Derived from the
+     tenant's secondary (sidebar) colour, so a published palette recolours every page; branding.ts sets
+     --brand-ink-base to a darkened secondary when the secondary is too light for white text. */
+  --brand-ink-base: var(--color-sidebar-bg);
+  --brand-ink: color-mix(in srgb, var(--brand-ink-base) 82%, var(--color-accent));
+  --brand-ink-2: var(--brand-ink-base);
+  --brand-ink-3: color-mix(in srgb, var(--brand-ink-base) 80%, #000);
+  --brand-ink-hi: color-mix(in srgb, var(--brand-ink-base) 70%, var(--color-accent));
 
   --font-heading: 'Cormorant Garamond', Georgia, serif;
   --font-heading-weight: 600;
@@ -74,6 +89,10 @@
 
 *, *::before, *::after { box-sizing: border-box; }
 html, body { margin: 0; }
+/* Reserve the vertical scrollbar gutter on the document scroll root so the layout
+   does not jump sideways ("shake") when a page's scrollbar appears/disappears —
+   e.g. when async lists finish loading and the content crosses the viewport height. */
+html { scrollbar-gutter: stable; }
 body {
   background: var(--color-bg);
   color: var(--color-text);
@@ -243,7 +262,8 @@ textarea.input { min-height: 90px; resize: vertical; }
 
 /* — dialog — */
 .dialog-backdrop {
-  position: fixed; inset: 0; display: grid; place-items: center; z-index: 50;
+  /* Above the side drawers (60): a Modal is portaled to <body>, also when opened from a drawer. */
+  position: fixed; inset: 0; display: grid; place-items: center; z-index: 61;
   padding: var(--space-4);
   background: color-mix(in srgb, #0b1530 45%, transparent); backdrop-filter: blur(3px);
 }
@@ -254,7 +274,7 @@ textarea.input { min-height: 90px; resize: vertical; }
   display: flex; flex-direction: column; gap: var(--space-3);
   padding: 0 26px; border-radius: 22px; scrollbar-width: thin;
   background: var(--color-bg); border: 0;
-  box-shadow: 0 40px 90px -20px rgba(7, 20, 50, .55), 0 0 0 1px rgba(10, 27, 61, .08);
+  box-shadow: 0 40px 90px -20px color-mix(in srgb, var(--brand-ink-3) 55%, transparent), 0 0 0 1px color-mix(in srgb, var(--brand-ink) 8%, transparent);
   animation: dialog-in .18s ease-out;
 }
 @keyframes dialog-in { from { opacity: 0; transform: translateY(10px) scale(.985); } to { opacity: 1; transform: none; } }
@@ -266,9 +286,9 @@ textarea.input { min-height: 90px; resize: vertical; }
   position: sticky; top: 0; z-index: 2; margin: 0 -26px; padding: 18px 26px 16px; border-radius: 22px 22px 0 0;
   color: #fff;
   background:
-    radial-gradient(70% 140% at 100% 0, rgba(59, 130, 246, .35), transparent 60%),
+    radial-gradient(70% 140% at 100% 0, color-mix(in srgb, var(--color-accent-500) 46%, transparent), transparent 60%),
     radial-gradient(50% 120% at 0 100%, rgba(45, 212, 191, .18), transparent 60%),
-    linear-gradient(135deg, #0b1d44, var(--color-sidebar-bg, #0a1b3d) 65%, #071432);
+    linear-gradient(135deg, var(--brand-ink), var(--brand-ink-2) 65%, var(--brand-ink-3));
 }
 .dialog-head + * { margin-top: 8px; }
 .dialog-title { font-family: var(--font-heading); font-weight: var(--font-heading-weight); font-size: 23px; line-height: 1.15; display: flex; align-items: center; gap: 12px; min-width: 0; overflow-wrap: anywhere; }

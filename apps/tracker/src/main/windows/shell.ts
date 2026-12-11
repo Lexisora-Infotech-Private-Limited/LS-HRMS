@@ -13,6 +13,12 @@ export interface ShellHost {
   openMain(): void;
   hideToTray(): void;
   onSystemShutdown(): void;
+  /**
+   * Windows asks whether it may shut down / restart / sign out. A message = hold it (still punched in and
+   * working): Windows shows "Lexisora Tracker is preventing shutdown" with this text while the tracker asks
+   * "punch out or take a break?". null = let it go.
+   */
+  onQuerySessionEnd(reasons: string[]): string | null;
   readonly widgetPosition: { x: number; y: number } | null;
   setWidgetPosition(pos: { x: number; y: number }): void;
 }
@@ -109,6 +115,16 @@ export class DesktopShell implements UiShell {
     win.on('focus', () => win.flashFrame(false));
     win.on('closed', () => {
       if (this.main === win) this.main = null;
+    });
+    // Windows is about to shut down / restart / sign out while still punched in and working: hold it
+    // so the person can punch out or take a break first (forgotten punch-outs). The window title is what
+    // Windows' "preventing shutdown" screen shows; "Shut down anyway" there still wins (session-end).
+    win.on('query-session-end', (e) => {
+      if (this.quitting) return;
+      const why = this.host?.onQuerySessionEnd([...(e.reasons ?? [])]) ?? null;
+      if (!why) return;
+      e.preventDefault();
+      win.setTitle(why);
     });
     // Windows log-off / restart / shutdown.
     win.on('session-end', () => {
@@ -247,6 +263,10 @@ export class DesktopShell implements UiShell {
     if (this.alive(this.main)) this.main.hide();
   }
 
+  mainVisible() {
+    return this.alive(this.main) && this.main.isVisible() && !this.main.isMinimized();
+  }
+
   minimizeMain() {
     if (this.alive(this.main)) this.main.minimize();
   }
@@ -264,6 +284,11 @@ export class DesktopShell implements UiShell {
     if (!win.isVisible()) win.showInactive();
     win.moveTop();
     if (!win.isFocused()) win.flashFrame(true);
+  }
+
+  /** Back to the normal window title once the shutdown question is answered. */
+  resetTitle() {
+    if (this.alive(this.main)) this.main.setTitle('Lexisora Tracker');
   }
 
   mainFocused() {

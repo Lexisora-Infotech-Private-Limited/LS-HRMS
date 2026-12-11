@@ -14,7 +14,7 @@
 .cv-clock { display: inline-flex; align-items: baseline; gap: 10px; padding: 6px 14px; border-radius: 12px; background: rgba(0, 0, 0, .25); border: 1px solid rgba(255, 255, 255, .12); }
 .cv-clock b { font-family: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace; font-size: 22px; letter-spacing: .06em; color: #fff; }
 .cv-clock small { font-size: 12px; color: rgba(226, 234, 246, .7); }
-.cv-hero-loc { display: inline-flex; align-items: center; gap: 6px; padding: 4px 11px; border-radius: 999px; font-size: 12px; font-weight: 600; color: #bfd6ff; background: rgba(147, 197, 253, .12); border: 1px solid rgba(147, 197, 253, .25); }
+.cv-hero-loc { display: inline-flex; align-items: center; gap: 6px; padding: 4px 11px; border-radius: 999px; font-size: 12px; font-weight: 600; color: color-mix(in srgb, var(--color-accent-300) 60%, #fff); background: color-mix(in srgb, var(--color-accent-300) 12%, transparent); border: 1px solid color-mix(in srgb, var(--color-accent-300) 25%, transparent); }
 
 /* ── Tabs + toolbar ───────────────────────────────────────────────────────── */
 .cv-tabs { display: flex; }
@@ -25,7 +25,7 @@
   color: var(--color-neutral-700); background: #fff; border: 1px solid #dde7f7; transition: all .15s ease;
 }
 .cv-loc:hover { color: var(--color-accent-700); border-color: var(--color-accent-200); }
-.cv-loc.on { color: #fff; border-color: transparent; background: linear-gradient(135deg, #12295c, var(--rc-navy, #0a1b3d)); box-shadow: 0 6px 14px -6px rgba(10, 27, 61, .7); }
+.cv-loc.on { color: #fff; border-color: transparent; background: linear-gradient(135deg, var(--brand-ink-hi), var(--brand-ink-2)); box-shadow: 0 6px 14px -6px color-mix(in srgb, var(--brand-ink) 70%, transparent); }
 .cv-loc:focus-visible, .cv-layout-btn:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 .cv-layout { display: inline-flex; gap: 3px; padding: 4px; border-radius: 12px; background: #fff; border: 1px solid #dde7f7; }
 .cv-layout-btn { font: inherit; font-size: 12.5px; font-weight: 600; display: inline-flex; align-items: center; gap: 7px; padding: 6px 10px; border: 0; border-radius: 9px; cursor: pointer; color: var(--color-neutral-600); background: transparent; }
@@ -37,7 +37,7 @@
 .cv-gl i { background: currentColor; border-radius: 1px; opacity: .85; }
 
 /* Notes */
-.cv-note, .cv-log-head { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-radius: 14px; font-size: 13px; color: #1e3a8a; background: linear-gradient(135deg, #eef4ff, #fff); border: 1px solid #d3e0f7; }
+.cv-note, .cv-log-head { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-radius: 14px; font-size: 13px; color: var(--color-accent-800); background: linear-gradient(135deg, var(--color-accent-100), #fff); border: 1px solid #d3e0f7; }
 .cv-note code { padding: 1px 6px; border-radius: 6px; font-size: 12px; background: #fff; border: 1px solid #d3e0f7; }
 .cv-note-ic { flex: none; width: 32px; height: 32px; border-radius: 10px; display: grid; place-items: center; color: #fff; background: linear-gradient(135deg, var(--color-accent-500), var(--color-accent-800)); }
 .cv-note-bad { color: #b42318; background: linear-gradient(135deg, #fff1f0, #fff); border-color: #fbcdc9; }
@@ -62,7 +62,7 @@
 .cv-media::after { content: ''; position: absolute; inset: 0; pointer-events: none; border-radius: inherit; box-shadow: inset 0 0 60px rgba(0, 0, 0, .65); }
 /* Scanlines + slow sweep, like an NVR monitor. */
 .cv-scan { position: absolute; inset: 0; pointer-events: none; background: repeating-linear-gradient(0deg, rgba(255, 255, 255, .025) 0 1px, transparent 1px 3px); }
-.cv-scan::after { content: ''; position: absolute; left: 0; right: 0; height: 30%; background: linear-gradient(180deg, transparent, rgba(147, 197, 253, .06), transparent); animation: cv-sweep 5s linear infinite; }
+.cv-scan::after { content: ''; position: absolute; left: 0; right: 0; height: 30%; background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--color-accent-300) 6%, transparent), transparent); animation: cv-sweep 5s linear infinite; }
 .cv-tile.s-off .cv-scan::after, .cv-tile.s-disabled .cv-scan::after { display: none; }
 .cv-tile.s-off .cv-media { background: radial-gradient(120% 90% at 50% 40%, #2a1420, #0a0710 75%); }
 .cv-tile.s-disabled .cv-media { filter: grayscale(1); opacity: .8; }
@@ -113,7 +113,7 @@
 .cv-cam-cell, .cv-viewer, .cv-loc-cell, .cv-seen { display: inline-flex; align-items: center; gap: 9px; }
 .cv-loc-cell, .cv-seen { gap: 6px; color: var(--color-neutral-700); }
 .cv-loc-cell .icon, .cv-seen .icon { color: var(--color-neutral-400); }
-.cv-cam-ic { --sc: var(--cv-live); flex: none; width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; color: #fff; background: linear-gradient(135deg, #1e3a8a, #0b1d44); position: relative; }
+.cv-cam-ic { --sc: var(--cv-live); flex: none; width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; color: #fff; background: linear-gradient(135deg, var(--color-accent-800), var(--brand-ink)); position: relative; }
 .cv-cam-ic::after { content: ''; position: absolute; right: -2px; top: -2px; width: 10px; height: 10px; border-radius: 50%; background: var(--sc); border: 2px solid #fff; }
 .cv-cam-ic.s-off { --sc: var(--cv-off); }
 .cv-cam-ic.s-disabled { --sc: var(--cv-dis); }
@@ -123,7 +123,7 @@
 .cv-badge.light.s-live { color: #15803d; background: #dcfce7; border-color: #bbf0cc; }
 .cv-badge.light.s-live i { background: #16a34a; }
 .cv-badge.light.s-off { color: #b42318; background: #fee4e2; border-color: #fbcdc9; }
-.cv-sort { display: inline-block; min-width: 28px; padding: 2px 8px; border-radius: 8px; text-align: center; font-size: 12.5px; font-weight: 700; color: #1e3a8a; background: #eef4ff; }
+.cv-sort { display: inline-block; min-width: 28px; padding: 2px 8px; border-radius: 8px; text-align: center; font-size: 12.5px; font-weight: 700; color: var(--color-accent-800); background: var(--color-accent-100); }
 
 .cv-switch { position: relative; width: 40px; height: 22px; border-radius: 999px; border: 0; cursor: pointer; background: #cbd5e1; transition: background-color .2s ease; padding: 0; }
 .cv-switch i { position: absolute; left: 3px; top: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .3); transition: transform .2s ease; }

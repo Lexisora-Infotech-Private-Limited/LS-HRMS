@@ -252,8 +252,8 @@ describe('board access', () => {
   it('managers/admin (tasks.viewAllBoards) see every board', () => {
     expect(boardAccess({ ...none, viewAll: true })).toEqual({ canView: true, canManage: true, canAllocate: true });
   });
-  it('project lead views and manages every board of their project but cannot allocate', () => {
-    expect(boardAccess({ ...none, isProjectLead: true })).toEqual({ canView: true, canManage: true, canAllocate: false });
+  it('project lead views, manages and allocates on every board of their project', () => {
+    expect(boardAccess({ ...none, isProjectLead: true })).toEqual({ canView: true, canManage: true, canAllocate: true });
   });
   it('members move their own or unassigned cards; managers move anything', () => {
     const member = { canManage: false, canView: true, me: 'priya' };
@@ -359,6 +359,12 @@ describe('canCancelTask (M17: the Cancel button shows only when the click works)
   it('the reporter may cancel their own card only while it is Open', () => {
     expect(canCancelTask({ ...base, reporterEmployeeId: 'rahul', status: 'OPEN' })).toBe(true);
     expect(canCancelTask({ ...base, reporterEmployeeId: 'rahul', status: 'ALLOTTED' })).toBe(false);
+  });
+  it('a self-added card stays cancellable by its reporter until work starts', () => {
+    const mine = { ...base, reporterEmployeeId: 'rahul', assigneeEmployeeId: 'rahul' };
+    expect(canCancelTask({ ...mine, status: 'ALLOTTED' })).toBe(true);
+    expect(canCancelTask({ ...mine, status: 'WIP' })).toBe(false);
+    expect(canCancelTask({ ...base, reporterEmployeeId: 'rahul', assigneeEmployeeId: 'arjun', status: 'ALLOTTED' })).toBe(false);
   });
   it('standing tasks and cancelled cards have nothing to cancel, even for the lead', () => {
     expect(canCancelTask({ ...base, canManage: true, isStanding: true })).toBe(false);

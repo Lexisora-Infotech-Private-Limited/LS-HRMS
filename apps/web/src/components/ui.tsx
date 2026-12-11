@@ -1,4 +1,5 @@
 import { useEffect, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { PRESENCE_LABELS, regionText, type PresenceStatus } from '@lexisora/shared';
 import { fileUrl } from '@/lib/api';
 import { usePresence } from '@/lib/presence';
@@ -195,6 +196,9 @@ export function ErrorBlock({ error, retry }: { error: unknown; retry?: () => voi
   );
 }
 
+/** How many dialogs are open: the page behind stays locked until the last one closes. */
+let openDialogCount = 0;
+
 /**
  * Every popup (dialogs and side drawers) closes only from its own ×/Cancel/Close buttons or the
  * Escape key, never from a click on the dimmed area outside it, so a stray click can't throw
@@ -206,7 +210,22 @@ export function Modal({ title, onClose, children, actions, wide, className }: { 
     window.addEventListener('keydown', k);
     return () => window.removeEventListener('keydown', k);
   }, [onClose]);
-  return (
+  // Lock the page behind the dialog: only one scrollbar, and the background never scrolls. The
+  // reserved scrollbar-gutter (design-system.css) means locking does not shift the layout.
+  useEffect(() => {
+    openDialogCount += 1;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      openDialogCount -= 1;
+      if (openDialogCount <= 0) {
+        openDialogCount = 0;
+        document.body.style.overflow = '';
+      }
+    };
+  }, []);
+  // Rendered on <body>: a page card with a transform/filter would otherwise trap the "fixed" backdrop
+  // inside that card, so the popup sat at the card's top (under the header) instead of the screen centre.
+  return createPortal(
     <div className="dialog-backdrop">
       <div className={`dialog${wide ? ' dialog-wide' : ''}${className ? ` ${className}` : ''}`} role="dialog" aria-modal onMouseDown={(e) => e.stopPropagation()}>
         <div className="dialog-head">
@@ -216,7 +235,8 @@ export function Modal({ title, onClose, children, actions, wide, className }: { 
         {children}
         {actions && <div className="dialog-actions">{actions}</div>}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
