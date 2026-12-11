@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import type { IdleSpanReason, IdleSpanResult } from '@lexisora/shared';
+import type { IdleReasonNode, IdleSpanReason, IdleSpanResult } from '@lexisora/shared';
+import { IdleReasonPicker, useIdleReasons } from './IdleReasonPicker';
 import { Modal } from '@/components/ui';
 import { HttpError, post } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -179,21 +180,15 @@ export function IdleWatcher() {
   return <IdleReasonDialog key={pending.clientId} emp={emp} pending={pending} systemWide={systemWide} />;
 }
 
-const CHOICES: { reason: Exclude<IdleSpanReason, 'OTHER'>; label: string }[] = [
-  { reason: 'BREAK', label: 'Break' },
-  { reason: 'MEETING', label: 'Meeting' },
-];
-
 /**
  * Opens as soon as the idle span starts ("You've been idle for 3m", counting up) and turns into
- * "You were idle for 3m" once you are back. Break / Meeting save at once; Others asks for the
- * reason first. No dismiss.
+ * "You were idle for 3m" once you are back. The buttons are the admin's idle reasons (same as the
+ * desktop tracker): Meeting › Client / Internal, Break › Tea / Lunch, Others (reason). No dismiss.
  */
 function IdleReasonDialog({ emp, pending, systemWide }: { emp: string; pending: PendingIdle; systemWide: boolean }) {
   const qc = useQueryClient();
   const { toast, toastError } = useToast();
-  const [other, setOther] = useState(false);
-  const [note, setNote] = useState('');
+  const reasons = useIdleReasons();
   const [busy, setBusy] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const away = pending.back === null;
@@ -205,10 +200,11 @@ function IdleReasonDialog({ emp, pending, systemWide }: { emp: string; pending: 
   const from = timeOf(new Date(pending.since).toISOString());
   const to = away ? null : timeOf(new Date(pending.back!).toISOString());
   const minutes = Math.max(1, Math.round(((pending.back ?? now) - pending.since) / 60_000));
-  const noteOk = note.trim().length >= 3;
 
-  const save = async (reason: IdleSpanReason) => {
-    if (busy || (reason === 'OTHER' && !noteOk)) return;
+  /** Admin's option → how the web span counts: active time (MEETING), break, or idle (OTHER, deducted). */
+  const save = async (option: IdleReasonNode, note: string) => {
+    const reason: IdleSpanReason = option.kind === 'BREAK' ? 'BREAK' : option.kind === 'IDLE' ? 'OTHER' : 'MEETING';
+    if (busy) return;
     // The click's own mousedown has already marked you back; fall back to now just in case.
     const back = current?.back ?? Date.now();
     setBusy(true);
@@ -218,7 +214,7 @@ function IdleReasonDialog({ emp, pending, systemWide }: { emp: string; pending: 
         startedAt: new Date(pending.since).toISOString(),
         endedAt: new Date(back).toISOString(),
         reason,
-        ...(reason === 'OTHER' ? { note: note.trim() } : {}),
+        note: note.slice(0, 200),
       });
       // Refresh the timeline first so the saved span replaces the live one without a flicker.
       await qc.invalidateQueries({ queryKey: ['time', 'timeline'] }).catch(() => undefined);
@@ -240,36 +236,7 @@ function IdleReasonDialog({ emp, pending, systemWide }: { emp: string; pending: 
       <div className="dialog-body">
         {away ? `No activity since ${from}.` : `No activity from ${from} to ${to}.`} What were you doing? It shows on your attendance timeline with this reason.
       </div>
-      {other ? (
-        <div className="stack" style={{ gap: 10 }}>
-          <div className="field">
-            <label htmlFor="idle-note">Reason</label>
-            <input
-              id="idle-note"
-              className="input"
-              maxLength={200}
-              autoFocus
-              value={note}
-              placeholder="e.g. Power cut at home"
-              onChange={(e) => setNote(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && void save('OTHER')}
-            />
-          </div>
-          <div className="dialog-actions" style={{ marginTop: 0 }}>
-            <button className="btn btn-secondary" disabled={busy} onClick={() => setOther(false)}>Back</button>
-            <button className="btn btn-primary" disabled={busy || !noteOk} onClick={() => void save('OTHER')}>Save</button>
-          </div>
-        </div>
-      ) : (
-        <div className="time-idle-choices">
-          {CHOICES.map((c) => (
-            <button key={c.reason} className="btn btn-secondary" disabled={busy} onClick={() => void save(c.reason)}>
-              {c.label}
-            </button>
-          ))}
-          <button className="btn btn-secondary" disabled={busy} onClick={() => setOther(true)}>Others</button>
-        </div>
-      )}
+      <IdleReasonPicker reasons={reasons} busy={busy} onPick={(o, note) => void save(o, note)} />
       {!systemWide && (
         <div className="faint" style={{ fontSize: 12 }}>
           Only activity in HRMS tabs is seen here, so work in other apps can show as idle.

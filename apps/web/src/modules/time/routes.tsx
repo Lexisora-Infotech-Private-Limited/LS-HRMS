@@ -11,6 +11,7 @@ const LocationsPage = lazy(() => import('./pages/MastersPages').then((m) => ({ d
 const IdCompliancePage = lazy(() => import('./pages/IdCompliancePage'));
 const WorkforcePage = lazy(() => import('./pages/WorkforcePage'));
 const PolicyPage = lazy(() => import('./pages/MastersPages').then((m) => ({ default: m.PolicyPage })));
+const IdleReasonsPage = lazy(() => import('./pages/IdleReasonsPage'));
 
 const s = (el: ReactNode) => <Suspense fallback={<Loading />}>{el}</Suspense>;
 
@@ -26,4 +27,5 @@ export const routes: RouteObject[] = [
   { path: 'locations', element: guard('locations.manage', s(<LocationsPage />)) },
   { path: 'shifts', element: guard('shifts.manage', s(<ShiftsPage />)) },
   { path: 'attendance-policy', element: guard('settings.attendance', s(<PolicyPage />)) },
+  { path: 'idle-reasons', element: guard('settings.attendance', s(<IdleReasonsPage />)) },
 ];

@@ -1,6 +1,6 @@
-import type { TrackerPolicyResponse, TrackerTask, TrackerToday } from '@lexisora/shared';
+import { DEFAULT_IDLE_REASONS, idleReasonResolution, type IdleReasonNode, type TrackerPolicyResponse, type TrackerTask, type TrackerToday } from '@lexisora/shared';
 import { clock, hm, istMinuteOfDay, parseHHMM, relativeInput, shortDate } from '@tracker-shared/format';
-import type { EngineStatus, IdleCauseView, IdleDialogView, Prefs, SettingsRow, ShiftDoneView, ShutdownAskView, StartPromptView, TaskRow, Tone, TrackingMode } from '@tracker-shared/ipc';
+import type { EngineStatus, IdleCauseView, IdleDialogView, IdleReasonView, Prefs, SettingsRow, ShiftDoneView, ShutdownAskView, StartPromptView, TaskRow, Tone, TrackingMode } from '@tracker-shared/ipc';
 
 /**
  * Pure copy + view-model helpers (wireframe docs/wireframes/desktop-tracker.html and
@@ -134,6 +134,7 @@ export function idleDialog(
   until: number | null,
   thresholdMin: number,
   claimsAllowed: boolean,
+  reasons: IdleReasonNode[] | null | undefined = DEFAULT_IDLE_REASONS,
 ): IdleDialogView {
   const from = clock(since);
   const to = until !== null ? clock(until) : null;
@@ -153,7 +154,28 @@ export function idleDialog(
     title = `You've been idle for ${plural(Math.max(1, thresholdMin), 'minute')}`;
     body = `No keyboard or mouse input since ${from}. ${paused}`;
   }
-  return { cause, title, body, since: from, until: to, claimsAllowed };
+  return { cause, title, body, since: from, until: to, claimsAllowed, reasons: idleReasonViews(reasons?.length ? reasons : DEFAULT_IDLE_REASONS, claimsAllowed) };
+}
+
+/**
+ * The popup's buttons from the policy (Admin › Idle reasons). With idle claims turned off, options that
+ * count as active time are left out and "Mark as idle & resume" (deducted) is offered instead.
+ */
+export function idleReasonViews(nodes: IdleReasonNode[], claimsAllowed: boolean): IdleReasonView[] {
+  const leaf = (n: IdleReasonNode): IdleReasonView | null =>
+    !claimsAllowed && n.kind === 'WORK' ? null : { id: n.id, label: n.label, resolution: idleReasonResolution(n.kind), note: n.note, pickCoworker: n.pickCoworker };
+  const out: IdleReasonView[] = [];
+  for (const n of nodes) {
+    if (n.kind === 'GROUP') {
+      const children = (n.children ?? []).map(leaf).filter((x): x is IdleReasonView => !!x);
+      if (children.length) out.push({ id: n.id, label: n.label, note: 'NONE', pickCoworker: false, children });
+    } else {
+      const v = leaf(n);
+      if (v) out.push(v);
+    }
+  }
+  if (!claimsAllowed) out.push({ id: 'mark-idle', label: 'Mark as idle & resume', resolution: 'IDLE', note: 'NONE', pickCoworker: false });
+  return out;
 }
 
 /**

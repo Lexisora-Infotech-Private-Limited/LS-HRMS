@@ -124,6 +124,7 @@ export const NAV: NavGroup[] = [
     items: [
       { id: 'roles', label: 'Roles & access', path: '/roles', permission: 'roles.manage' },
       { id: 'settings', label: 'Attendance policy', path: '/attendance-policy', permission: 'settings.attendance' },
+      { id: 'idlereasons', label: 'Idle reasons', path: '/idle-reasons', permission: 'settings.attendance' },
       { id: 'region', label: 'Region & compliance', path: '/region', permission: 'region.manage' },
       { id: 'integrations', label: 'Integrations', path: '/integrations', permission: 'integrations.manage' },
       { id: 'audit', label: 'Audit log', path: '/audit', permission: 'audit.view' },

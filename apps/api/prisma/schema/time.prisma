@@ -714,3 +714,24 @@ model WorkingTimeOptOut {
 
   @@index([tenantId, employeeId])
 }
+
+/// Idle popup buttons (Admin › Idle reasons). Top level: a GROUP (opens its options) or an option itself.
+/// kind: GROUP | WORK (active time) | BREAK (not active) | IDLE (cut from worked time). Empty roleIds = every role.
+model IdleReason {
+  id           String   @id @default(cuid())
+  tenantId     String
+  parentId     String?
+  label        String
+  kind         String
+  /// NONE | OPTIONAL | REQUIRED
+  note         String   @default("NONE")
+  pickCoworker Boolean  @default(false)
+  roleIds      String[] @default([])
+  sortOrder    Int      @default(0)
+  active       Boolean  @default(true)
+  isSystem     Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([tenantId, parentId])
+}

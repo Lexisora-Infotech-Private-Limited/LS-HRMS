@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { TRACKER_IDLE_PROMPT_EVENT, TRACKER_SOCKET_EVENTS, trackerIdleAnswerSchema } from '@lexisora/shared';
+import { DEFAULT_IDLE_REASONS, idleReasonNote, idleReasonResolution, idleReasonTree, TRACKER_IDLE_PROMPT_EVENT, TRACKER_SOCKET_EVENTS, trackerIdleAnswerSchema, type IdleReasonRow } from '@lexisora/shared';
 import { runAsTenant } from '../../core/context/request-context';
 import { IdlePromptService } from './idle-prompt.service';
 import { pickClaimReviewer } from './tracker.rules';
@@ -90,5 +90,40 @@ describe('IdlePromptService — the tracker idle dialog mirrored on the web', ()
     expect(trackerIdleAnswerSchema.safeParse({ since, resolution: 'WORKING', claimType: 'IDLE' }).success).toBe(false);
     expect(trackerIdleAnswerSchema.safeParse({ since, resolution: 'WORKING', claimType: 'IDLE', note: 'Power cut' }).success).toBe(true);
     expect(trackerIdleAnswerSchema.safeParse({ since, resolution: 'WORKING' }).success).toBe(true);
+  });
+});
+
+describe('idleReasonTree — the idle popup from Admin › Idle reasons', () => {
+  const r = (o: Partial<IdleReasonRow> & Pick<IdleReasonRow, 'id' | 'label' | 'kind'>): IdleReasonRow => ({ parentId: null, note: 'NONE', pickCoworker: false, roleIds: [], sortOrder: 0, active: true, isSystem: false, ...o });
+  const rows: IdleReasonRow[] = [
+    r({ id: 'm', label: 'Meeting', kind: 'GROUP', sortOrder: 10 }),
+    r({ id: 'cm', label: 'Client meeting', kind: 'WORK', parentId: 'm', sortOrder: 10 }),
+    r({ id: 'im', label: 'Internal meeting', kind: 'WORK', parentId: 'm', sortOrder: 20, pickCoworker: true }),
+    r({ id: 'b', label: 'Break', kind: 'GROUP', sortOrder: 20 }),
+    r({ id: 'tb', label: 'Tea break', kind: 'BREAK', parentId: 'b' }),
+    r({ id: 'a', label: 'Activity', kind: 'GROUP', sortOrder: 25 }),
+    r({ id: 'ff', label: 'Fun Friday', kind: 'WORK', parentId: 'a', roleIds: ['role-dev'] }),
+    r({ id: 'o', label: 'Others', kind: 'WORK', note: 'REQUIRED', sortOrder: 30 }),
+    r({ id: 'x', label: 'Hidden', kind: 'WORK', active: false, sortOrder: 40 }),
+  ];
+
+  it('a new section shows only for the roles it is given; empty groups and hidden buttons are left out', () => {
+    expect(idleReasonTree(rows, 'role-dev').map((n) => n.label)).toEqual(['Meeting', 'Break', 'Activity', 'Others']);
+    expect(idleReasonTree(rows, 'role-dev')[2]!.children!.map((c) => c.label)).toEqual(['Fun Friday']);
+    expect(idleReasonTree(rows, 'role-hr').map((n) => n.label)).toEqual(['Meeting', 'Break', 'Others']);
+    expect(idleReasonTree(rows, null)[0]!.children!.map((c) => c.label)).toEqual(['Client meeting', 'Internal meeting']);
+  });
+
+  it('the saved note and how it counts', () => {
+    expect(idleReasonNote({ label: 'Internal meeting' }, { coworker: 'Arjun Mehta · LS0002' })).toBe('Internal meeting with Arjun Mehta · LS0002');
+    expect(idleReasonNote({ label: 'Others' }, { text: ' Waiting for a task ' })).toBe('Others · Waiting for a task');
+    expect(idleReasonResolution('WORK')).toBe('WORKING');
+    expect(idleReasonResolution('BREAK')).toBe('BREAK');
+    expect(idleReasonResolution('IDLE')).toBe('IDLE');
+  });
+
+  it('defaults: Meeting › Client / Internal, Break › Tea / Lunch, Others (reason required)', () => {
+    expect(DEFAULT_IDLE_REASONS.map((n) => n.label)).toEqual(['Meeting', 'Break', 'Others']);
+    expect(DEFAULT_IDLE_REASONS[2]!.note).toBe('REQUIRED');
   });
 });

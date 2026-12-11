@@ -74,6 +74,8 @@ import { PeriodLockService } from './services/period-lock.service';
 import { PolicyService } from './services/policy.service';
 import { RegularizationService } from './services/regularization.service';
 import { TimesheetService } from './services/timesheet.service';
+import { IdleReasonsService } from './services/idle-reasons.service';
+import { idleReasonPatchSchema, idleReasonSchema, type IdleReasonInput, type IdleReasonPatch } from '@lexisora/shared';
 
 const dateKey = z.string().refine(isDateKey, 'Use a real date (YYYY-MM-DD)');
 /** Absent → undefined; present but not a real calendar date → 400. */
@@ -734,7 +736,44 @@ export class ApprovalsController {
   }
 }
 
+// ── Idle reasons (the idle popup's buttons) ───────────────────────────────
+@Controller('idle-reasons')
+export class IdleReasonsController {
+  constructor(private readonly reasons: IdleReasonsService) {}
+
+  /** The popup for me (my role's buttons): web idle popups. */
+  @Get('me')
+  me() {
+    return this.reasons.treeForUser(requireContext().userId);
+  }
+
+  @Get()
+  @RequirePerm('settings.attendance')
+  list() {
+    return this.reasons.admin();
+  }
+
+  @Post()
+  @RequirePerm('settings.attendance')
+  create(@Body(new ZodPipe(idleReasonSchema)) body: IdleReasonInput) {
+    return this.reasons.create(body);
+  }
+
+  @Patch(':id')
+  @RequirePerm('settings.attendance')
+  update(@Param('id') id: string, @Body(new ZodPipe(idleReasonPatchSchema)) body: IdleReasonPatch) {
+    return this.reasons.update(id, body);
+  }
+
+  @Delete(':id')
+  @RequirePerm('settings.attendance')
+  remove(@Param('id') id: string) {
+    return this.reasons.remove(id);
+  }
+}
+
 export const TIME_CONTROLLERS = [
+  IdleReasonsController,
   AttendanceController,
   BiometricController,
   IclockController,

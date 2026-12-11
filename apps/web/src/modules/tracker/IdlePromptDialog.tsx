@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { TRACKER_IDLE_PROMPT_EVENT, type TrackerCoworker, type TrackerIdleAnswer, type TrackerIdlePromptView } from '@lexisora/shared';
+import { useQueryClient } from '@tanstack/react-query';
+import { idleReasonResolution, TRACKER_IDLE_PROMPT_EVENT, type IdleReasonNode, type TrackerIdleAnswer, type TrackerIdlePromptView } from '@lexisora/shared';
+import { IdleReasonPicker, useIdleReasons } from '@/modules/time/IdleReasonPicker';
 import { Modal } from '@/components/ui';
 import { get, post } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -48,33 +49,21 @@ export function TrackerIdlePromptDialog() {
 function IdleAnswerDialog({ prompt, onHide }: { prompt: TrackerIdlePromptView; onHide: () => void }) {
   const qc = useQueryClient();
   const { toast, toastError } = useToast();
-  const [step, setStep] = useState<'main' | 'internal' | 'other'>('main');
-  const [note, setNote] = useState('');
-  const [q, setQ] = useState('');
+  // Same buttons as the tracker (Admin › Idle reasons, my role); with claims off only breaks + Mark as idle.
+  const all = useIdleReasons();
+  const reasons = prompt.claimsAllowed ? all : withoutClaims(all);
   const [busy, setBusy] = useState(false);
   const [waiting, setWaiting] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const timer = useRef<number | null>(null);
   useEffect(() => () => void (timer.current && window.clearTimeout(timer.current)), []);
-  // "Internal meeting": the same coworker list the tracker shows.
-  const coworkers = useQuery({
-    queryKey: ['tracker', 'idle-coworkers'],
-    queryFn: () => get<TrackerCoworker[]>('/tracker/idle-prompt/coworkers'),
-    enabled: step === 'internal',
-    staleTime: 10 * 60_000,
-  });
-  const shown = (coworkers.data ?? []).filter((c) => c.name.toLowerCase().includes(q.toLowerCase()));
-  const canSendOther = !busy && note.trim().length > 0;
 
-  const answer = async (resolution: TrackerIdleAnswer['resolution'], withNote?: string) => {
+  const answer = async (option: IdleReasonNode, note: string) => {
+    const resolution = idleReasonResolution(option.kind);
     setBusy(true);
     setErr(null);
     try {
-      await post('/tracker/idle-prompt/answer', {
-        since: prompt.since,
-        resolution,
-        ...(withNote ? { note: withNote.slice(0, 140) } : {}),
-      } satisfies TrackerIdleAnswer);
+      await post('/tracker/idle-prompt/answer', { since: prompt.since, resolution, ...(note ? { note: note.slice(0, 140) } : {}) } satisfies TrackerIdleAnswer);
       // The tracker applies it and reports the dialog closed (this popup then disappears).
       setWaiting(true);
       toast(resolution === 'WORKING' ? 'Submitted · counted as active time' : resolution === 'BREAK' ? 'Submitted · counted as a break (not active time)' : 'Submitted · idle time logged');
@@ -89,15 +78,6 @@ function IdleAnswerDialog({ prompt, onHide }: { prompt: TrackerIdlePromptView; o
       toastError(e);
     }
   };
-  const sendOther = () => {
-    if (canSendOther) void answer('WORKING', note.trim());
-  };
-  const breaks = (
-    <>
-      <button className="btn btn-secondary" disabled={busy} onClick={() => void answer('BREAK')}>Tea break</button>
-      <button className="btn btn-secondary" disabled={busy} onClick={() => void answer('BREAK')}>Lunch break</button>
-    </>
-  );
 
   return (
     <Modal title={prompt.title} onClose={onHide}>
@@ -106,68 +86,18 @@ function IdleAnswerDialog({ prompt, onHide }: { prompt: TrackerIdlePromptView; o
       </div>
       {waiting ? (
         <div className="faint" role="status" style={{ fontSize: 13 }}>Sending to your tracker…</div>
-      ) : step === 'other' ? (
-        <div className="stack" style={{ gap: 10 }}>
-          <div className="field">
-            <label htmlFor="trk-idle-note">Reason (required)</label>
-            <input
-              id="trk-idle-note"
-              className="input"
-              maxLength={140}
-              autoFocus
-              value={note}
-              placeholder="e.g. Waiting for a task · system update"
-              onChange={(e) => setNote(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && sendOther()}
-            />
-            <div className="field-hint row-between">
-              <span>Counts as active time right away · your lead can see the reason.</span>
-              <span className="tnum">{note.length}/140</span>
-            </div>
-          </div>
-          <div className="dialog-actions" style={{ marginTop: 0 }}>
-            <button className="btn btn-secondary" disabled={busy} onClick={() => setStep('main')}>Back</button>
-            <button className="btn btn-primary" disabled={!canSendOther} onClick={sendOther}>Submit</button>
-          </div>
-        </div>
-      ) : step === 'internal' ? (
-        <div className="stack" style={{ gap: 8 }}>
-          <input id="trk-idle-coworker" className="input" autoFocus placeholder="Search coworkers…" value={q} onChange={(e) => setQ(e.target.value)} />
-          <div className="stack" style={{ gap: 6, maxHeight: 260, overflowY: 'auto' }}>
-            {coworkers.isError ? (
-              <div className="field-hint">Couldn't load coworkers · try again</div>
-            ) : coworkers.isLoading ? (
-              <div className="field-hint">Loading…</div>
-            ) : !shown.length ? (
-              <div className="field-hint">No matches</div>
-            ) : (
-              shown.slice(0, 50).map((c) => (
-                <button key={c.id} className="btn btn-secondary" disabled={busy} onClick={() => void answer('WORKING', `Internal meeting with ${c.name}`)}>
-                  {c.name}
-                </button>
-              ))
-            )}
-          </div>
-          <button className="btn btn-secondary" disabled={busy} onClick={() => setStep('main')}>Back</button>
-        </div>
       ) : (
-        <div className="stack" style={{ gap: 8 }}>
-          {prompt.claimsAllowed ? (
-            <>
-              <button className="btn btn-secondary" disabled={busy} onClick={() => void answer('WORKING', 'Client meeting')}>Client meeting</button>
-              <button className="btn btn-secondary" disabled={busy} onClick={() => { setQ(''); setStep('internal'); }}>Internal meeting</button>
-              {breaks}
-              <button className="btn btn-primary" disabled={busy} onClick={() => { setNote(''); setStep('other'); }}>Others</button>
-            </>
-          ) : (
-            <>
-              {breaks}
-              <button className="btn btn-primary" disabled={busy} onClick={() => void answer('IDLE')}>Mark as idle &amp; resume</button>
-            </>
-          )}
-        </div>
+        <IdleReasonPicker reasons={reasons} busy={busy} onPick={(o, note) => void answer(o, note)} />
       )}
       {err && <div className="field-error">{err}</div>}
     </Modal>
   );
+}
+
+/** Idle claims turned off: options that count as active time are left out; "Mark as idle & resume" is offered. */
+function withoutClaims(nodes: IdleReasonNode[]): IdleReasonNode[] {
+  const out = nodes
+    .map((n) => (n.kind === 'GROUP' ? { ...n, children: (n.children ?? []).filter((c) => c.kind !== 'WORK') } : n))
+    .filter((n) => (n.kind === 'GROUP' ? (n.children?.length ?? 0) > 0 : n.kind !== 'WORK'));
+  return [...out, { id: 'mark-idle', label: 'Mark as idle & resume', kind: 'IDLE', note: 'NONE', pickCoworker: false }];
 }

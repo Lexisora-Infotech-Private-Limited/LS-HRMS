@@ -9,6 +9,7 @@ import { PrismaService } from '../../core/prisma/prisma.service';
 import { notFound } from '../../core/http/errors';
 import { AttendanceService } from '../time/services/attendance.service';
 import { PolicyService, toLocationRules } from '../time/services/policy.service';
+import { IdleReasonsService } from '../time/services/idle-reasons.service';
 import { dbDate, hhmm, policyVersion, trackerPunchMode } from './tracker.rules';
 
 /** Defaults used when the time domain has not stored an AttendancePolicy row yet. */
@@ -42,6 +43,7 @@ export class TrackerContextService {
     private readonly prisma: PrismaService,
     private readonly policies: PolicyService,
     private readonly attendance: AttendanceService,
+    private readonly idleReasons: IdleReasonsService,
   ) {}
 
   async employee(employeeId: string): Promise<TrackerEmployee> {
@@ -159,6 +161,8 @@ export class TrackerContextService {
       breakAllowanceMin: shift?.breakMinutes ?? 60,
       modeMessage: message,
       punchExempt: await this.attendance.isPunchExempt(e.userId),
+      // The idle popup's buttons for this employee's role (Admin › Idle reasons).
+      idleReasons: await this.idleReasons.treeForUser(e.userId),
       updatedAt: p.updatedAt.toISOString(),
       serverTime: new Date().toISOString(),
     };

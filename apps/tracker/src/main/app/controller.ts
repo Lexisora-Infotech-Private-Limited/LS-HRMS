@@ -2299,7 +2299,7 @@ export class TrackerController {
     if (st.phase !== 'PROMPT') return null;
     const threshold = this.cache.policy?.idleThresholdMin ?? Math.max(1, Math.round(this.engine.config.idleThresholdSec / 60));
     const until = st.cause === 'NO_INPUT' ? null : (st.inputAt ?? now);
-    return vm.idleDialog(st.cause, st.since, until, threshold, this.cache.policy?.idleClaimsAllowed ?? true);
+    return vm.idleDialog(st.cause, st.since, until, threshold, this.cache.policy?.idleClaimsAllowed ?? true, this.cache.policy?.idleReasons);
   }
 
   // ── dev "prototype controls" ─────────────────────────────────────────────
