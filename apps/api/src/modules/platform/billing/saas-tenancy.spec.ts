@@ -164,7 +164,7 @@ describe('suspension (period ended, invoice unpaid 30 days, or suspended by Lexi
         user: { findUnique: vi.fn(async () => ({ id: 'u1', status: 'ACTIVE' })) },
       },
     };
-    const auth = new AuthService(prisma as never, { signAccess: vi.fn() } as never, {} as never, {} as never);
+    const auth = new AuthService(prisma as never, { signAccess: vi.fn() } as never, {} as never, {} as never, { toUser: vi.fn(), toRoom: vi.fn() } as never);
     const err = await auth.refresh('token', {}).catch((e) => e);
     expect(err).toMatchObject({ status: 403, response: { code: 'WORKSPACE_SUSPENDED' } });
     expect(raw.refreshToken.updateMany).toHaveBeenCalledWith({ where: { tenantId: 'companyB', revokedAt: null }, data: { revokedAt: expect.any(Date) } });

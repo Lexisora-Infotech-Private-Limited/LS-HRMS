@@ -18,9 +18,6 @@ import './alert-toast.css';
 const SHOW_MS = 7_000;
 const MAX_VISIBLE = 4;
 const SEEN_KEY = 'lx.alertToasts.seen';
-const SOUND_KEY = 'lx.alertSound';
-/** The alert sound is on unless the person turned it off (user menu → Alert sound). */
-export const ALERT_SOUND_DEFAULT = true;
 
 type ShownAlert = Pick<AlertDto, 'id' | 'type' | 'title' | 'body' | 'link' | 'fromLabel' | 'createdAt'>;
 type Item = { alert: ShownAlert; leaving: boolean };
@@ -49,49 +46,6 @@ function firstSight(id: string): boolean {
   return true;
 }
 
-// ── sound ───────────────────────────────────────────────────────────────────
-export function alertSoundOn(): boolean {
-  try {
-    const v = localStorage.getItem(SOUND_KEY);
-    return v === null ? ALERT_SOUND_DEFAULT : v === 'on';
-  } catch {
-    return ALERT_SOUND_DEFAULT;
-  }
-}
-export function setAlertSound(on: boolean) {
-  try {
-    localStorage.setItem(SOUND_KEY, on ? 'on' : 'off');
-  } catch {}
-}
-let audio: AudioContext | null = null;
-/** Play the alert sound once now (user menu → Alert sound: On, so people hear what it is). */
-export function previewAlertSound() {
-  ping();
-}
-/** A soft two-note ping. Silent if the browser blocks audio (no click on the page yet). */
-function ping() {
-  if (!alertSoundOn()) return;
-  try {
-    audio ??= new AudioContext();
-    if (audio.state === 'suspended') void audio.resume().catch(() => undefined);
-    const t = audio.currentTime;
-    for (const [freq, at] of [[880, 0], [1320, 0.09]] as const) {
-      const osc = audio.createOscillator();
-      const gain = audio.createGain();
-      osc.type = 'sine';
-      osc.frequency.value = freq;
-      gain.gain.setValueAtTime(0.0001, t + at);
-      gain.gain.exponentialRampToValueAtTime(0.06, t + at + 0.015);
-      gain.gain.exponentialRampToValueAtTime(0.0001, t + at + 0.22);
-      osc.connect(gain).connect(audio.destination);
-      osc.start(t + at);
-      osc.stop(t + at + 0.25);
-    }
-  } catch {
-    /* no audio here */
-  }
-}
-
 const isApproval = (a: ShownAlert) => alertCategory(a.type, a.link, a.title) === 'approval';
 function agoLabel(createdAt: string): string {
   const s = Math.max(0, Math.round((Date.now() - Date.parse(createdAt)) / 1000));
@@ -116,7 +70,6 @@ export function AlertToastProvider({ children }: { children: ReactNode }) {
     if (!list.length) return;
     // Newest on top.
     setItems((xs) => [...[...list].reverse().map((alert) => ({ alert, leaving: false })), ...xs].slice(0, MAX_VISIBLE));
-    ping();
   }, []);
 
   const show = useCallback(

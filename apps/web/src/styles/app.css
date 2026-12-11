@@ -689,6 +689,16 @@
 .cp-card-head small { color: var(--color-neutral-600); font-size: 12.5px; }
 .cp-card-ic { flex: none; width: 40px; height: 40px; border-radius: 13px; display: grid; place-items: center; color: #fff; background: linear-gradient(135deg, var(--color-accent-500), var(--brand-ink)); }
 
+/* Password strength rules checklist (shown while a new password is being typed). */
+.pw-rules { list-style: none; padding: 10px 12px; margin: 0; display: grid; gap: 4px; background: var(--color-neutral-50, #f6f8fb); border: 1px solid var(--color-neutral-200); border-radius: 10px; font-size: 12.5px; }
+.pw-rule { display: flex; align-items: center; gap: 8px; color: var(--color-neutral-600); }
+.pw-rule.ok { color: var(--color-success, #0a7a3b); }
+.pw-rule.bad { color: var(--color-neutral-600); }
+.pw-rule > span { width: 14px; display: inline-grid; place-items: center; font-weight: 700; }
+.pw-match { font-size: 12.5px; margin-top: -4px; }
+.pw-match.ok { color: var(--color-success, #0a7a3b); }
+.pw-match.bad { color: var(--color-danger, #c62828); }
+
 /* Phone tab bar (AppShell BottomTabs): shown under 860px only, above the iPhone home indicator. */
 .bottom-tabs { display: none; }
 @media (max-width: 860px) {

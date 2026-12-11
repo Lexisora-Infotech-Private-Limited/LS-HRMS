@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { setRegionResolver, type LoginInput, type LoginResponse, type PermissionKey, type RegionCode, type SessionUser } from '@lexisora/shared';
 import { api, onSessionRefreshed, post, refreshSession, setAccessToken, setSessionExpiredHandler } from './api';
 import { applyBranding, restoreBranding } from './branding';
-import { connectSocket, disconnectSocket } from './socket';
+import { connectSocket, disconnectSocket, onRealtime } from './socket';
 
 // Login page and first paint use the workspace's last theme, same as inside the app.
 restoreBranding();
@@ -103,6 +103,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const t = setInterval(() => void refreshSession(), 13 * 60 * 1000);
     return () => clearInterval(t);
   }, [user]);
+
+  // Force-logout push from the server: this account signed in on another device. Clear the session
+  // immediately and show the login screen with a short note, so no stale UI keeps calling the API.
+  useEffect(() => {
+    if (!user) return;
+    return onRealtime<{ reason?: string }>('session.force_logout', () => {
+      setAccessToken(null);
+      applyRegion(null);
+      setUser(null);
+      disconnectSocket();
+      qc.clear();
+      try {
+        sessionStorage.setItem('lx.signoutReason', 'You were signed out because this account signed in on another device.');
+      } catch {}
+      window.location.replace('/login');
+    });
+  }, [user, qc]);
 
   const login = useCallback(
     async (input: Omit<LoginInput, 'client'>) => {

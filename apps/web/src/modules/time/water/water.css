@@ -1,0 +1,203 @@
+/* Water companion. Decoration only: the overlay ignores the pointer everywhere except the bubble and
+   the character, and it sits under menus (40), the mobile tab bar (40) and the sidebar (45), so it
+   can never cover navigation. Its position is written by WaterReminder each frame. */
+.wc {
+  position: fixed; left: 0; right: 0; bottom: 12px; z-index: 38;
+  height: 300px; pointer-events: none; overflow: hidden;
+}
+.wc-walker {
+  position: absolute; left: 0; bottom: 0;
+  transform: translate3d(-200px, 0, 0); will-change: transform;
+}
+.wc-mate { display: block; width: 100px; height: 134px; overflow: visible; pointer-events: auto; }
+.wc-glb canvas { display: block; width: 100%; height: 100%; }
+
+/* ── Speech bubble: above the character, tail pointing down at it ── */
+.wc-bubble {
+  position: absolute; left: 50%; bottom: calc(100% + 12px); translate: -50% 0;
+  width: 300px; max-width: calc(100vw - 24px); box-sizing: border-box;
+  display: flex; gap: 12px; padding: 14px 16px 14px 14px;
+  background: var(--color-bg); border: 1px solid var(--color-neutral-200); border-radius: 16px;
+  box-shadow: 0 18px 40px -18px color-mix(in srgb, #0f172a 45%, transparent), var(--shadow-sm);
+  pointer-events: auto; transform-origin: 50% 100%;
+  animation: wc-pop .45s cubic-bezier(.2, 1.3, .4, 1) both;
+}
+.wc-bubble::after {
+  content: ''; position: absolute; left: 50%; bottom: -7px; width: 12px; height: 12px; margin-left: -6px;
+  background: var(--color-bg); border-right: 1px solid var(--color-neutral-200); border-bottom: 1px solid var(--color-neutral-200);
+  transform: rotate(45deg);
+}
+/* With a character, the message waits until it has stopped and turned to face you. */
+.wc-walker:not(.wc-solo) .wc-bubble { animation-delay: .55s; }
+@keyframes wc-pop { from { opacity: 0; transform: translateY(10px) scale(.88); } to { opacity: 1; transform: none; } }
+@keyframes wc-rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+
+.wc-x {
+  position: absolute; top: 8px; right: 8px; width: 24px; height: 24px; border-radius: 8px;
+  display: grid; place-items: center; border: 0; background: transparent; cursor: pointer;
+  color: var(--color-neutral-500);
+}
+.wc-x:hover { background: var(--color-neutral-200); color: var(--color-neutral-800); }
+
+.wc-drop {
+  flex: none; width: 38px; height: 38px; border-radius: 12px; display: grid; place-items: center;
+  background: linear-gradient(160deg, #e0f2fe, #bae6fd);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, #0ea5e9 18%, transparent);
+}
+.wc-drop svg { width: 20px; height: 20px; fill: #0ea5e9; transform-origin: 50% 100%; animation: wc-drip 2.4s ease-in-out infinite; }
+@keyframes wc-drip { 0%, 100% { transform: scale(1); } 50% { transform: scale(.9, 1.08); } }
+
+.wc-copy { min-width: 0; }
+.wc-copy b { display: block; padding-right: 20px; font-size: 14px; font-weight: 650; color: var(--color-accent); }
+.wc-copy p { margin: 3px 0 11px; font-size: 12.5px; line-height: 1.45; color: var(--color-neutral-700); }
+.wc-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.wc-acts button {
+  height: 30px; padding: 0 12px; border-radius: 9px; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer;
+  transition: background .15s, border-color .15s, color .15s;
+}
+.wc-ok { border: 1px solid var(--color-accent); background: var(--color-accent); color: #fff; }
+.wc-ok:hover { background: var(--color-accent-800); border-color: var(--color-accent-800); }
+.wc-later { border: 1px solid var(--color-neutral-300); background: var(--color-bg); color: var(--color-neutral-800); }
+.wc-later:hover { border-color: var(--color-accent-300); color: var(--color-accent); }
+.wc-acts button:focus-visible, .wc-x:focus-visible { outline: 2px solid var(--color-accent-400); outline-offset: 2px; }
+
+/* Bubble alone — character turned off, or reduced motion: it rises in at the bottom right. */
+.wc-walker.wc-solo { left: auto; right: 16px; transform: none; will-change: auto; }
+.wc-solo .wc-bubble { position: relative; left: auto; bottom: auto; translate: none; transform-origin: 100% 100%; animation-name: wc-rise; }
+.wc-solo .wc-bubble::after { display: none; }
+
+/* ── The drawn character ──
+   Each pose is a class on the <svg>. Joints pivot from fixed points in the drawing (view-box units)
+   rather than from each part's own box: the bottle arm's box changes as the water sloshes and the
+   legs' boxes include the shoes, so their centres are not the hips and shoulders. */
+.wc-body { transform-box: view-box; transform-origin: 46px 112px; }
+.wc-leg { transform-box: view-box; }
+.wc-leg.b { transform-origin: 42px 72px; }
+.wc-leg.f { transform-origin: 50px 72px; }
+.wc-arm-free { transform-box: view-box; transform-origin: 35.5px 45px; }
+.wc-uarm { transform-box: view-box; transform-origin: 56.5px 45px; }
+.wc-farm { transform-box: view-box; transform-origin: 56.5px 57px; }
+.wc-head { transform-box: view-box; transform-origin: 46px 37px; }
+.wc-arm-free, .wc-uarm, .wc-farm, .wc-head { transition: transform .5s cubic-bezier(.3, 1.15, .4, 1); }
+
+.wc-eye { transform-box: fill-box; transform-origin: 50% 50%; animation: wc-blink 4.2s steps(1, end) infinite; }
+@keyframes wc-blink { 0%, 94%, 100% { transform: scaleY(1); } 96% { transform: scaleY(.1); } }
+.wc-shadow { transform-box: fill-box; transform-origin: 50% 50%; }
+.wc-wave { animation: wc-slosh 1.8s linear infinite; }
+/* One wave period is 8 units, so an 8-unit drift loops without a seam inside the bottle's clip. */
+@keyframes wc-slosh { from { transform: translateX(0); } to { transform: translateX(8px); } }
+.wc-thumb, .wc-grin { opacity: 0; transition: opacity .2s; }
+.wc-smile { transition: opacity .2s; }
+
+/* Walking: legs out of phase, the far arm counter-swinging with the near leg, a light bob. */
+.wc-vec.pose-walking .wc-leg.f { animation: wc-step 1.1s ease-in-out infinite; }
+.wc-vec.pose-walking .wc-leg.b { animation: wc-step 1.1s ease-in-out -.55s infinite; }
+.wc-vec.pose-walking .wc-arm-free { animation: wc-swing 1.1s ease-in-out infinite; }
+.wc-vec.pose-walking .wc-body { animation: wc-bob .55s ease-in-out infinite; }
+.wc-vec.pose-walking .wc-shadow { animation: wc-shadow .55s ease-in-out infinite; }
+@keyframes wc-step { 0%, 100% { transform: rotate(24deg); } 50% { transform: rotate(-24deg); } }
+@keyframes wc-swing { 0%, 100% { transform: rotate(20deg); } 50% { transform: rotate(-20deg); } }
+@keyframes wc-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
+@keyframes wc-shadow { 0%, 100% { transform: scaleX(1); opacity: .18; } 50% { transform: scaleX(.86); opacity: .11; } }
+
+/* Waving: free arm overhead, waving; the bottle held out in front. */
+.wc-vec.pose-waving .wc-arm-free { animation: wc-wave .7s ease-in-out infinite; }
+.wc-vec.pose-waving .wc-uarm { transform: rotate(-28deg); }
+.wc-vec.pose-waving .wc-farm { transform: rotate(14deg); }
+@keyframes wc-wave { 0%, 100% { transform: rotate(138deg); } 50% { transform: rotate(162deg); } }
+
+/* Drinking: elbow up, bottle tipped to the mouth, head back a touch, a slow swallow. */
+.wc-vec.pose-drinking .wc-uarm { transform: rotate(-160deg); }
+.wc-vec.pose-drinking .wc-farm { transform: rotate(53deg); }
+.wc-vec.pose-drinking .wc-head { transform: rotate(-7deg); }
+.wc-vec.pose-drinking .wc-body { animation: wc-gulp 1s ease-in-out .5s infinite; }
+@keyframes wc-gulp { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-1.5px); } }
+
+/* Cheering: thumbs-up overhead, open smile, a little hop. */
+.wc-vec.pose-cheering .wc-arm-free { transform: rotate(152deg); }
+.wc-vec.pose-cheering .wc-thumb, .wc-vec.pose-cheering .wc-grin { opacity: 1; }
+.wc-vec.pose-cheering .wc-smile { opacity: 0; }
+.wc-vec.pose-cheering .wc-body { animation: wc-hop .5s cubic-bezier(.3, 0, .4, 1) 2; }
+@keyframes wc-hop { 0%, 100% { transform: translateY(0); } 40% { transform: translateY(-7px); } }
+
+/* ── The picture character (ImageCompanion) ──
+   Two layers of pictures, only ever one of them shown:
+     .wc-pic-front  the front-facing picture — he looks at you while giving the message
+     .wc-pic-walk   the side-view walk frames, stepped through by ImageCompanion (only if present)
+   Switching is a hard cut, never a cross-fade: fading would show the side view and the front view at
+   once — two of him, half see-through. The turn is sold instead by a quick squeeze across, the way
+   a body narrows as it turns. Its box follows the pictures' shared canvas (231 × 360), so the
+   walker's width — which sets where it enters and leaves — is the figure's; everything pivots from
+   the feet. */
+.wc-pic { position: relative; width: auto; height: 160px; aspect-ratio: 231 / 360; }
+.wc-pic-front, .wc-pic-walk { position: absolute; inset: 0; transform-origin: 50% 100%; }
+/* Layers are hidden with opacity, not visibility: each walk frame sets its own `visibility: visible`
+   to show itself, and that would override a hidden parent and leave a frame on screen. */
+.wc-pic-walk { opacity: 0; }
+.wc-pic.has-frames.pose-walking .wc-pic-front { opacity: 0; }
+.wc-pic.has-frames.pose-walking .wc-pic-walk { opacity: 1; animation: wc-pic-turn .2s ease-out; }
+.wc-pic.has-frames:not(.pose-walking) .wc-pic-front { animation: wc-pic-turn .2s ease-out; }
+@keyframes wc-pic-turn { from { scale: .82 1; } to { scale: 1 1; } }
+/* Sized by height and centred on the same feet, so frames of another width (side views) still line up. */
+.wc-pic-walk img {
+  position: absolute; bottom: 0; left: 50%; height: 100%; width: auto; translate: -50% 0;
+  visibility: hidden; user-select: none; -webkit-user-drag: none;
+  filter: drop-shadow(0 6px 10px color-mix(in srgb, #0f172a 18%, transparent));
+}
+.wc-pic-img {
+  position: relative; display: block; width: 100%; height: 100%; object-fit: contain;
+  transform-origin: 50% 100%; user-select: none; -webkit-user-drag: none;
+  filter: drop-shadow(0 6px 10px color-mix(in srgb, #0f172a 18%, transparent));
+}
+.wc-pic-shadow {
+  position: absolute; left: 50%; bottom: -3px; width: 120%; height: 10px; translate: -50% 0;
+  border-radius: 50%; background: radial-gradient(closest-side, color-mix(in srgb, #0f172a 28%, transparent), transparent);
+}
+
+/* Walking with the front picture alone (no frames): a slight side-to-side weight shift, no bounce —
+   any up-and-down on a still picture reads as hopping. */
+.wc-pic:not(.has-frames).pose-walking .wc-pic-img { animation: wc-pic-sway calc(var(--stride, 540ms) * 2) ease-in-out infinite; }
+@keyframes wc-pic-sway { 0%, 100% { rotate: -1deg; } 50% { rotate: 1deg; } }
+.wc-pic.pose-walking .wc-pic-shadow { animation: wc-shadow .5s ease-in-out infinite; } /* once per step */
+
+/* Standing: small, grounded motions — feet stay on the floor. */
+.wc-pic.pose-waving .wc-pic-img { animation: wc-pic-breathe 2.4s ease-in-out .3s infinite; }
+@keyframes wc-pic-breathe { 0%, 100% { transform: scale(1, 1); } 50% { transform: scale(1.012, .992); } }
+.wc-pic.pose-drinking .wc-pic-img { animation: wc-pic-sip 1.5s ease-in-out infinite; }
+@keyframes wc-pic-sip { 0%, 100% { transform: rotate(-.5deg); } 50% { transform: rotate(-2.5deg); } }
+.wc-pic.pose-cheering .wc-pic-img { animation: wc-pic-nod .6s ease-in-out 1; }
+@keyframes wc-pic-nod { 0%, 100% { transform: scale(1, 1); } 45% { transform: scale(1.03, .97); } }
+
+.wc-pic-fx { position: absolute; pointer-events: none; line-height: 1; }
+.wc-pic-fx.drops { left: 66%; top: 6%; width: 30px; height: 60px; }
+.wc-pic-fx.drops i { position: absolute; bottom: 0; font-style: normal; font-size: 14px; opacity: 0; animation: wc-drop-rise 1.5s ease-out infinite; }
+.wc-pic-fx.drops i:nth-child(1) { left: 0; }
+.wc-pic-fx.drops i:nth-child(2) { left: 10px; font-size: 11px; animation-delay: .5s; }
+.wc-pic-fx.drops i:nth-child(3) { left: 4px; font-size: 12px; animation-delay: 1s; }
+@keyframes wc-drop-rise { 0% { opacity: 0; transform: translateY(0) scale(.7); } 25% { opacity: 1; } 100% { opacity: 0; transform: translateY(-44px) scale(1); } }
+.wc-pic-fx.thumb { left: 64%; top: -8%; font-size: 24px; transform-origin: 0 100%; animation: wc-thumb-pop .6s cubic-bezier(.2, 1.5, .4, 1) both; }
+@keyframes wc-thumb-pop { from { opacity: 0; transform: translateY(10px) scale(.4) rotate(-20deg); } to { opacity: 1; transform: none; } }
+
+/* Tablets and phones: clear the bottom tab bar, and size down so the bubble still fits. */
+@media (max-width: 860px) {
+  .wc { bottom: calc(66px + env(safe-area-inset-bottom)); height: 270px; }
+  .wc-mate { width: 78px; height: 104px; }
+  .wc-pic { width: auto; height: 124px; }
+  .wc-pic-fx.thumb { font-size: 20px; }
+  .wc-bubble { width: 260px; padding: 12px 14px 12px 12px; gap: 10px; }
+  .wc-drop { width: 32px; height: 32px; border-radius: 10px; }
+  .wc-copy b { font-size: 13px; }
+  .wc-copy p { font-size: 12px; margin-bottom: 9px; }
+  .wc-walker.wc-solo { right: 12px; }
+}
+@media (max-width: 400px) {
+  .wc-bubble { width: 236px; }
+  .wc-acts button { padding: 0 10px; font-size: 12px; }
+}
+
+/* Reduced motion never shows the character (WaterReminder falls back to the bubble); this quiets
+   what is left. */
+@media (prefers-reduced-motion: reduce) {
+  .wc-bubble { animation: none; }
+  .wc-drop svg { animation: none; }
+}

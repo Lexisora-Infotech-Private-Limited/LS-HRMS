@@ -7,13 +7,14 @@ import { useAuth, useMe } from '@/lib/auth';
 import { get, post } from '@/lib/api';
 import { onRealtime } from '@/lib/socket';
 import { useToast } from '@/lib/toast';
-import { Avatar } from '@/components/ui';
+import { Avatar, ConfirmDialog } from '@/components/ui';
 import { Icon, NAV_ICONS } from '@/components/icons';
 import { IdleWatcher } from '@/modules/time/idle';
 import { LatePunchDialog, PunchButton, PunchedInSignOutDialog, ShiftDoneDialog, usePunch } from '@/modules/time/punch';
+import { WaterReminder } from '@/modules/time/water';
 import { GlobalSearch } from '@/modules/platform/GlobalSearch';
 import { PresenceSync, usePresenceSelf } from '@/lib/presence';
-import { AlertToastProvider, alertSoundOn, previewAlertSound, setAlertSound } from '@/lib/alert-toast';
+import { AlertToastProvider } from '@/lib/alert-toast';
 import { selfStatus, StatusMenuSection } from '@/components/presence';
 import { SidebarNav } from './SidebarNav';
 import { TrackerHandoverDialog } from '@/components/TrackerHandoverDialog';
@@ -26,7 +27,6 @@ export function AppShell() {
   const loc = useLocation();
   const qc = useQueryClient();
   const { toastError } = useToast();
-  const [sound, setSound] = useState(alertSoundOn);
   const [open, setOpen] = useState(false);
   const [menu, setMenu] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -34,6 +34,7 @@ export function AppShell() {
   const myPresence = usePresenceSelf();
   const punch = usePunch();
   const [signOutAsk, setSignOutAsk] = useState(false);
+  const [signOutConfirm, setSignOutConfirm] = useState(false);
   // Punched in: the dialog offers punch out, or a break (timer paused until they're back), then sign out.
   const signOut = async (onBreak = false) => {
     if (onBreak) await post('/attendance/me/break', { action: 'START' }).catch((e) => toastError(e));
@@ -114,7 +115,7 @@ export function AppShell() {
       <div className={`shell-col${fullHeight ? ' shell-col-full' : ''}`}>
         {/* Background watchers live outside the top bar so they keep running where the bar is hidden. */}
         {/* Portalled to <body>: a parent's backdrop-filter / transform would otherwise trap these fixed dialogs. */}
-        {createPortal(<><LatePunchDialog /><IdleWatcher /><TrackerIdlePromptDialog /><ShiftDoneDialog /><TrackerHandoverDialog /></>, document.body)}
+        {createPortal(<><LatePunchDialog /><IdleWatcher /><TrackerIdlePromptDialog /><ShiftDoneDialog /><TrackerHandoverDialog /><WaterReminder /></>, document.body)}
         <PresenceSync />
         {/* Comms hub: no top bar on desktop, so the chat gets the full height (phones keep it for the menu button). */}
         <header className={`topbar${noTopbar ? ' topbar-off' : ''}`}>
@@ -153,23 +154,11 @@ export function AppShell() {
                 <button onClick={() => { setMenu(false); nav('/visiting-card'); }}>{granted.has('vcard.self') ? 'ID & visiting card' : 'My ID card'}</button>
                 <button onClick={() => { setMenu(false); nav('/change-password'); }}>Change password</button>
                 <button
-                  role="menuitemcheckbox"
-                  aria-checked={sound}
-                  onClick={() => {
-                    setAlertSound(!sound);
-                    setSound(!sound);
-                    // Turned on: play it once, so it's clear what it sounds like (and the browser allows audio).
-                    if (!sound) previewAlertSound();
-                  }}
-                >
-                  Alert sound: {sound ? 'On' : 'Off'}
-                </button>
-                <button
                   onClick={() => {
                     setMenu(false);
                     // Still punched in: ask first (punch out, or go on break; signing out alone doesn't stop the clock).
                     if (punch.enabled && punch.punchedIn) setSignOutAsk(true);
-                    else void signOut();
+                    else setSignOutConfirm(true);
                   }}
                 >
                   Sign out
@@ -179,6 +168,19 @@ export function AppShell() {
           </div>
         </header>
         {signOutAsk && createPortal(<PunchedInSignOutDialog onClose={() => setSignOutAsk(false)} onSignOut={signOut} />, document.body)}
+        {signOutConfirm && createPortal(
+          <ConfirmDialog
+            title="Sign out?"
+            body="You'll be returned to the login screen."
+            confirmLabel="Sign out"
+            onConfirm={() => {
+              setSignOutConfirm(false);
+              void signOut();
+            }}
+            onClose={() => setSignOutConfirm(false)}
+          />,
+          document.body,
+        )}
         <main className={`main${fullHeight ? ' main-full' : ''}`}>
           <Outlet />
         </main>

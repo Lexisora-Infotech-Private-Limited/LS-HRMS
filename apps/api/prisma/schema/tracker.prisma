@@ -11,6 +11,10 @@ model TrackerDevice {
   hostname        String
   os              String
   appVersion      String
+  /// Hardware-anchored device identity written by the Tracker (Windows Registry / Mac Keychain /
+  /// Linux config). Shared between the Tracker and a browser running on the same machine (via the
+  /// Tracker's loopback bridge) so the one physical computer appears as one device to the server.
+  deviceUuid      String?
   status          String    @default("PENDING") // PENDING|ACTIVE|REVOKED
   pairedAt        DateTime?
   lastSeenAt      DateTime?

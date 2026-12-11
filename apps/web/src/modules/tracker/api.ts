@@ -1,4 +1,5 @@
 import type {
+  ActiveSessionRow,
   DaySummaryRow,
   DeviceApproveResult,
   DeviceRow,
@@ -61,6 +62,11 @@ export const trackerApi = {
   screenshotInterval: (employeeId: string) => get<ScreenshotIntervalDto>(`/tracker/employees/${employeeId}/screenshot-interval`),
   setScreenshotInterval: (employeeId: string, minutes: number | null) =>
     patch<{ screenshotIntervalOverrideMin: number | null }>(`/tracker/employees/${employeeId}/screenshot-interval`, { minutes }),
+
+  // Active browser / mobile sessions (refresh tokens) for the signed-in user.
+  mySessions: () => get<ActiveSessionRow[]>('/auth/sessions'),
+  revokeOtherSessions: () => post<{ revoked: number }>('/auth/sessions/revoke-others'),
+  revokeSession: (id: string) => post<{ revoked: number }>(`/auth/sessions/${id}/revoke`),
 };
 
 export const trackerKeys = {
@@ -73,6 +79,7 @@ export const trackerKeys = {
   summaries: ['tracker', 'day-summaries'] as const,
   integrity: ['tracker', 'integrity'] as const,
   screenshotInterval: ['tracker', 'screenshot-interval'] as const,
+  mySessions: ['auth', 'sessions', 'me'] as const,
 };
 
 /** "just now", "4 min ago", "3 h ago", "2 days ago". */
