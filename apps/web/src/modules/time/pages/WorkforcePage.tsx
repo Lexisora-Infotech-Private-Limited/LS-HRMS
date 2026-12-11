@@ -353,7 +353,7 @@ function SwapModal({ onClose }: { onClose: () => void }) {
     <FormModal
       title="Ask a colleague to swap shifts"
       fields={[
-        { name: 'peerEmployeeId', label: 'Colleague', type: 'select', span: 2, required: true, options: opts(lk.data, 'employees') },
+        { name: 'peerEmployeeId', label: 'Colleague', type: 'searchselect', span: 2, required: true, options: opts(lk.data, 'employees') },
         { name: 'date', label: 'Day', type: 'date', required: true, min: zonedDateKey(tomorrow) },
         { name: 'reason', label: 'Reason (optional)', type: 'text', maxLength: 300 },
       ]}
@@ -512,7 +512,7 @@ function OptOutModal({ onClose }: { onClose: () => void }) {
       title="Record a weekly-limit opt-out"
       intro={<span className="faint" style={{ fontSize: 12.5 }}>Only with the worker's signed, voluntary written agreement. They can withdraw it at any time with notice.</span>}
       fields={[
-        { name: 'employeeId', label: 'Employee', type: 'select', span: 2, required: true, options: opts(lk.data, 'employees') },
+        { name: 'employeeId', label: 'Employee', type: 'searchselect', span: 2, required: true, options: opts(lk.data, 'employees') },
         { name: 'signedOn', label: 'Signed on', type: 'date', required: true, max: zonedDateKey(new Date()) },
         { name: 'fileId', label: 'Signed copy (optional)', type: 'file', category: 'vault', accept: 'application/pdf,image/*' },
         { name: 'note', label: 'Note (optional)', type: 'text', span: 2, maxLength: 300 },

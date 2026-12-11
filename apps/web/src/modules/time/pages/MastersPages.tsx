@@ -466,7 +466,7 @@ type NumKey =
 /** Allowed ranges (policyPatchSchema). */
 const NUM_RANGE: Record<NumKey, [number, number, number?]> = {
   autoIdleMinutes: [1, 60],
-  screenshotIntervalMinutes: [5, 60],
+  screenshotIntervalMinutes: [1, 60],
   monthlyIdleAllowanceMinutes: [0, 600],
   breakReminderMinutes: [0, 480],
   offlineRetentionDays: [1, 30],
