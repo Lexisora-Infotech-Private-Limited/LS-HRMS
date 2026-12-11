@@ -177,7 +177,7 @@ export class ProfileService {
             emergencyContactName: e.emergencyContactName,
             emergencyContactPhone: e.emergencyContactPhone,
             photoFileId: e.photoFileId,
-            ...(hr ? { probationEndDate: dbDateKey(e.probationEndDate), contractEndDate: dbDateKey(e.contractEndDate) } : {}),
+            ...(hr ? { probationEndDate: dbDateKey(e.probationEndDate), contractEndDate: dbDateKey(e.contractEndDate), punchExempt: e.punchExempt } : {}),
           }
         : {},
       identity: hr && currentRegion() !== 'GB' ? await this.identityFor(e) : null,

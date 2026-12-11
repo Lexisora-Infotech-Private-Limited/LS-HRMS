@@ -5,7 +5,6 @@ import {
   ageLabel,
   formatHm,
   formatINR,
-  isPunchExemptRole,
   type ApprovalInboxDto,
   type AttendanceToday,
   type ExpenseMineDto,
@@ -43,7 +42,8 @@ function greeting(d: Date): string {
  * them, their own requests, today's punch, leave balances, what's coming up for them and their pay.
  * Company-wide numbers live on the Dashboard. Each card loads on its own, so one slow or unavailable
  * area never blanks the page, and cards for modules the person can't use are hidden.
- * Admin / CEO don't punch in: no punch card or attendance status for them.
+ * Everyone punches (managers, HR, CEO too); only people HR marked "Punch-in not required" get no
+ * punch card or attendance status.
  */
 export default function MyWorkspacePage() {
   const me = useMe();
@@ -51,7 +51,7 @@ export default function MyWorkspacePage() {
   const nav = useNavigate();
   const qc = useQueryClient();
   const hasEmp = !!me.employeeId;
-  const punches = hasEmp && can('attendance.self') && !isPunchExemptRole(me.roleKey);
+  const punches = hasEmp && can('attendance.self') && !me.punchExempt;
   const approver = can(APPROVER_PERMS);
   const leaveSelf = hasEmp && can('leave.self');
   const todos = useQuery({ queryKey: [...wpKeys.dashboard, 'todos'], queryFn: () => wpApi.dashboard(['todos']), refetchInterval: 60_000 });

@@ -1,4 +1,4 @@
-import { isPunchExemptRole, istDateKey, regionText } from '@lexisora/shared';
+import { istDateKey, regionText } from '@lexisora/shared';
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { AttendanceToday, LatePrompt, PunchResult } from '@lexisora/shared';
@@ -149,7 +149,8 @@ export function useLiveWorkedMinutes(dayKey: string): number | null {
 export function usePunch() {
   const { user } = useAuth();
   // Admin / CEO don't punch in: no punch button or Today card.
-  const enabled = !!user?.employeeId && (user?.permissions ?? []).includes('attendance.self') && !isPunchExemptRole(user?.roleKey);
+  // Everyone punches (managers, HR, CEO too) unless HR turned on "Punch-in not required" for them.
+  const enabled = !!user?.employeeId && (user?.permissions ?? []).includes('attendance.self') && !user?.punchExempt;
   const q = useToday(enabled);
   const qc = useQueryClient();
   const { toast, toastError } = useToast();

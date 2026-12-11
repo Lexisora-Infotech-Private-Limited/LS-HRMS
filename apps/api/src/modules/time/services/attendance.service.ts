@@ -16,7 +16,7 @@ import type {
   TimelineSegment,
   TimeDayStatus,
 } from '@lexisora/shared';
-import { DAY_STATUS_LABEL, isPunchExemptRole, PUNCH_EXEMPT_ROLE_KEYS } from '@lexisora/shared';
+import { DAY_STATUS_LABEL } from '@lexisora/shared';
 import { PrismaService } from '../../../core/prisma/prisma.service';
 import { AuditService } from '../../../core/audit/audit.service';
 import { EventsService } from '../../../core/registry/events.service';
@@ -381,11 +381,11 @@ export class AttendanceService {
     return `Late mark ${marks} this month · ${rule} ${from2}, settled when payroll runs.`;
   }
 
-  /** Admin / CEO don't punch in (isPunchExemptRole): no reminders, never late or absent. */
+  /** HR turned on "Punch-in not required" for this person (Employee.punchExempt): no reminders, never late or absent. */
   async isPunchExempt(userId: string | null | undefined): Promise<boolean> {
     if (!userId) return false;
-    const u = await this.prisma.user.findFirst({ where: { id: userId }, select: { role: { select: { key: true } } } });
-    return isPunchExemptRole(u?.role?.key);
+    const e = await this.prisma.employee.findFirst({ where: { userId }, select: { punchExempt: true } });
+    return !!e?.punchExempt;
   }
 
   /** Holidays follow the employee's work location (as in timesheets, leave and payroll). */
@@ -1396,9 +1396,9 @@ export class AttendanceService {
    */
   async punchInReminders(now = new Date()): Promise<number> {
     const today = istKeyOf(now);
-    // Admin / CEO don't punch in: never reminded.
+    // People HR marked "Punch-in not required" are never reminded.
     const emps = (await this.prisma.employee.findMany({
-      where: { status: { in: ACTIVE_STATUSES as any }, userId: { not: null }, user: { role: { key: { notIn: [...PUNCH_EXEMPT_ROLE_KEYS] } } } },
+      where: { status: { in: ACTIVE_STATUSES as any }, userId: { not: null }, punchExempt: false },
       select: EMP_SELECT,
     })) as EmployeeLite[];
     if (!emps.length) return 0;

@@ -163,6 +163,8 @@ export const updateEmployeeSchema = z.object({
   managerId: z.string().optional().nullable(),
   employmentType: z.enum(PEOPLE_EMPLOYMENT_TYPES).optional(),
   workMode: z.enum(PEOPLE_WORK_MODES).optional(),
+  /** HR: "Punch-in not required" (e.g. the CEO). Off = punches like everyone else. */
+  punchExempt: z.boolean().optional(),
   joiningDate: dateStr.optional(),
   shiftId: z.string().optional().nullable(),
   workLocationId: z.string().optional().nullable(),

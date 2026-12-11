@@ -232,6 +232,9 @@ model Employee {
   shiftId                       String?
   /// Per-employee override of the tracker's screenshot cadence (minutes); null = use the AttendancePolicy default. Set by RM/Project Lead/HR.
   screenshotIntervalOverrideMin Int?
+  /// HR switch "Punch-in not required" (e.g. the CEO): no punch button, no punch reminders, never late /
+  /// absent — a working day counts as present. Off by default: everyone, managers and HR included, punches.
+  punchExempt                   Boolean        @default(false)
   status                        EmployeeStatus @default(ONBOARDING)
   joiningDate                   DateTime?      @db.Date
   confirmationDate              DateTime?      @db.Date

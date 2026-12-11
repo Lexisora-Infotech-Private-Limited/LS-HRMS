@@ -92,7 +92,7 @@ export type DayInput = {
   /** This day's place among the month's late arrivals if it is late (1 = first); see `lateOrdinal`. */
   lateOrdinal?: number;
   policy: PolicyLike;
-  /** Admin / CEO (isPunchExemptRole): never late or absent; a working day counts as present. */
+  /** HR's "Punch-in not required" (Employee.punchExempt): never late or absent; a working day counts as present. */
   punchExempt?: boolean;
 };
 

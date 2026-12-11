@@ -35,6 +35,7 @@ export default function DashboardPage() {
   const seesTeam = can(['attendance.team', 'attendance.manage']);
   const seesAnalytics = can('analytics.view');
   const leader = seesTeam || seesAnalytics;
+  const punches = !!me.employeeId && can('attendance.self') && !me.punchExempt;
   const { data, isLoading, error, refetch } = useQuery({ queryKey: [...wpKeys.dashboard, 'company'], queryFn: () => wpApi.dashboard(SECTIONS), refetchInterval: 60_000, refetchOnWindowFocus: true });
   const team = useQuery({ queryKey: ['dashboard', 'team-today'], queryFn: () => get<TeamToday>('/attendance/team'), enabled: seesTeam, refetchInterval: 120_000 });
   const analytics = useQuery({ queryKey: ['dashboard', 'analytics', 6], queryFn: () => get<AnalyticsDto>('/analytics/overview', { months: 6 }), enabled: seesAnalytics, staleTime: 10 * 60_000 });
@@ -116,7 +117,8 @@ export default function DashboardPage() {
       {leader && <KpiStrip team={seesTeam ? team.data : undefined} teamLoading={seesTeam && team.isLoading} a={seesAnalytics ? analytics.data : undefined} aLoading={seesAnalytics && analytics.isLoading} approvalsTotal={approvals ? approvalsTotal : null} />}
 
       <div className="dbx-row">
-        {!leader && <PunchCard />}
+        {/* Today's punch for everyone who punches (managers / HR / CEO too), unless HR marked them "Punch-in not required". */}
+        {punches && <PunchCard />}
         {!leader && <HolidaysCard rows={holidays.data} loading={holidays.isLoading} />}
         {seesTeam && <AttendanceToday t={team.data} loading={team.isLoading} failed={team.isError} />}
         {seesTeam && <WhosOut t={team.data} loading={team.isLoading} />}
