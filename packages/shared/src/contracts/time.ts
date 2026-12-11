@@ -397,7 +397,7 @@ export const policyPatchSchema = z.object({
   autoIdleEnabled: z.boolean().optional(),
   autoIdleMinutes: intish(1, 60).optional(),
   screenshotsEnabled: z.boolean().optional(),
-  screenshotIntervalMinutes: intish(5, 60).optional(),
+  screenshotIntervalMinutes: intish(1, 60).optional(),
   blurScreenshots: z.boolean().optional(),
   deductIdleFromPayroll: z.boolean().optional(),
   monthlyIdleAllowanceMinutes: intish(0, 600).optional(),

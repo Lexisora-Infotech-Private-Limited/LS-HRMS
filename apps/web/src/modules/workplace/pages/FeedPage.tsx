@@ -16,7 +16,7 @@ import { EotmPhoto } from '../components/EotmPhoto';
 import { ReviewPanel, ShareCard } from '../components/Contribute';
 import '../workplace.css';
 
-const PAGE = 10;
+const PAGE = 5;
 const TOOLS = ['B', 'I', 'H2', 'Link', 'Image', 'List'] as const;
 const KINDS: { value: 'BLOG' | 'MILESTONE' | 'UPDATE' | 'POLL'; label: string }[] = [
   { value: 'BLOG', label: 'Blog' },
