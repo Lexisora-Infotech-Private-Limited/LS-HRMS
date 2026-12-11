@@ -17,6 +17,8 @@ import {
   trackerPunchSchema,
   trackerSwitchSchema,
   trackerHandoverSchema,
+  trackerIdleAnswerSchema,
+  type TrackerIdleAnswer,
   type DaySummariesQuery,
   type IdleClaimDecideInput,
   type IdleClaimsQuery,
@@ -34,6 +36,8 @@ import {
 import { Public, RequirePerm } from '../../core/auth/decorators';
 import { requireContext } from '../../core/context/request-context';
 import { ZodPipe } from '../../core/http/zod.pipe';
+import { badRequest } from '../../core/http/errors';
+import { IdlePromptService } from './idle-prompt.service';
 import { DevicesService } from './devices.service';
 import { IngestService } from './ingest.service';
 import { ReviewService } from './review.service';
@@ -57,6 +61,7 @@ export class TrackerDeviceController {
     private readonly devices: DevicesService,
     private readonly ingest: IngestService,
     private readonly tctx: TrackerContextService,
+    private readonly idlePrompts: IdlePromptService,
   ) {}
 
   // ── sign-in & pairing ─────────────────────────────────────────────────
@@ -103,6 +108,12 @@ export class TrackerDeviceController {
   }
 
   @UseGuards(DeviceOnlyGuard)
+  @Get('coworkers')
+  coworkers() {
+    return this.ingest.coworkers(requireContext().employeeId!);
+  }
+
+  @UseGuards(DeviceOnlyGuard)
   @Get('today')
   today(@Req() req: Request) {
     void this.devices.touch(deviceIdOf(req)!);
@@ -135,8 +146,12 @@ export class TrackerDeviceController {
   @UseGuards(DeviceOnlyGuard)
   @Post('heartbeat')
   @HttpCode(200)
-  heartbeat(@Body(new ZodPipe(trackerHeartbeatSchema)) dto: TrackerHeartbeatInput, @Req() req: Request) {
-    return this.devices.heartbeat(deviceIdOf(req)!, requireContext().employeeId!, dto);
+  async heartbeat(@Body(new ZodPipe(trackerHeartbeatSchema)) dto: TrackerHeartbeatInput, @Req() req: Request) {
+    const employeeId = requireContext().employeeId!;
+    const res = await this.devices.heartbeat(deviceIdOf(req)!, employeeId, dto);
+    // The idle dialog open in the tracker → shown on the web too (it may be minimised).
+    await this.idlePrompts.report(employeeId, deviceIdOf(req)!, dto.idlePrompt);
+    return res;
   }
 
   @UseGuards(DeviceOnlyGuard)
@@ -179,7 +194,34 @@ export class TrackerDeviceController {
 @UseGuards(UserSessionGuard)
 @Controller('tracker')
 export class TrackerReviewController {
-  constructor(private readonly review: ReviewService) {}
+  constructor(
+    private readonly review: ReviewService,
+    private readonly idlePrompts: IdlePromptService,
+    private readonly ingest: IngestService,
+  ) {}
+
+  /** The web idle popup's "Internal meeting" picker (same list the tracker shows). */
+  @Get('idle-prompt/coworkers')
+  idleCoworkers() {
+    const me = requireContext().employeeId;
+    return me ? this.ingest.coworkers(me) : [];
+  }
+
+  /** The idle dialog open in my desktop tracker right now (null = none): the web shows it too. */
+  @Get('idle-prompt')
+  idlePrompt() {
+    const me = requireContext().employeeId;
+    return { prompt: me ? this.idlePrompts.current(me) : null };
+  }
+
+  /** Answer the tracker's idle dialog from the web (relayed to the tracker, which applies it). */
+  @Post('idle-prompt/answer')
+  @HttpCode(200)
+  answerIdlePrompt(@Body(new ZodPipe(trackerIdleAnswerSchema)) dto: TrackerIdleAnswer) {
+    const me = requireContext().employeeId;
+    if (!me) throw badRequest('No employee profile for this account');
+    return this.idlePrompts.answer(me, dto);
+  }
 
   @Get('idle-claims')
   claims(@Query(new ZodPipe(idleClaimsQuery)) q: IdleClaimsQuery) {

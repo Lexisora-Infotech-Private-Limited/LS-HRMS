@@ -221,6 +221,17 @@ img {
   border-radius: var(--radius-md);
   padding: 8px 10px;
 }
+.tw-idle-coworkers {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.tw-idle-coworkers .btn {
+  justify-content: flex-start;
+  text-align: left;
+}
 .tw-link {
   border: 0;
   background: transparent;

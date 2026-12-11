@@ -2,6 +2,8 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { ComponentType } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ShotToast, ViewState } from '@tracker-shared/ipc';
+import { DEFAULT_IDLE_REASONS } from '@lexisora/shared';
+import { idleReasonViews } from '../../main/app/view-model';
 
 /**
  * Renderer smoke tests: every screen and state from the wireframe renders from a ViewState
@@ -168,7 +170,7 @@ describe('main window shell', () => {
     const { MainApp } = mods;
     expect(text(<MainApp />)).toContain('Starting Lexisora Tracker');
     expect(pushState).toBeTypeOf('function');
-    pushState!(working({ online: false, queued: 6, idle: { cause: 'NO_INPUT', title: "You've been idle for 5 minutes", body: 'No keyboard or mouse input since 11:42. Idle time is paused from your worked hours until you choose.', since: '11:42', until: null, claimsAllowed: true } }));
+    pushState!(working({ online: false, queued: 6, idle: { cause: 'NO_INPUT', title: "You've been idle for 5 minutes", body: 'No keyboard or mouse input since 11:42. Idle time is paused from your worked hours until you choose.', since: '11:42', until: null, claimsAllowed: true, reasons: idleReasonViews(DEFAULT_IDLE_REASONS, true) } }));
     const t = text(<MainApp />);
     expect(t).toContain('Lexisora Tracker');
     expect(t).toContain('Offline · tracking locally');
@@ -263,11 +265,16 @@ describe('tracker tab', () => {
     expect(html(<mods.Home s={working()} />)).toMatch(/>Punch out</);
   });
 
-  it('idle dialog offers the three choices (claim hidden when HR turned claims off)', () => {
-    const idle = { cause: 'LOCK' as const, title: 'Your PC was locked from 13:05 to 13:52', body: 'The screen was locked.', since: '13:05', until: '13:52', claimsAllowed: true };
-    const t = text(<mods.IdleDialog idle={idle} />);
-    for (const s of ['Your PC was locked from 13:05 to 13:52', 'I was working (meeting / call)', 'Count it as a break', 'Mark as idle & resume']) expect(t).toContain(s);
-    expect(text(<mods.IdleDialog idle={{ ...idle, claimsAllowed: false }} />)).not.toContain('I was working');
+  it('idle dialog shows the admin\'s top-level buttons: Meeting › / Break › / Others (claims off → breaks + Mark as idle)', () => {
+    const base = { cause: 'LOCK' as const, title: 'Your PC was locked from 13:05 to 13:52', body: 'The screen was locked.', since: '13:05', until: '13:52' };
+    const t = text(<mods.IdleDialog idle={{ ...base, claimsAllowed: true, reasons: idleReasonViews(DEFAULT_IDLE_REASONS, true) }} />);
+    for (const s of ['Your PC was locked from 13:05 to 13:52', 'Meeting ›', 'Break ›', 'Others']) expect(t).toContain(s);
+    expect(t).not.toContain('Client meeting'); // inside the Meeting group
+    const off = text(<mods.IdleDialog idle={{ ...base, claimsAllowed: false, reasons: idleReasonViews(DEFAULT_IDLE_REASONS, false) }} />);
+    expect(off).not.toContain('Meeting');
+    expect(off).not.toContain('Others');
+    expect(off).toContain('Break ›');
+    expect(off).toContain('Mark as idle & resume');
   });
 });
 

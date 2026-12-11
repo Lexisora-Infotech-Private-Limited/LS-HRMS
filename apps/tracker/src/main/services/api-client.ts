@@ -7,6 +7,7 @@ import type {
   TrackerBatch,
   TrackerBatchResult,
   TrackerConfirmResult,
+  TrackerCoworker,
   TrackerHeartbeatInput,
   TrackerHeartbeatResult,
   TrackerLoginInput,
@@ -156,6 +157,11 @@ export class ApiClient {
   async tasks(): Promise<TrackerTask[]> {
     const r = await this.request<TrackerTask[] | { items: TrackerTask[] }>('GET', '/tracker/tasks');
     return Array.isArray(r) ? r : (r?.items ?? []);
+  }
+
+  /** Idle dialog "Internal meeting" picker. */
+  coworkers() {
+    return this.request<TrackerCoworker[]>('GET', '/tracker/coworkers');
   }
 
   today() {

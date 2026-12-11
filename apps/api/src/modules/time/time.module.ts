@@ -12,6 +12,7 @@ import { PolicyService } from './services/policy.service';
 import { RegularizationService } from './services/regularization.service';
 import { TimesheetService } from './services/timesheet.service';
 import { WorkforceService } from './services/workforce.service';
+import { IdleReasonsService } from './services/idle-reasons.service';
 import { WorkforceController } from './workforce.controller';
 
 /**
@@ -34,7 +35,8 @@ import { WorkforceController } from './workforce.controller';
     ApprovalService,
     WorkforceService,
     TimeRegistry,
+    IdleReasonsService,
   ],
-  exports: [AttendanceService, PeriodLockService, PolicyService, TimesheetService],
+  exports: [AttendanceService, PeriodLockService, PolicyService, TimesheetService, IdleReasonsService],
 })
 export class TimeModule {}

@@ -9,6 +9,7 @@ import {
   type TrackerBatch,
   type TrackerBatchResult,
   type TrackerConfirmResult,
+  type TrackerCoworker,
   type TrackerPerTask,
   type TrackerPunchInput,
   type TrackerPunchResult,
@@ -121,6 +122,17 @@ export class IngestService {
       todaySeconds: perTask.get(t.id) ?? 0,
     });
     return [...live.map((t) => map(t, false)), ...standing.map((t) => map(t, true))];
+  }
+
+  /** Idle dialog "Internal meeting" picker: everyone else in the tenant, active employees only. */
+  async coworkers(employeeId: string): Promise<TrackerCoworker[]> {
+    const rows = await this.prisma.employee.findMany({
+      where: { status: { not: 'EXITED' }, id: { not: employeeId } },
+      orderBy: { fullName: 'asc' },
+      select: { id: true, fullName: true, empCode: true },
+      take: 500,
+    });
+    return rows.map((e) => ({ id: e.id, name: `${e.fullName} · ${e.empCode}` }));
   }
 
   // ── today ───────────────────────────────────────────────────────────────
@@ -316,6 +328,7 @@ export class IngestService {
         : [];
       const taskById = new Map(tasks.map((t) => [t.id, t]));
       const emp = await this.tctx.employee(employeeId);
+      const approverMode = v.ok.some((s) => s.kind === 'IDLE') ? await this.tctx.claimApproverFor(emp) : 'MANAGER';
 
       const segRows: Prisma.ActivitySegmentCreateManyInput[] = [];
       const claimRows: Prisma.IdleClaimCreateManyInput[] = [];
@@ -361,12 +374,16 @@ export class IngestService {
             projectId: task?.projectId ?? null,
             note: s.note ?? null,
             claimType: s.claimType ?? 'WORKING',
-            status: 'PENDING',
+            // No approval step: "Working / meeting / call" or idle with a reason counts as work as soon as it is
+            // submitted. The lead sees the reason (Approvals › Idle reasons) and can still mark it "not work".
+            status: 'APPROVED',
+            decidedAt: now,
             reviewerEmployeeId: pickClaimReviewer({
               employeeId,
               projectLeadId: task?.project.leadEmployeeId,
               projectIsInternal: task?.project.isInternal,
               managerId: emp.managerId,
+              mode: approverMode,
             }),
           });
         }
@@ -470,19 +487,26 @@ export class IngestService {
     claims: Prisma.IdleClaimCreateManyInput[],
     taskById: Map<string, { key: string }>,
   ) {
+    // No reviewer (policy "HR team", or no reporting manager) → everyone in HR.
+    const HR = '__hr__';
     const byReviewer = new Map<string, Prisma.IdleClaimCreateManyInput[]>();
-    for (const c of claims) if (c.reviewerEmployeeId) byReviewer.set(c.reviewerEmployeeId, [...(byReviewer.get(c.reviewerEmployeeId) ?? []), c]);
+    for (const c of claims) {
+      const k = c.reviewerEmployeeId ?? HR;
+      byReviewer.set(k, [...(byReviewer.get(k) ?? []), c]);
+    }
+    const claimant = claims[0] ? await this.notifications.usersForEmployees([claims[0].employeeId]) : [];
     for (const [rid, list] of byReviewer) {
-      const users = await this.notifications.usersForEmployees([rid]);
+      const users = (rid === HR ? await this.notifications.usersWithPermission('employees.manage') : await this.notifications.usersForEmployees([rid])).filter((u) => !claimant.includes(u));
+      if (!users.length) continue;
       const first = list[0]!;
       const key = first.taskId ? taskById.get(first.taskId)?.key : null;
-      const what = first.claimType === 'IDLE' ? `sent a reason for ${first.minutes} min idle` : `marked ${first.minutes} min idle as working`;
+      const what = first.claimType === 'IDLE' ? `gave a reason for ${first.minutes} min idle` : `was working (meeting / call) for ${first.minutes} min idle`;
       await this.notifications.notify({
         userIds: users,
-        type: 'approval',
+        type: 'tracker',
         title: `${name.split(' ')[0]} ${what}${key ? ` (${key})` : ''}`,
-        body: list.length > 1 ? `${list.length} idle claims awaiting review` : (first.note ?? undefined),
-        link: '/approvals',
+        body: list.length > 1 ? `${list.length} idle reasons · counted as work` : `${first.note ? `“${first.note}” · ` : ''}counted as work`,
+        link: '/approvals?tab=idle',
         from: name,
       });
     }

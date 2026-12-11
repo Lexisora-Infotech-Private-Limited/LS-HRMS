@@ -1,4 +1,4 @@
-import { activeTimezone, isUk, POLICY_BOOL_FIELDS, UK_NATION_LABELS, UK_NATIONS, regionText } from '@lexisora/shared';
+import { activeTimezone, IDLE_CLAIM_APPROVER_LABEL, IDLE_CLAIM_APPROVERS, isUk, POLICY_BOOL_FIELDS, UK_NATION_LABELS, UK_NATIONS, regionText } from '@lexisora/shared';
 import { useMe } from '@/lib/auth';
 import { useState, type CSSProperties } from 'react';
 import type { AttendancePolicyDto, LocationRow, PolicyUpdateResult, ShiftAllocationRow, ShiftRow } from '@lexisora/shared';
@@ -477,7 +477,7 @@ const NUM_RANGE: Record<NumKey, [number, number, number?]> = {
   maxRegularizationsPerMonth: [0, 31],
   regularizationWindowDays: [1, 60],
 };
-type SelectKey = 'latePenaltySource' | 'idleDeductionMode';
+type SelectKey = 'latePenaltySource' | 'idleDeductionMode' | 'idleClaimApprover';
 const SELECT_OPTIONS: Record<SelectKey, { value: string; label: string }[]> = {
   latePenaltySource: [
     { value: 'LEAVE_THEN_LOP', label: 'Leave first, then LOP' },
@@ -488,6 +488,7 @@ const SELECT_OPTIONS: Record<SelectKey, { value: string; label: string }[]> = {
     { value: 'SHORTFALL_ONLY', label: 'Only the shortfall' },
     { value: 'ALL_IDLE', label: 'All idle time' },
   ],
+  idleClaimApprover: IDLE_CLAIM_APPROVERS.map((value) => ({ value, label: IDLE_CLAIM_APPROVER_LABEL[value] })),
 };
 
 export function PolicyPage() {
@@ -620,6 +621,7 @@ export function PolicyPage() {
           {num('Screenshot interval', 'screenshotIntervalMinutes', 'min')}
           {num('Monthly idle allowance before deduction', 'monthlyIdleAllowanceMinutes', 'min')}
           {select('Idle deducted from payroll', 'idleDeductionMode')}
+          {select('Idle reasons (“Working / meeting / call” or idle with a reason) shown to · counted as work, they can mark “not work”', 'idleClaimApprover')}
           {num('Break reminder after continuous work', 'breakReminderMinutes', 'min')}
           {num('Screenshot retention', 'screenshotRetentionDays', 'days')}
           {num('Offline data retention on device', 'offlineRetentionDays', 'days')}

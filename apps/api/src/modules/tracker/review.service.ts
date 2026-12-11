@@ -26,7 +26,8 @@ import { addDays, dateKeyOf, dbDate, weekStartOf } from './tracker.rules';
 
 const fmtHm = (d: Date) => new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false }).format(d);
 
-export type ViewerScope = { all: boolean; self: string | null; reports: Set<string>; ledProjects: Set<string> };
+/** `hr`: may decide idle claims that have no reviewer (policy "HR team", or the employee has no manager). */
+export type ViewerScope = { all: boolean; self: string | null; reports: Set<string>; ledProjects: Set<string>; hr?: boolean };
 
 /**
  * Reviewer-facing reads and decisions (used inside time's approvals UI and attendance):
@@ -61,7 +62,7 @@ export class ReviewService {
       me ? this.org.reportTree(me) : Promise.resolve([] as string[]),
       me ? this.prisma.project.findMany({ where: { leadEmployeeId: me }, select: { id: true } }) : Promise.resolve([] as { id: string }[]),
     ]);
-    return { all: false, self: me, reports: new Set(reports), ledProjects: new Set(led.map((p) => p.id)) };
+    return { all: false, self: me, reports: new Set(reports), ledProjects: new Set(led.map((p) => p.id)), hr: this.isHr(ctx) };
   }
 
   /** Screenshot visibility: own, RM chain, project lead of the shot's project, admin. */
@@ -86,7 +87,13 @@ export class ReviewService {
   // ── idle claims ─────────────────────────────────────────────────────────
   private canDecideClaim(s: ViewerScope, c: Pick<IdleClaim, 'employeeId' | 'reviewerEmployeeId' | 'projectId'>) {
     if (c.employeeId === s.self) return false; // no self-review
-    return s.all || c.reviewerEmployeeId === s.self || (!!c.projectId && s.ledProjects.has(c.projectId)) || s.reports.has(c.employeeId);
+    return (
+      s.all ||
+      c.reviewerEmployeeId === s.self ||
+      (!!s.hr && !c.reviewerEmployeeId) ||
+      (!!c.projectId && s.ledProjects.has(c.projectId)) ||
+      s.reports.has(c.employeeId)
+    );
   }
 
   async listClaims(q: IdleClaimsQuery): Promise<IdleClaimRow[]> {
@@ -98,8 +105,8 @@ export class ReviewService {
     if (q.employeeId) {
       where.employeeId = q.employeeId;
       if (!s.all && q.employeeId !== s.self && !s.reports.has(q.employeeId)) {
-        // project leads see claims on their projects (or routed to them)
-        where.OR = [{ reviewerEmployeeId: s.self ?? '__none__' }, { projectId: { in: [...s.ledProjects] } }];
+        // project leads see claims on their projects (or routed to them); HR sees the ones with no reviewer
+        where.OR = [{ reviewerEmployeeId: s.self ?? '__none__' }, { projectId: { in: [...s.ledProjects] } }, ...(s.hr ? [{ reviewerEmployeeId: null }] : [])];
       }
     } else if (!s.all) {
       where.OR = [
@@ -107,21 +114,28 @@ export class ReviewService {
         { projectId: { in: [...s.ledProjects] } },
         { employeeId: { in: [...s.reports] } },
         ...(s.self ? [{ employeeId: s.self }] : []),
+        ...(s.hr ? [{ reviewerEmployeeId: null }] : []),
       ];
     }
-    const claims = await this.prisma.idleClaim.findMany({ where, orderBy: [{ workDate: 'desc' }, { startAt: 'asc' }], take: 300 });
+    if (q.mine) where.employeeId = s.self ?? '__none__';
+    let claims = await this.prisma.idleClaim.findMany({ where, orderBy: [{ workDate: 'desc' }, { startAt: 'asc' }], take: 300 });
+    // "Waiting for my approval": only the claims I may decide.
+    if (q.toReview) claims = claims.filter((c) => this.canDecideClaim(s, c));
     return this.claimRows(claims, s);
   }
 
   private async claimRows(claims: IdleClaim[], s: ViewerScope): Promise<IdleClaimRow[]> {
     const empIds = [...new Set(claims.flatMap((c) => [c.employeeId, c.reviewerEmployeeId].filter((x): x is string => !!x)))];
     const taskIds = [...new Set(claims.map((c) => c.taskId).filter((x): x is string => !!x))];
-    const [emps, tasks] = await Promise.all([
+    const deciderIds = [...new Set(claims.map((c) => c.decidedByUserId).filter((x): x is string => !!x))];
+    const [emps, tasks, deciders] = await Promise.all([
       this.prisma.employee.findMany({ where: { id: { in: empIds } }, select: { id: true, fullName: true } }),
       taskIds.length ? this.prisma.task.findMany({ where: { id: { in: taskIds } }, select: { id: true, key: true, title: true } }) : Promise.resolve([]),
+      deciderIds.length ? this.prisma.user.findMany({ where: { id: { in: deciderIds } }, select: { id: true, name: true } }) : Promise.resolve([] as { id: string; name: string }[]),
     ]);
     const e = new Map(emps.map((x) => [x.id, x.fullName]));
     const t = new Map(tasks.map((x) => [x.id, x]));
+    const u = new Map(deciders.map((x) => [x.id, x.name]));
     return claims.map((c) => ({
       id: c.id,
       employee: { id: c.employeeId, name: e.get(c.employeeId) ?? '—' },
@@ -135,6 +149,7 @@ export class ReviewService {
       status: c.status as IdleClaimRow['status'],
       reviewer: c.reviewerEmployeeId ? { id: c.reviewerEmployeeId, name: e.get(c.reviewerEmployeeId) ?? '—' } : null,
       decidedAt: c.decidedAt?.toISOString() ?? null,
+      decidedByName: c.decidedByUserId ? (u.get(c.decidedByUserId) ?? null) : null,
       comment: c.comment,
       canDecide: this.canDecideClaim(s, c),
     }));
@@ -221,9 +236,13 @@ export class ReviewService {
     this.events.emit('tracker.segmentsIngested', { employeeId: c.employeeId, workDates: [dateKey] });
   }
 
+  /** Claims waiting for my approval: routed to me, plus (HR) the ones with no reviewer. Never my own. */
   async pendingClaimCount(ctx: RequestContext) {
     if (!ctx.employeeId) return 0;
-    return this.prisma.idleClaim.count({ where: { status: 'PENDING', reviewerEmployeeId: ctx.employeeId } });
+    const hr = this.isHr(ctx);
+    return this.prisma.idleClaim.count({
+      where: { status: 'PENDING', employeeId: { not: ctx.employeeId }, OR: [{ reviewerEmployeeId: ctx.employeeId }, ...(hr ? [{ reviewerEmployeeId: null }] : [])] },
+    });
   }
 
   // ── screenshots ─────────────────────────────────────────────────────────

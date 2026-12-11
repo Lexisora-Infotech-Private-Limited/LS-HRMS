@@ -1,7 +1,7 @@
 import { activeTimezone } from '@lexisora/shared';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ReviewItem } from '@lexisora/shared';
 import { ErrorBlock, Loading, Tag, toneFor } from '@/components/ui';
 import { Icon, type IconName } from '@/components/icons';
@@ -12,12 +12,13 @@ import { fileUrl, post } from '@/lib/api';
 import { useCan } from '@/lib/auth';
 import { useAction } from '@/lib/query';
 import { onRealtime } from '@/lib/socket';
-import { ScreenshotIntervalEditor } from '@/modules/tracker/widgets';
+import { IdleClaimsInbox, ScreenshotIntervalEditor } from '@/modules/tracker/widgets';
+import { trackerApi, trackerKeys } from '@/modules/tracker/api';
 import { hmm, tk, useApproval, useApprovals, useRegs } from '../api';
 import '../time.css';
 import { CorrectionsPanel } from './CorrectionsPanel';
 
-type Level = '1' | '2' | 'c';
+type Level = '1' | '2' | 'c' | 'i';
 type Status = 'PENDING' | 'APPROVED' | 'RETURNED' | 'ALL';
 
 export default function ApprovalsPage() {
@@ -25,20 +26,32 @@ export default function ApprovalsPage() {
   const canTs = can(['timesheet.approve.l1', 'timesheet.approve.l2']);
   const canCorr = can(['attendance.regularize.approve', 'attendance.manage']);
   const [params, setParams] = useSearchParams();
-  const [level, setLevelState] = useState<Level>(() => (params.get('tab') === 'corrections' && canCorr) || !canTs ? 'c' : '1');
+  const [level, setLevelState] = useState<Level>(() =>
+    params.get('tab') === 'idle' ? 'i' : params.get('tab') === 'corrections' && canCorr ? 'c' : canTs ? '1' : canCorr ? 'c' : 'i',
+  );
   const [status, setStatus] = useState<Status>('PENDING');
   const [sel, setSel] = useState<string | null>(null);
-  const q = useApprovals(level === 'c' ? 1 : Number(level), status, canTs);
+  const q = useApprovals(level === 'c' || level === 'i' ? 1 : Number(level), status, canTs);
   const regs = useRegs('PENDING', canCorr && !canTs);
+  // Idle claims waiting for me (same query as the tab's list, so the count and the list agree).
+  const claims = useQuery({
+    queryKey: [...trackerKeys.claims, 'inbox', 'PENDING'],
+    queryFn: () => trackerApi.idleClaims({ toReview: true, status: 'PENDING' }),
+  });
   const qc = useQueryClient();
   const data = q.data;
   const setLevel = (v: Level) => {
     setLevelState(v);
     setSel(null);
-    setParams(v === 'c' ? { tab: 'corrections' } : {}, { replace: true });
+    setParams(v === 'c' ? { tab: 'corrections' } : v === 'i' ? { tab: 'idle' } : {}, { replace: true });
   };
+  useEffect(() => {
+    const t = params.get('tab');
+    if (t === 'idle' && level !== 'i') setLevelState('i');
+  }, [params, level]);
 
   useEffect(() => onRealtime('approvals.counts', () => void qc.invalidateQueries({ queryKey: ['time'] })), [qc]);
+  useEffect(() => onRealtime('notification', () => void qc.invalidateQueries({ queryKey: trackerKeys.claims })), [qc]);
   // First load: open the level the viewer can act on.
   useEffect(() => {
     if (data && !data.canL1 && data.canL2 && level === '1') setLevelState('2');
@@ -49,6 +62,7 @@ export default function ApprovalsPage() {
     ...(canTs && data?.canL1 !== false ? [{ value: '1' as Level, label: 'Level 1 · Project Lead', icon: 'folder' as IconName, tone: 'blue' as RcTone, count: data?.counts.l1 ?? 0 }] : []),
     ...(canTs && data?.canL2 !== false ? [{ value: '2' as Level, label: 'Level 2 · Reporting Manager', icon: 'users' as IconName, tone: 'violet' as RcTone, count: data?.counts.l2 ?? 0 }] : []),
     ...(canCorr ? [{ value: 'c' as Level, label: 'Attendance corrections', icon: 'calendarCheck' as IconName, tone: 'green' as RcTone, count: corrections }] : []),
+    { value: 'i' as Level, label: 'Idle reasons', icon: 'hourglass' as IconName, tone: 'amber' as RcTone, count: claims.data?.length ?? 0 },
   ];
   const items = data?.items ?? [];
   const flagged = items.reduce((s, r) => s + r.flags, 0);
@@ -70,7 +84,7 @@ export default function ApprovalsPage() {
           )
         }
       />
-      {level !== 'c' && (
+      {level !== 'c' && level !== 'i' && (
         <div className="rc-toolbar">
           <RcSeg<Status>
             label="Status"
@@ -81,7 +95,9 @@ export default function ApprovalsPage() {
           <span className="rc-count"><b className="tnum">{items.length}</b> {items.length === 1 ? 'timesheet' : 'timesheets'}</span>
         </div>
       )}
-      {level === 'c' ? (
+      {level === 'i' ? (
+        <IdleClaimsInbox />
+      ) : level === 'c' ? (
         <CorrectionsPanel />
       ) : (
         <div className="time-appr ta-split">
