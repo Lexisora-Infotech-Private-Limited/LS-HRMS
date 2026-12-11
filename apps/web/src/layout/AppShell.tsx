@@ -17,6 +17,7 @@ import { AlertToastProvider, alertSoundOn, previewAlertSound, setAlertSound } fr
 import { selfStatus, StatusMenuSection } from '@/components/presence';
 import { SidebarNav } from './SidebarNav';
 import { TrackerHandoverDialog } from '@/components/TrackerHandoverDialog';
+import { TrackerIdlePromptDialog } from '@/modules/tracker/IdlePromptDialog';
 
 export function AppShell() {
   const me = useMe();
@@ -111,7 +112,7 @@ export function AppShell() {
       <div className={`shell-col${fullHeight ? ' shell-col-full' : ''}`}>
         {/* Background watchers live outside the top bar so they keep running where the bar is hidden. */}
         {/* Portalled to <body>: a parent's backdrop-filter / transform would otherwise trap these fixed dialogs. */}
-        {createPortal(<><LatePunchDialog /><IdleWatcher /><ShiftDoneDialog /><TrackerHandoverDialog /></>, document.body)}
+        {createPortal(<><LatePunchDialog /><IdleWatcher /><TrackerIdlePromptDialog /><ShiftDoneDialog /><TrackerHandoverDialog /></>, document.body)}
         <PresenceSync />
         {/* Comms hub: no top bar on desktop, so the chat gets the full height (phones keep it for the menu button). */}
         <header className={`topbar${fullHeight ? ' topbar-off' : ''}`}>

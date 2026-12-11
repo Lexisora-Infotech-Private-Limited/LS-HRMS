@@ -4,6 +4,7 @@ import { DevicesController } from './devices.controller';
 import { DevicesService } from './devices.service';
 import { IngestService } from './ingest.service';
 import { ReviewService } from './review.service';
+import { IdlePromptService } from './idle-prompt.service';
 import { TimePort } from './time-port';
 import { TrackerContextService } from './tracker-context.service';
 import { TrackerAlertsService } from './tracker-alerts.service';
@@ -21,7 +22,7 @@ import { TrackerJobs } from './tracker.jobs';
   imports: [TimeModule],
   // TrackerReleasesController first: its static 'releases/latest' must not be shadowed by a param route.
   controllers: [TrackerReleasesController, TrackerDeviceController, TrackerReviewController, DevicesController],
-  providers: [TrackerContextService, TrackerAlertsService, DevicesService, IngestService, ReviewService, TimePort, TrackerJobs, DeviceOnlyGuard, UserSessionGuard],
+  providers: [TrackerContextService, TrackerAlertsService, DevicesService, IngestService, ReviewService, IdlePromptService, TimePort, TrackerJobs, DeviceOnlyGuard, UserSessionGuard],
   exports: [IngestService, ReviewService, DevicesService],
 })
 export class TrackerModule {}

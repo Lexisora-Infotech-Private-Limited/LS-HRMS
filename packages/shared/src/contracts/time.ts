@@ -417,8 +417,17 @@ export const policyPatchSchema = z.object({
   timesheetRequired: z.boolean().optional(),
   trackerRequired: z.boolean().optional(),
   punchInReminder: z.boolean().optional(),
+  idleClaimApprover: z.enum(['MANAGER', 'PROJECT_LEAD', 'HR']).optional(),
 });
 export type PolicyPatch = z.infer<typeof policyPatchSchema>;
+/** Who approves idle claims ("Working / meeting" or "Idle" with a reason). */
+export const IDLE_CLAIM_APPROVERS = ['MANAGER', 'PROJECT_LEAD', 'HR'] as const;
+export type IdleClaimApprover = (typeof IDLE_CLAIM_APPROVERS)[number];
+export const IDLE_CLAIM_APPROVER_LABEL: Record<IdleClaimApprover, string> = {
+  MANAGER: 'Reporting manager / team lead',
+  PROJECT_LEAD: 'Project lead, else reporting manager',
+  HR: 'HR team',
+};
 export type AttendancePolicyDto = {
   audience: 'OFFICE' | 'REMOTE';
   biometricMandatory: boolean;
@@ -449,6 +458,7 @@ export type AttendancePolicyDto = {
   timesheetRequired: boolean;
   trackerRequired: boolean;
   punchInReminder: boolean;
+  idleClaimApprover: 'MANAGER' | 'PROJECT_LEAD' | 'HR';
   version: number;
   updatedAt: string;
   updatedByName: string | null;

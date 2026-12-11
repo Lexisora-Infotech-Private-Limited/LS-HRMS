@@ -8,6 +8,8 @@ import type {
   TrackerBreakCommand,
   TrackerCoworker,
   TrackerEvent,
+  TrackerIdlePrompt,
+  TrackerIdleResolveCommand,
   TrackerLoginResponse,
   TrackerMode,
   TrackerPunchInput,
@@ -103,6 +105,7 @@ const SOCKET = {
   syncNow: 'command.syncNow',
   switchTask: 'command.switchTask',
   breakCommand: 'command.break',
+  idleResolve: 'command.idleResolve',
 } as const;
 
 /** "Punched in on the web portal at 19:08 · tracking started" */
@@ -182,6 +185,8 @@ export class TrackerController {
   private todayGen = 0;
   /** The push channel reconnected: apply a missed web sign-out break once the server view is current. */
   private breakCatchUp = false;
+  /** `since` of the idle dialog last reported to the server (null = none): a change is reported at once. */
+  private reportedIdleSince: string | null = null;
   private lastTickWall: number | null = null;
   private lastSave = 0;
   private lastTray = '';
@@ -457,6 +462,8 @@ export class TrackerController {
       // While a forward clock jump is unconfirmed (it may be sleep without a suspend signal) the
       // idle detector waits: skipped ticks cost nothing, worked time comes from segment spans.
       if (!this.clock.unsettled) this.handleOutput(this.engine.tick(now, idleSec, this.screenLocked()));
+      // The idle dialog opened / closed (answered here, on the web, or by punching out): tell the web now.
+      if (this.creds && (this.idlePromptWire()?.since ?? null) !== this.reportedIdleSince) void this.heartbeat();
       this.checkShiftDone(now);
       this.maybeInstall(); // a downloaded update goes in as soon as the user isn't punched in
       if (now - this.lastSave > 15_000) {
@@ -657,6 +664,7 @@ export class TrackerController {
     rt.on(SOCKET.syncNow, () => void this.sync.flush());
     rt.on(SOCKET.switchTask, (p: SwitchCommand | null) => void this.remoteSwitch(p));
     rt.on(SOCKET.breakCommand, (p: TrackerBreakCommand | null) => this.remoteBreak(p));
+    rt.on(SOCKET.idleResolve, (p: TrackerIdleResolveCommand | null) => this.remoteIdleResolve(p));
     rt.onStatus = (connected) => {
       if (!connected) return;
       this.breakCatchUp = true;
@@ -672,12 +680,16 @@ export class TrackerController {
     try {
       // Away (locked / asleep) isn't timing anything either — the task board shows the task as paused.
       const status = this.engine.status === 'OUT' ? 'OUT' : this.engine.prompting || this.engine.away ? 'IDLE' : this.engine.status;
+      const idlePrompt = this.idlePromptWire();
+      this.reportedIdleSince = idlePrompt?.since ?? null;
       const r = await this.api.heartbeat({
         status,
         taskId: this.engine.activeTaskId,
         queueDepth: this.store.queue.size,
         appVersion: this.opts.appVersion,
         displays: Math.min(12, Math.max(1, screen.getAllDisplays().length)),
+        // The idle dialog open here is shown on the web too, so it can be answered there.
+        idlePrompt,
       });
       if (r.deviceStatus === 'REVOKED') return this.onRevoked('This device was revoked by HR. Sign in again to pair it.');
       if (r.serverTime) this.verifyClock(r.serverTime);
@@ -2078,9 +2090,9 @@ export class TrackerController {
       void this.remoteSwitch(cmd);
     }
     const msg = idleReason
-      ? `Idle reason sent for review · ${mins} min counts as work once approved`
+      ? `Idle reason submitted · ${mins} min counted as active time`
       : resolution === 'WORKING'
-        ? 'Idle marked as work · sent for PL review'
+        ? `Submitted · ${mins} min counted as active time`
         : resolution === 'BREAK'
           ? 'Idle counted as break'
           : `Idle logged · ${mins} min deducted`;
@@ -2241,7 +2253,7 @@ export class TrackerController {
     this.tab = 'track';
     this.log.add(v?.cause === 'NO_INPUT' ? `No input for ${this.cache.policy?.idleThresholdMin ?? 5} min → idle` : (v?.title ?? 'Idle'));
     this.opts.shell.attention();
-    if (!this.opts.shell.mainFocused()) this.opts.shell.notify(v?.title ?? "You've been idle", 'Choose how to count this time in Lexisora Tracker.', () => this.openMain('track'));
+    if (!this.opts.shell.mainFocused()) this.opts.shell.notify(v?.title ?? "You've been idle", 'Choose how to count this time in Lexisora Tracker or on the web portal.', () => this.openMain('track'));
     this.saveSnapshot();
   }
 
@@ -2255,12 +2267,39 @@ export class TrackerController {
     });
   }
 
+  /** The open idle dialog as sent with the heartbeat (the web shows the same dialog). */
+  private idlePromptWire(): TrackerIdlePrompt | null {
+    const st = this.engine.idleState;
+    if (!this.engine.prompting || st.phase !== 'PROMPT') return null;
+    const v = this.idleView(this.now());
+    if (!v) return null;
+    return { since: iso(st.since), title: v.title.slice(0, 200), body: v.body.slice(0, 400), claimsAllowed: v.claimsAllowed };
+  }
+
+  /**
+   * The idle dialog was answered on the web: applied exactly like a click here, but only for the same
+   * idle period (`since`) — an old answer never resolves a newer idle time.
+   */
+  private remoteIdleResolve(p: TrackerIdleResolveCommand | null) {
+    const st = this.engine.idleState;
+    if (!p || this.view !== 'home' || !this.engine.prompting || st.phase !== 'PROMPT') return;
+    const since = Date.parse(p.since);
+    if (!Number.isFinite(since) || Math.abs(since - st.since) > 2000) return;
+    const r = this.resolveIdle(p.resolution, p.note, p.claimType);
+    if (r.ok) {
+      this.log.add('Idle answered on the web portal');
+      this.opts.shell.toast(r.message ? `Answered on the web · ${r.message}` : 'Answered on the web');
+    }
+    void this.heartbeat();
+    this.push();
+  }
+
   private idleView(now: number) {
     const st = this.engine.idleState;
     if (st.phase !== 'PROMPT') return null;
     const threshold = this.cache.policy?.idleThresholdMin ?? Math.max(1, Math.round(this.engine.config.idleThresholdSec / 60));
     const until = st.cause === 'NO_INPUT' ? null : (st.inputAt ?? now);
-    return vm.idleDialog(st.cause, st.since, until, threshold, this.cache.policy?.idleClaimsAllowed ?? true);
+    return vm.idleDialog(st.cause, st.since, until, threshold, this.cache.policy?.idleClaimsAllowed ?? true, this.cache.policy?.idleReasons);
   }
 
   // ── dev "prototype controls" ─────────────────────────────────────────────

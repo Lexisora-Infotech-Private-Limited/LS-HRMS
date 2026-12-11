@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { IdleReasonNode } from './idle-reasons';
 
 /**
  * Contract between the Windows desktop tracker (apps/tracker), the API (modules/tracker)
@@ -76,6 +77,8 @@ export type TrackerPolicyResponse = TrackerPolicy & {
   modeMessage: string | null;
   /** Admin / CEO: never asked to punch in ("Start your day?" is not shown). */
   punchExempt?: boolean;
+  /** The idle popup's buttons for this employee (Admin › Idle reasons). Older servers leave it out → DEFAULT_IDLE_REASONS. */
+  idleReasons?: IdleReasonNode[];
   /** ISO; changes whenever HR saves the policy (compare to detect a push). */
   updatedAt: string;
   serverTime: string;
@@ -315,12 +318,26 @@ export const trackerPunchSchema = z.object({
 export type TrackerPunchInput = z.infer<typeof trackerPunchSchema>;
 
 export const TRACKER_LIVE_STATUSES = ['OUT', 'WORKING', 'BREAK', 'IDLE'] as const;
+/**
+ * The idle dialog open in the tracker ("You've been idle…"), mirrored on the web so it can be answered
+ * there too (the tracker may be minimised). `since` (ISO) identifies the idle period.
+ */
+export const trackerIdlePromptSchema = z.object({
+  since: z.string().datetime(),
+  title: z.string().max(200),
+  body: z.string().max(400),
+  claimsAllowed: z.boolean(),
+});
+export type TrackerIdlePrompt = z.infer<typeof trackerIdlePromptSchema>;
+
 export const trackerHeartbeatSchema = z.object({
   status: z.enum(TRACKER_LIVE_STATUSES),
   taskId: z.string().nullable().optional(),
   queueDepth: z.number().int().min(0).default(0),
   appVersion: z.string().max(40).optional(),
   displays: z.number().int().min(1).max(12).optional(),
+  /** Idle dialog open now (null = none). Left out by older trackers (unknown). */
+  idlePrompt: trackerIdlePromptSchema.nullable().optional(),
 });
 export type TrackerHeartbeatInput = z.infer<typeof trackerHeartbeatSchema>;
 export type TrackerHeartbeatResult = {
@@ -437,7 +454,26 @@ export const TRACKER_SOCKET_EVENTS = {
   switchTask: 'command.switchTask', // TrackerSwitchCommand
   /** Signed out of the web while punched in (START) / back (END): the tracker starts / ends its break. */
   breakCommand: 'command.break', // TrackerBreakCommand
+  /** The idle dialog was answered on the web: resolve it here exactly as if clicked in the tracker. */
+  idleResolve: 'command.idleResolve', // TrackerIdleResolveCommand
 } as const;
+
+/** Web → user room: the tracker's idle dialog opened (view) or closed (null). */
+export const TRACKER_IDLE_PROMPT_EVENT = 'tracker.idlePrompt';
+export type TrackerIdlePromptView = TrackerIdlePrompt & { deviceId: string };
+
+/** The web's answer to the tracker's idle dialog (same three choices, same rules). */
+export const trackerIdleAnswerSchema = z
+  .object({
+    since: z.string().datetime(),
+    resolution: z.enum(['WORKING', 'BREAK', 'IDLE']),
+    note: z.string().trim().max(140).optional(),
+    /** "Mark as idle" with a reason → a claim (resolution WORKING) of type IDLE. */
+    claimType: z.enum(['WORKING', 'IDLE']).optional(),
+  })
+  .refine((v) => !(v.resolution === 'WORKING' && v.claimType === 'IDLE' && !v.note?.trim()), { message: 'Type why you were idle', path: ['note'] });
+export type TrackerIdleAnswer = z.infer<typeof trackerIdleAnswerSchema>;
+export type TrackerIdleResolveCommand = TrackerIdleAnswer;
 
 /** `at`: server time the break started / ended (ISO), so the tracker records the same second the web shows. */
 export type TrackerBreakCommand = { action: 'START' | 'END'; reason: 'SIGN_OUT'; at?: string };
@@ -525,6 +561,10 @@ export const idleClaimsQuery = z.object({
   /** Monday of the week, YYYY-MM-DD. */
   week: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   status: z.enum(IDLE_CLAIM_STATUSES).optional(),
+  /** Only my own claims (the employee's "My idle claims"). */
+  mine: z.preprocess((v) => v === true || v === 'true' || v === '1', z.boolean()).optional(),
+  /** Only the claims I may approve / reject ("Waiting for your approval"). */
+  toReview: z.preprocess((v) => v === true || v === 'true' || v === '1', z.boolean()).optional(),
 });
 export type IdleClaimsQuery = z.infer<typeof idleClaimsQuery>;
 
@@ -541,6 +581,8 @@ export type IdleClaimRow = {
   status: IdleClaimStatus;
   reviewer: { id: string; name: string } | null;
   decidedAt: string | null;
+  /** Who approved / rejected it (may differ from `reviewer`, e.g. an admin or the timesheet approver). */
+  decidedByName?: string | null;
   comment: string | null;
   canDecide: boolean;
 };

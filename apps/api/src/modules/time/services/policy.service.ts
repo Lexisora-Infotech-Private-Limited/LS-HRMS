@@ -42,6 +42,7 @@ export const POLICY_DEFAULTS: Record<PolicyAudience, Omit<AttendancePolicy, 'id'
     timesheetRequired: true,
     trackerRequired: false,
     punchInReminder: true,
+    idleClaimApprover: 'MANAGER',
   },
   REMOTE: {
     biometricMandatory: false,
@@ -70,6 +71,7 @@ export const POLICY_DEFAULTS: Record<PolicyAudience, Omit<AttendancePolicy, 'id'
     timesheetRequired: true,
     trackerRequired: true,
     punchInReminder: true,
+    idleClaimApprover: 'MANAGER',
   },
 };
 
@@ -323,6 +325,7 @@ export function toPolicyDto(p: AttendancePolicy): AttendancePolicyDto {
     timesheetRequired: p.timesheetRequired,
     trackerRequired: p.trackerRequired,
     punchInReminder: p.punchInReminder,
+    idleClaimApprover: (p.idleClaimApprover === 'PROJECT_LEAD' || p.idleClaimApprover === 'HR' ? p.idleClaimApprover : 'MANAGER') as AttendancePolicyDto['idleClaimApprover'],
     version: p.version,
     updatedAt: p.updatedAt.toISOString(),
     updatedByName: p.updatedByName,

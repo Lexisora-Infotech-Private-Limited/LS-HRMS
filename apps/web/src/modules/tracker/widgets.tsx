@@ -1,11 +1,12 @@
-import { useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useEffect, useMemo, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { onRealtime } from '@/lib/socket';
 import { formatTime, type IdleClaimRow } from '@lexisora/shared';
 import { fileUrl } from '@/lib/api';
 import { useAction } from '@/lib/query';
 import { useCan } from '@/lib/auth';
 import { Icon } from '@/components/icons';
-import { ConfirmDialog, Empty, ErrorBlock, Loading, Pills, StatusTag } from '@/components/ui';
+import { ConfirmDialog, Empty, ErrorBlock, Loading, Pills, StatusTag, Tag } from '@/components/ui';
 import { trackerApi, trackerKeys } from './api';
 import './tracker.css';
 
@@ -260,6 +261,160 @@ export function ScreenshotIntervalEditor({ employeeId }: { employeeId: string })
         </button>
       )}
     </div>
+  );
+}
+
+const claimDay = (k: string) => new Date(`${k}T00:00:00Z`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+const CLAIM_WHAT: Record<IdleClaimRow['claimType'], string> = { WORKING: 'Was working / in a meeting', IDLE: 'Idle · reason given' };
+
+/**
+ * Status chip on an idle reason: counted as work on submit (no approval step); a lead may later mark it
+ * "not work". Older claims sent before this change may still be waiting.
+ */
+export function ClaimStatusChip({ c }: { c: IdleClaimRow }) {
+  if (c.status === 'PENDING') return <Tag tone="outline">Waiting for {c.reviewer ? c.reviewer.name.split(' ')[0] : 'HR'}</Tag>;
+  if (c.status === 'APPROVED') return <Tag tone="accent">Counted as work</Tag>;
+  return <Tag tone="danger">Not counted{c.decidedByName ? ` · ${c.decidedByName.split(' ')[0]}` : ''}</Tag>;
+}
+
+/**
+ * "Idle reasons": what my team said about their idle time ("Working / meeting / call" or idle with a
+ * reason). It already counts as work when submitted; I can read it and, if it is wrong, mark it "not work".
+ * Older claims still waiting (sent before there was no approval step) can be accepted here.
+ */
+export function IdleClaimsInbox({ onCount }: { onCount?: (n: number) => void }) {
+  const [status, setStatus] = useState<'PENDING' | 'ALL'>('ALL');
+  const [rejecting, setRejecting] = useState<IdleClaimRow | null>(null);
+  const [comment, setComment] = useState('');
+  const q = useQuery({
+    queryKey: [...trackerKeys.claims, 'inbox', status],
+    queryFn: () => trackerApi.idleClaims({ toReview: true, ...(status === 'PENDING' ? { status: 'PENDING' as const } : {}) }),
+  });
+  const decide = useAction((a: { id: string; status: 'APPROVED' | 'REJECTED'; comment?: string }) => trackerApi.decideClaim(a.id, { status: a.status, comment: a.comment }), {
+    invalidate: [trackerKeys.claims, trackerKeys.summaries, ['time'], ['approvals']],
+    success: (r) => `${r.employee.name.split(' ')[0]}'s idle time ${r.status === 'APPROVED' ? 'counted as work' : 'marked not work'}`,
+    onSuccess: () => {
+      setRejecting(null);
+      setComment('');
+    },
+  });
+  const rows = q.data ?? [];
+  const pending = rows.filter((r) => r.status === 'PENDING').length;
+  useEffect(() => {
+    if (status === 'PENDING' && q.data) onCount?.(pending);
+  }, [status, q.data, pending, onCount]);
+
+  return (
+    <div className="pcard stack" style={{ gap: 10 }}>
+      <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
+        <div>
+          <b style={{ fontSize: 15 }}>Idle reasons from your team</b>
+          <div className="faint" style={{ fontSize: 12.5 }}>
+            “Working / meeting / call” or idle with a reason, sent from the tracker. It already counts as work · no approval needed. If one is wrong, mark it “not work”.
+          </div>
+        </div>
+        <Pills
+          options={[
+            { value: 'ALL', label: 'All reasons' },
+            { value: 'PENDING', label: `Older, still waiting${status === 'PENDING' && q.data ? ` · ${pending}` : ''}` },
+          ]}
+          value={status}
+          onChange={setStatus}
+        />
+      </div>
+      {q.isLoading && <Loading />}
+      {q.error && <ErrorBlock error={q.error} retry={() => void q.refetch()} />}
+      {q.data && !rows.length && <Empty>{status === 'PENDING' ? 'Nothing waiting.' : 'No idle reasons from your team yet.'}</Empty>}
+      {rows.map((c) => (
+        <div key={c.id} className="list-row" style={{ alignItems: 'center', gap: 12 }}>
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div>
+              <b>{c.employee.name}</b> · {CLAIM_WHAT[c.claimType]}
+            </div>
+            <div className="faint" style={{ fontSize: 12.5 }}>
+              {claimDay(c.workDate)} · {formatTime(c.startAt)}–{formatTime(c.endAt)} · {c.minutes} min{c.task ? ` · ${c.task.key} ${c.task.title}` : ' · no project task'}
+            </div>
+            {c.note && <div style={{ fontSize: 13 }}>“{c.note}”</div>}
+            {c.status === 'REJECTED' && (
+              <div className="faint" style={{ fontSize: 12 }}>
+                Marked not work{c.decidedByName ? ` by ${c.decidedByName}` : ''}
+                {c.comment ? ` · “${c.comment}”` : ''}
+              </div>
+            )}
+          </div>
+          <div className="row" style={{ flexWrap: 'nowrap', gap: 6 }}>
+            <ClaimStatusChip c={c} />
+            {c.canDecide && c.status !== 'REJECTED' && (
+              <button className="btn btn-ghost btn-sm" disabled={decide.isPending} onClick={() => setRejecting(c)}>
+                Not work
+              </button>
+            )}
+            {c.canDecide && c.status !== 'APPROVED' && (
+              <button className="btn btn-secondary btn-sm" disabled={decide.isPending} onClick={() => decide.mutate({ id: c.id, status: 'APPROVED' })}>
+                <Icon name="check" size={14} />
+                Count as work
+              </button>
+            )}
+          </div>
+        </div>
+      ))}
+      {rejecting && (
+        <ConfirmDialog
+          title={`Mark ${rejecting.employee.name.split(' ')[0]}'s ${rejecting.minutes} min as not work?`}
+          danger
+          confirmLabel="Mark not work"
+          busy={decide.isPending}
+          onClose={() => { setRejecting(null); setComment(''); }}
+          onConfirm={() => comment.trim().length >= 3 && decide.mutate({ id: rejecting.id, status: 'REJECTED', comment: comment.trim() })}
+          body={
+            <div className="field" style={{ marginTop: 6 }}>
+              <label>Comment to the employee (required)</label>
+              <textarea className="input" autoFocus value={comment} placeholder="Why is this not counted as work?" onChange={(e) => setComment(e.target.value)} />
+              {comment.trim().length < 3 && <div className="field-hint">At least 3 characters.</div>}
+            </div>
+          }
+        />
+      )}
+    </div>
+  );
+}
+
+/** The employee's own idle claims with their status (waiting for X's approval → approved / rejected). */
+export function MyIdleClaims({ week }: { week?: string }) {
+  const q = useQuery({
+    queryKey: [...trackerKeys.claims, 'mine', week ?? 'recent'],
+    queryFn: () => trackerApi.idleClaims({ mine: true, ...(week ? { week } : {}) }),
+  });
+  const qc = useQueryClient();
+  // A decision arrives as an alert: refresh the chips right away.
+  useEffect(() => onRealtime('notification', () => void qc.invalidateQueries({ queryKey: trackerKeys.claims })), [qc]);
+  const rows = (q.data ?? []).slice(0, 12);
+  if (!rows.length) return null;
+  return (
+    <section className="pcard stack" style={{ gap: 8 }}>
+      <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
+        <b style={{ fontSize: 14.5 }}>
+          <Icon name="hourglass" size={15} /> My idle reasons{week ? ' this week' : ''}
+        </b>
+        <span className="faint" style={{ fontSize: 12.5 }}>Counted as active time when you submit · your lead can see the reason</span>
+      </div>
+      {rows.map((c) => (
+        <div key={c.id} className="list-row" style={{ alignItems: 'center', gap: 12 }}>
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div>
+              {claimDay(c.workDate)} · {formatTime(c.startAt)}–{formatTime(c.endAt)} · {c.minutes} min · {CLAIM_WHAT[c.claimType]}
+            </div>
+            {(c.note || (c.status === 'REJECTED' && c.comment)) && (
+              <div className="faint" style={{ fontSize: 12.5 }}>
+                {c.note ? `“${c.note}”` : ''}
+                {c.status !== 'PENDING' && c.comment ? ` · Reviewer: “${c.comment}”` : ''}
+              </div>
+            )}
+          </div>
+          <ClaimStatusChip c={c} />
+        </div>
+      ))}
+    </section>
   );
 }
 

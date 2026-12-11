@@ -238,6 +238,32 @@ describe('idle dialog copy (spec T3 §1)', () => {
     });
     expect(vm.idleDialog('NO_INPUT', ist('11:42'), null, 1, true).title).toBe("You've been idle for 1 minute");
   });
+
+  it('idle reasons from the admin: groups keep their options, resolution per kind', () => {
+    const views = vm.idleReasonViews([
+      { id: 'g1', label: 'Activity', kind: 'GROUP', note: 'NONE', pickCoworker: false, children: [
+        { id: 'o1', label: 'Fun Friday', kind: 'BREAK', note: 'NONE', pickCoworker: false },
+        { id: 'o2', label: 'Team game', kind: 'WORK', note: 'OPTIONAL', pickCoworker: true },
+      ] },
+      { id: 'o3', label: 'Others', kind: 'WORK', note: 'REQUIRED', pickCoworker: false },
+    ], true);
+    expect(views.map((v) => v.label)).toEqual(['Activity', 'Others']);
+    expect(views[0].children?.map((c) => [c.label, c.resolution])).toEqual([['Fun Friday', 'BREAK'], ['Team game', 'WORKING']]);
+    expect(views[1]).toMatchObject({ resolution: 'WORKING', note: 'REQUIRED' });
+  });
+
+  it('claims off (app not running): work options hidden, empty groups dropped, "Mark as idle" added', () => {
+    const views = vm.idleReasonViews([
+      { id: 'g1', label: 'Meeting', kind: 'GROUP', note: 'NONE', pickCoworker: false, children: [
+        { id: 'o1', label: 'Client meeting', kind: 'WORK', note: 'NONE', pickCoworker: false },
+      ] },
+      { id: 'g2', label: 'Break', kind: 'GROUP', note: 'NONE', pickCoworker: false, children: [
+        { id: 'o2', label: 'Lunch break', kind: 'BREAK', note: 'NONE', pickCoworker: false },
+      ] },
+    ], false);
+    expect(views.map((v) => v.label)).toEqual(['Break', 'Mark as idle & resume']);
+    expect(views[1].resolution).toBe('IDLE');
+  });
 });
 
 describe('settings rows (spec T2 §1 / T7 §1)', () => {

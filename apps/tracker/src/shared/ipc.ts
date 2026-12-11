@@ -130,6 +130,19 @@ export type SettingsRow = {
 /** Idle dialog "Internal meeting" picker entry (`idle.coworkers` command result). */
 export type CoworkerOption = { id: string; name: string };
 
+/**
+ * One idle popup button (Admin › Idle reasons). A group (no `resolution`) opens its `children`;
+ * an option resolves the idle time as `resolution`, after a coworker pick / note if asked.
+ */
+export type IdleReasonView = {
+  id: string;
+  label: string;
+  resolution?: 'WORKING' | 'BREAK' | 'IDLE';
+  note: 'NONE' | 'OPTIONAL' | 'REQUIRED';
+  pickCoworker: boolean;
+  children?: IdleReasonView[];
+};
+
 export type IdleDialogView = {
   cause: IdleCauseView;
   title: string;
@@ -137,6 +150,8 @@ export type IdleDialogView = {
   since: string;
   until: string | null;
   claimsAllowed: boolean;
+  /** The popup's buttons for this employee. */
+  reasons: IdleReasonView[];
 };
 
 export type StartPromptView = {
