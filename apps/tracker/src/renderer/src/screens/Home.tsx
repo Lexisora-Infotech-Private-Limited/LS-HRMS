@@ -205,7 +205,7 @@ function SummaryTab({ s }: { s: ViewState }) {
       <div className="tw-kpis">
         <Kpi value={s.worked} label="Worked" />
         <Kpi value={s.breakTime} label="Break" />
-        <Kpi value={s.idleTime} label="Idle" note={s.idleClaimed ? `incl. ${s.idleClaimed} sent for PL review` : null} />
+        <Kpi value={s.idleTime} label="Idle" note={s.idleClaimed ? `incl. ${s.idleClaimed} being added to work` : null} />
       </div>
       <Timeline bars={sum.timeline} />
       <div className="tw-kicker">By task</div>

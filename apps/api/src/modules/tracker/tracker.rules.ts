@@ -160,17 +160,24 @@ export function matchIdleResolution(
 }
 
 /**
- * Idle-claim reviewer: the project lead of the task's project; for internal/standing tasks or
- * when the lead is the claimant themself, the reporting manager. Never the claimant.
+ * Idle-claim reviewer, by the attendance policy's "Idle claims approved by" (`mode`):
+ * - MANAGER: the reporting manager / team lead.
+ * - PROJECT_LEAD: the project lead of the task's project; for internal/standing tasks, tasks without a
+ *   project, or when the lead is the claimant themself, the reporting manager.
+ * - HR: nobody in particular (null) → the HR team decides.
+ * Never the claimant. null (no manager, e.g. the CEO) → the HR team decides.
  */
 export function pickClaimReviewer(input: {
   employeeId: string;
   projectLeadId?: string | null;
   projectIsInternal?: boolean;
   managerId?: string | null;
+  mode?: 'MANAGER' | 'PROJECT_LEAD' | 'HR' | string | null;
 }): string | null {
   const { employeeId, projectLeadId, projectIsInternal, managerId } = input;
-  if (projectLeadId && !projectIsInternal && projectLeadId !== employeeId) return projectLeadId;
+  const mode = input.mode ?? 'PROJECT_LEAD';
+  if (mode === 'HR') return null;
+  if (mode === 'PROJECT_LEAD' && projectLeadId && !projectIsInternal && projectLeadId !== employeeId) return projectLeadId;
   if (managerId && managerId !== employeeId) return managerId;
   return null;
 }

@@ -178,6 +178,9 @@ model AttendancePolicy {
   timesheetRequired           Boolean        @default(true)
   trackerRequired             Boolean        @default(false)
   punchInReminder             Boolean        @default(true)
+  /// Who approves idle claims ("Working / meeting" or "Idle" with a reason): MANAGER = reporting manager / team lead,
+  /// PROJECT_LEAD = the task's project lead (else the reporting manager), HR = the HR team. No reviewer found → HR.
+  idleClaimApprover           String         @default("MANAGER")
   version                     Int            @default(1)
   updatedByName               String?
   updatedAt                   DateTime       @updatedAt

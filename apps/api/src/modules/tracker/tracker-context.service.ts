@@ -70,8 +70,14 @@ export class TrackerContextService {
       breakReminderMinutes: row?.breakReminderMinutes ?? 120,
       offlineRetentionDays: row?.offlineRetentionDays ?? 7,
       screenshotRetentionDays: row?.screenshotRetentionDays ?? 90,
+      idleClaimApprover: row?.idleClaimApprover ?? 'MANAGER',
       updatedAt: row?.updatedAt ?? new Date('2026-09-01T00:00:00Z'),
     };
+  }
+
+  /** "Idle claims approved by" for this employee's policy column (OFFICE vs REMOTE / HYBRID). */
+  async claimApproverFor(e: Pick<TrackerEmployee, 'workMode'>): Promise<string> {
+    return (await this.policyRow(e.workMode === 'OFFICE' ? 'OFFICE' : 'REMOTE')).idleClaimApprover;
   }
 
   /**

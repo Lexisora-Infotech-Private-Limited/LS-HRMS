@@ -25,7 +25,7 @@ function Overlay({ children, labelledBy, onEscape }: { children: ReactNode; labe
  *   Internal meeting     → pick a coworker → IDLE_WORK claim, note "Internal meeting with <name>"
  *   Tea break / Lunch break → BREAK
  *   Others               → type a reason → IDLE_WORK claim with that note
- * All claims go to the Project Lead / RM for review; approved time counts as work.
+ * No approval step: the claims count as active time once submitted; the lead sees the reason and can mark it "not work".
  * With idle claims turned off by HR, only the two break buttons and a plain "Mark as idle & resume"
  * (deducted, no review) are offered.
  */
@@ -85,7 +85,7 @@ export function IdleDialog({ idle }: { idle: IdleDialogView }) {
               }}
             />
             <div className="field-hint tw-row-between">
-              <span>Your Project Lead reviews claimed time.</span>
+              <span>Counts as active time right away · your lead can see the reason.</span>
               <span className="tw-tnum">{note.length}/140</span>
             </div>
           </div>
@@ -94,7 +94,7 @@ export function IdleDialog({ idle }: { idle: IdleDialogView }) {
               Back
             </button>
             <button type="button" className="btn btn-primary" disabled={!canSendOther} onClick={sendOther}>
-              Send for review
+              Submit
             </button>
           </div>
         </div>

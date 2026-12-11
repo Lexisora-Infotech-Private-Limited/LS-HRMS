@@ -10,6 +10,7 @@ import { useAction } from '@/lib/query';
 import { onRealtime } from '@/lib/socket';
 import { useToast } from '@/lib/toast';
 import { compOffUnits, useCompOffRules } from '@/modules/leavepay/api';
+import { MyIdleClaims } from '@/modules/tracker/widgets';
 import { addDaysKey, dur, hmm, istToday, parseHmm, tk, useTsOptions, useWeek } from '../api';
 import '../time.css';
 
@@ -187,6 +188,7 @@ export default function TimesheetPage() {
           <span>Sent back{w.returned.by ? ` by ${w.returned.by}` : ''}: “{w.returned.comment}” · fix the hours and submit again.</span>
         </div>
       )}
+      <MyIdleClaims week={w.weekStart} />
       {!w.hasTrackerData && w.editable && (
         <div className="ts-note">
           <Icon name="laptop" size={16} />

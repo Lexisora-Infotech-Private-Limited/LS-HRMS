@@ -62,7 +62,7 @@ export class TrackerJobs implements OnModuleInit {
     this.approvals.register(async (ctx) => {
       if (!ctx.employeeId) return null;
       const count = await this.review.pendingClaimCount(ctx);
-      return count ? { key: 'idle-claims', label: 'Idle claims', count, link: '/approvals' } : null;
+      return count ? { key: 'idle-claims', label: 'Idle claims', count, link: '/approvals?tab=idle' } : null;
     });
 
     // ── event consumers ──
