@@ -114,7 +114,12 @@ export default function DashboardPage() {
         </div>
       </section>
 
-      {leader && <KpiStrip team={seesTeam ? team.data : undefined} teamLoading={seesTeam && team.isLoading} a={seesAnalytics ? analytics.data : undefined} aLoading={seesAnalytics && analytics.isLoading} approvalsTotal={approvals ? approvalsTotal : null} />}
+      {leader && (
+        <div className="dbx-kpi-row">
+          <PunchCard />
+          <KpiStrip team={seesTeam ? team.data : undefined} teamLoading={seesTeam && team.isLoading} a={seesAnalytics ? analytics.data : undefined} aLoading={seesAnalytics && analytics.isLoading} approvalsTotal={approvals ? approvalsTotal : null} />
+        </div>
+      )}
 
       <div className="dbx-row">
         {/* Today's punch for everyone who punches (managers / HR / CEO too), unless HR marked them "Punch-in not required". */}

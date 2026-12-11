@@ -40,7 +40,6 @@ import { rateLimiter } from '../workplace/common/http';
 import {
   compareVersions,
   isRateLimited,
-  MAX_ACTIVE_DEVICES,
   PAIR_CODE_TTL_MIN,
   PAIR_SESSION_TTL_MIN,
   PAIR_WINDOW_MIN,
@@ -257,15 +256,25 @@ export class DevicesService {
         where: { tenantId: tenant.id, userId: user.id, hostname: current.hostname, os: current.os, status: 'REVOKED', revokedByUserId: null, revokeReason: { startsWith: SWITCHED_REASON } },
         orderBy: { updatedAt: 'desc' },
       });
-      const active = earlier ? 0 : await this.prisma.raw.trackerDevice.count({ where: { userId: user.id, status: 'ACTIVE' } });
-      if (active >= MAX_ACTIVE_DEVICES) {
-        throw new AppError(
-          409,
-          'DEVICE_LIMIT',
-          `You already have ${active} paired devices. Remove one you no longer use under My profile → Devices on the web portal, then switch again.`,
-        );
-      }
       if (opts.dryRun) return base;
+      // Policy: one paired device per user. Auto-revoke any other active devices this user owns,
+      // so the chosen physical device becomes the single active one without a pairing limit error.
+      const keepIds = [current.id, ...(earlier ? [earlier.id] : [])];
+      const stale = await this.prisma.raw.trackerDevice.findMany({
+        where: { tenantId: tenant.id, userId: user.id, status: 'ACTIVE', id: { notIn: keepIds } },
+        select: { id: true, hostname: true },
+      });
+      for (const old of stale) {
+        await this.unpairCurrent(old.id, { reason: `Replaced by newer device (${current.hostname})` });
+        await this.audit.recordRaw(tenant.id, {
+          actorUserId: user.id,
+          actorName: e.fullName,
+          action: 'device.auto_revoked',
+          entity: 'TrackerDevice',
+          entityId: old.id,
+          meta: { replacedBy: current.id, replacedByHost: current.hostname, method: opts.method },
+        });
+      }
 
       const now = new Date();
       const fields = {
@@ -340,7 +349,16 @@ export class DevicesService {
       // cancel older open requests of this user from the same machine
       if (r.deviceId) await this.prisma.raw.trackerDevice.deleteMany({ where: { id: r.deviceId, status: 'PENDING' } });
       const device = await this.prisma.raw.trackerDevice.create({
-        data: { tenantId: r.tenantId, userId: r.userId, employeeId: r.employeeId, hostname, os: input.os.slice(0, 120), appVersion: input.appVersion, status: 'PENDING' },
+        data: {
+          tenantId: r.tenantId,
+          userId: r.userId,
+          employeeId: r.employeeId,
+          hostname,
+          os: input.os.slice(0, 120),
+          appVersion: input.appVersion,
+          deviceUuid: input.deviceUuid ?? null,
+          status: 'PENDING',
+        },
       });
       let code = '';
       for (let i = 0; i < 5; i++) {
@@ -493,22 +511,31 @@ export class DevicesService {
       });
       return { status: 'REJECTED', device: await this.row({ ...device, status: 'REVOKED' }) };
     }
-    const active = await this.prisma.trackerDevice.count({ where: { userId: ctx.userId!, status: 'ACTIVE' } });
-    if (active >= MAX_ACTIVE_DEVICES) {
-      // HR may take hours: keep the tracker's pairing session alive as long as the request (72 h, see expireCodes)
-      // so the waiting tracker picks up the approval instead of losing its session after the 10-minute code life.
-      await this.prisma.devicePairingRequest.update({ where: { id: req.id }, data: { status: 'AWAITING_HR', sessionExpiresAt: new Date(Date.now() + 72 * 3600_000) } });
-      await this.audit.record({ action: 'device.pairing.awaiting_hr', entity: 'TrackerDevice', entityId: device.id, meta: { hostname: device.hostname, active } });
-      const hr = await this.notifications.usersWithPermission('devices.manage');
-      await this.notifications.notify({
-        userIds: hr,
-        type: 'approval',
-        title: `Device pairing awaiting approval · ${ctx.userName}`,
-        body: `${device.hostname} · ${device.os} · v${device.appVersion}. ${ctx.userName} already has ${active} active devices.`,
-        link: pairingAlertLink(device.id),
-        from: ctx.userName,
+    // Policy: one paired device per user. Any previously active devices for this user are
+    // auto-revoked so the new device takes over immediately — the user keeps working seamlessly.
+    const previous = await this.prisma.trackerDevice.findMany({
+      where: { userId: ctx.userId!, status: 'ACTIVE', NOT: { id: device.id } },
+      select: { id: true, hostname: true },
+    });
+    for (const old of previous) {
+      await this.unpairCurrent(old.id, { reason: `Replaced by newer device (${device.hostname})` });
+      await this.audit.record({
+        action: 'device.auto_revoked',
+        entity: 'TrackerDevice',
+        entityId: old.id,
+        meta: { replacedBy: device.id, replacedByHost: device.hostname },
       });
-      return { status: 'AWAITING_HR', device: await this.row(device, 'AWAITING_HR') };
+    }
+    if (previous.length) {
+      await this.notifications.notify({
+        userIds: [ctx.userId!],
+        type: 'security',
+        title: `Previous tracker signed out on ${previous[0]!.hostname}`,
+        body: `You just paired ${device.hostname}. The earlier device was signed out automatically. If that wasn't you, revoke the new device and change your password.`,
+        link: '/me?tab=devices',
+        from: 'Lexisora Tracker',
+        email: true,
+      });
     }
     const d = await this.activate(device, req.id, 'PORTAL_CODE', ctx.userId!);
     return { status: 'APPROVED', device: await this.row(d) };

@@ -69,9 +69,11 @@
 .ep-btn-danger:hover:not(:disabled) { color: #fff; background: rgba(239, 68, 68, .3); }
 
 /* ── Tabs ─────────────────────────────────────────────────────────────────── */
-.ep-tabs { display: flex; overflow-x: auto; scrollbar-width: none; }
+/* Nine tabs overflow most widths, so the strip scrolls. `flex: none` on the pill container is what
+   keeps the last tab whole: without it the flex child is squeezed and the final pill is clipped. */
+.ep-tabs { display: flex; overflow-x: auto; scrollbar-width: none; scroll-padding-inline: 8px; }
 .ep-tabs::-webkit-scrollbar { display: none; }
-.ep-tabs .rc-seg { flex-wrap: nowrap; }
+.ep-tabs .rc-seg { flex: none; flex-wrap: nowrap; max-width: none; }
 .ep-tabs .rc-seg-btn { white-space: nowrap; }
 .ep-body { animation: ep-in .22s ease both; }
 @keyframes ep-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
@@ -265,4 +267,86 @@
 @media (prefers-reduced-motion: reduce) {
   .ep-body, .ep-card, .ep-back { animation: none; transition: none; }
   .ep-card:hover { transform: none; }
+}
+
+/* ── Customize tab: this person's own display preferences (device-level) ──── */
+.cz { display: flex; flex-direction: column; gap: 14px; }
+.cz-note {
+  display: flex; align-items: center; gap: 8px; margin: 0;
+  font-size: 12.5px; color: var(--color-neutral-700);
+  padding: 9px 13px; border-radius: 10px;
+  background: var(--color-neutral-100); border: 1px solid var(--color-neutral-200);
+}
+.cz-note .icon { color: var(--color-neutral-500); flex: none; }
+.cz-rows { display: flex; flex-direction: column; gap: 12px; }
+.cz-row {
+  --tc: var(--color-accent-600);
+  display: grid; grid-template-columns: 42px minmax(0, 1fr) auto; align-items: start; gap: 14px;
+  padding: 16px 18px; border-radius: 14px;
+  background: radial-gradient(circle at 0 0, color-mix(in srgb, var(--tc) 7%, transparent), transparent 60%), var(--color-bg);
+  border: 1px solid var(--color-neutral-200);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, .04), 0 12px 26px -20px rgba(15, 23, 42, .35);
+}
+.cz-row.t-violet { --tc: #7c3aed; }
+.cz-row.t-blue { --tc: #2563eb; }
+.cz-ic {
+  width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center; color: var(--tc);
+  background: color-mix(in srgb, var(--tc) 12%, #fff); border: 1px solid color-mix(in srgb, var(--tc) 22%, #fff);
+}
+.cz-text { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.cz-text h4 { margin: 0; font-size: 14.5px; font-weight: 600; }
+.cz-text p { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--color-neutral-700); }
+.cz-try {
+  align-self: flex-start; margin-top: 6px; display: inline-flex; align-items: center; gap: 6px;
+  font: inherit; font-size: 12.5px; font-weight: 600; color: var(--tc); cursor: pointer;
+  padding: 6px 12px; border-radius: 999px;
+  background: color-mix(in srgb, var(--tc) 9%, transparent); border: 1px solid color-mix(in srgb, var(--tc) 28%, transparent);
+  transition: background .14s ease, border-color .14s ease;
+}
+.cz-try:hover:not(:disabled) { background: color-mix(in srgb, var(--tc) 16%, transparent); border-color: color-mix(in srgb, var(--tc) 45%, transparent); }
+.cz-try:disabled { opacity: .45; cursor: not-allowed; }
+.cz-try:focus-visible { outline: 2px solid var(--tc); outline-offset: 2px; }
+.cz-switch {
+  flex: none; width: 46px; height: 26px; margin-top: 2px; padding: 0; border: 0; border-radius: 999px; cursor: pointer;
+  background: var(--color-neutral-300); position: relative; transition: background .18s ease;
+}
+.cz-switch i { position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px rgba(15, 23, 42, .35); transition: transform .18s ease; }
+.cz-switch.on { background: var(--tc); }
+.cz-switch.on i { transform: translateX(20px); }
+.cz-switch:focus-visible { outline: 2px solid var(--tc); outline-offset: 2px; }
+.cz-switch.sm { width: 36px; height: 20px; margin: 0; }
+.cz-switch.sm i { width: 14px; height: 14px; }
+.cz-switch.sm.on i { transform: translateX(16px); }
+
+/* Finer settings nested under a row (the water reminder's interval, character and chime). */
+.cz-sub {
+  margin-top: 8px; display: flex; flex-direction: column; gap: 9px;
+  padding: 10px 12px; border-radius: 11px;
+  background: var(--color-neutral-100); border: 1px solid var(--color-neutral-200);
+  transition: opacity .18s ease;
+}
+.cz-sub[aria-disabled='true'] { opacity: .5; }
+.cz-sub button:disabled { cursor: not-allowed; }
+.cz-sub-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; font-size: 12.5px; color: var(--color-neutral-800); }
+.cz-seg { display: inline-flex; padding: 2px; border-radius: 9px; background: var(--color-bg); border: 1px solid var(--color-neutral-300); }
+.cz-seg button {
+  border: 0; background: transparent; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
+  padding: 4px 9px; border-radius: 7px; color: var(--color-neutral-700);
+  transition: background .14s ease, color .14s ease;
+}
+.cz-seg button:hover:not(.on) { color: var(--tc); }
+.cz-seg button.on { background: var(--tc); color: #fff; }
+.cz-seg button:focus-visible { outline: 2px solid var(--tc); outline-offset: 1px; }
+.cz-sub-label { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.cz-sub-label small { font-size: 11.5px; line-height: 1.4; color: var(--color-neutral-600); }
+.cz-hint { margin: 0; font-size: 11.5px; line-height: 1.45; color: var(--color-neutral-600); }
+
+@media (max-width: 720px) {
+  .cz-row { grid-template-columns: 38px minmax(0, 1fr) auto; gap: 11px; padding: 14px; }
+  .cz-ic { width: 38px; height: 38px; }
+  .cz-text h4 { font-size: 14px; }
+  .cz-text p { font-size: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cz-switch, .cz-switch i, .cz-try, .cz-sub, .cz-seg button { transition: none; }
 }

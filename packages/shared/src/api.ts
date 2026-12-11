@@ -33,22 +33,53 @@ export const loginSchema = z.object({
   email: z.string().trim().toLowerCase().email('Enter your official email'),
   password: z.string().min(1, 'Password is required'),
   client: z.enum(['web', 'mobile', 'tracker']).default('web'),
+  /** On a web/mobile login, the user is already signed in elsewhere. True = sign the other sessions out and start a new one. */
+  force: z.boolean().optional(),
 });
 export type LoginInput = z.infer<typeof loginSchema>;
+
+/** Returned alongside 409 ACTIVE_SESSION_EXISTS so the UI can show where the other session is signed in. */
+export type ActiveSessionDetails = {
+  client: string;
+  loginAt: string;
+  lastUsedAt: string;
+  ip?: string | null;
+  userAgent?: string | null;
+};
+
+/** One active refresh-token session returned by GET /auth/sessions. */
+export type ActiveSessionRow = {
+  id: string;
+  client: string;
+  ip: string | null;
+  userAgent: string | null;
+  createdAt: string;
+  expiresAt: string;
+  current: boolean;
+};
 
 export const forgotPasswordSchema = z.object({
   workspace: z.string().trim().min(1),
   email: z.string().trim().toLowerCase().email(),
 });
 
+/** Strong-password check applied at every entry point: reset, change, accept-invite. */
+export const strongPassword = z
+  .string()
+  .min(8, 'At least 8 characters')
+  .regex(/[A-Z]/, 'Add one uppercase letter (A–Z)')
+  .regex(/[a-z]/, 'Add one lowercase letter (a–z)')
+  .regex(/\d/, 'Add one number (0–9)')
+  .regex(/[^A-Za-z0-9]/, 'Add one symbol (!@#$…)');
+
 export const resetPasswordSchema = z.object({
   token: z.string().min(10),
-  password: z.string().min(8, 'At least 8 characters'),
+  password: strongPassword,
 });
 
 export const changePasswordSchema = z.object({
   currentPassword: z.string().min(1),
-  newPassword: z.string().min(8, 'At least 8 characters'),
+  newPassword: strongPassword,
 });
 
 export type SessionUser = {

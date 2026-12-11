@@ -11,7 +11,7 @@ import { useCan } from '@/lib/auth';
 import { useAction } from '@/lib/query';
 import { addDaysKey, dayKeyLabel, dur, istToday, monthLabel, shiftMonth, timeOf, tk, useMonth, useMyIdCheck, useTeam, useTimeline } from '../api';
 import { useIdlePending, type PendingIdle } from '../idle';
-import { PunchCard, useLiveWorkedMinutes, usePunch } from '../punch';
+import { useLiveWorkedMinutes, usePunch } from '../punch';
 import '../time.css';
 import { BiometricPanel } from './BiometricPanel';
 import { CorrectionsPanel, MyCorrections } from './CorrectionsPanel';
@@ -115,8 +115,8 @@ function MyAttendance() {
           )}
         </div>
       )}
-      <div className="att-cards">
-        {t || p.error ? <PunchCard compact /> : <section className="db-today compact"><Loading /></section>}
+      {/* Punching lives in the top bar and on the Dashboard's Today card; this page is the record. */}
+      <div className="att-cards two">
         <MonthCard employeeId={null} month={month} />
         <IdCheckCard q={idc} />
       </div>

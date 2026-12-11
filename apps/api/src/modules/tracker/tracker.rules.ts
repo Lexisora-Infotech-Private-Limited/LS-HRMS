@@ -334,7 +334,7 @@ export const PAIR_MAX_WRONG = 5;
 export const PAIR_WINDOW_MIN = 15;
 export const PAIR_CODE_TTL_MIN = 10;
 export const PAIR_SESSION_TTL_MIN = 15;
-export const MAX_ACTIVE_DEVICES = 2;
+export const MAX_ACTIVE_DEVICES = 1;
 
 export function isRateLimited(wrongAttemptsInWindow: number, max = PAIR_MAX_WRONG) {
   return wrongAttemptsInWindow >= max;

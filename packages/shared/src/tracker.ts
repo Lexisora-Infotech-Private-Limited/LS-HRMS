@@ -116,6 +116,8 @@ export const pairStartSchema = z.object({
   hostname: z.string().min(1).max(120),
   os: z.string().min(1).max(120),
   appVersion: z.string().min(1).max(40),
+  /** Hardware-anchored device UUID generated once by the Tracker and persisted to OS secure storage. */
+  deviceUuid: z.string().uuid().optional(),
 });
 export type PairStartInput = z.infer<typeof pairStartSchema>;
 export type PairStartResponse = {

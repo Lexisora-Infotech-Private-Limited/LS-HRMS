@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { formatDate, TRACKER_FOOTER_NOTE, type DeviceRow } from '@lexisora/shared';
+import { formatDate, TRACKER_FOOTER_NOTE, type ActiveSessionRow, type DeviceRow } from '@lexisora/shared';
 import { useCan, useMe } from '@/lib/auth';
 import { onRealtime } from '@/lib/socket';
 import { DataTable, type Column } from '@/components/table';
-import { ErrorBlock, Loading } from '@/components/ui';
+import { ConfirmDialog, ErrorBlock, Loading, Tag } from '@/components/ui';
 import { Icon } from '@/components/icons';
 import { ago, trackerApi, trackerKeys } from './api';
 import { DeviceStatusTag, HrDecisionDialog, PairDeviceModal, RevokeDeviceDialog } from './components';
@@ -142,8 +142,140 @@ function OwnDevices() {
         />
       )}
       {revoking && <RevokeDeviceDialog device={revoking} reasonRequired={false} invalidate={invalidate} onClose={() => setRevoking(null)} />}
+      <SessionsCard />
     </div>
   );
+}
+
+/**
+ * Profile → Devices → Active sessions. Lists every un-revoked refresh token for the signed-in
+ * user (web + mobile), marks the current one, and lets them sign other sessions out. "Sign out
+ * all others" and single-row Revoke both broadcast session.force_logout so the affected clients
+ * fall back to the login page within seconds.
+ */
+function SessionsCard() {
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: trackerKeys.mySessions, queryFn: trackerApi.mySessions });
+  const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [revokingOthers, setRevokingOthers] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const invalidate = () => void qc.invalidateQueries({ queryKey: trackerKeys.mySessions });
+
+  const describeClient = (c: string) => (c === 'mobile' ? 'Mobile app' : c === 'tracker' ? 'Desktop tracker' : 'Web browser');
+  const otherCount = q.data?.filter((r) => !r.current).length ?? 0;
+
+  const columns: Column<ActiveSessionRow>[] = [
+    {
+      key: 'client',
+      header: 'Client',
+      render: (r) => (
+        <div className="row" style={{ gap: 8, alignItems: 'center' }}>
+          <strong>{describeClient(r.client)}</strong>
+          {r.current && <Tag tone="accent">This session</Tag>}
+        </div>
+      ),
+    },
+    { key: 'where', header: 'Where', render: (r) => r.ip || '—' },
+    { key: 'agent', header: 'Device', render: (r) => <span className="faint" title={r.userAgent ?? ''}>{shortAgent(r.userAgent)}</span> },
+    { key: 'since', header: 'Signed in', render: (r) => ago(r.createdAt) },
+    {
+      key: 'act',
+      header: '',
+      render: (r) =>
+        r.current ? null : (
+          <button className="btn btn-ghost btn-sm" onClick={() => setRevokingId(r.id)}>
+            Revoke
+          </button>
+        ),
+    },
+  ];
+
+  const onRevokeOne = async () => {
+    if (!revokingId) return;
+    setBusy(true);
+    try {
+      await trackerApi.revokeSession(revokingId);
+      invalidate();
+      setRevokingId(null);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onRevokeOthers = async () => {
+    setBusy(true);
+    try {
+      await trackerApi.revokeOtherSessions();
+      invalidate();
+      setRevokingOthers(false);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="ep-card dv-card">
+      <header className="ep-card-head">
+        <span className="ep-card-ic" aria-hidden="true"><Icon name="shield" size={17} /></span>
+        <h3>Active sessions</h3>
+        {!!q.data?.length && <span className="ep-card-n tnum">{q.data.length}</span>}
+        <div className="dv-head-actions">
+          <button className="btn btn-secondary btn-sm" disabled={otherCount === 0} onClick={() => setRevokingOthers(true)}>
+            Sign out all other sessions
+          </button>
+        </div>
+      </header>
+      <p className="dv-lead">Every browser and mobile sign-in you have open right now. Revoking one signs it out within seconds.</p>
+      <div className="dv-body">
+        {q.isLoading ? (
+          <Loading />
+        ) : q.error ? (
+          <ErrorBlock error={q.error} retry={() => void q.refetch()} />
+        ) : (
+          <div className="ptable">
+            <DataTable columns={columns} rows={q.data} rowKey={(r) => r.id} empty="No active sessions." />
+          </div>
+        )}
+      </div>
+      {revokingId && (
+        <ConfirmDialog
+          title="Sign out this session?"
+          body="The other browser or app will be returned to the login screen within a few seconds."
+          confirmLabel="Sign out"
+          danger
+          busy={busy}
+          onConfirm={() => void onRevokeOne()}
+          onClose={() => setRevokingId(null)}
+        />
+      )}
+      {revokingOthers && (
+        <ConfirmDialog
+          title={`Sign out ${otherCount} other session${otherCount === 1 ? '' : 's'}?`}
+          body="This session stays signed in. Every other browser or mobile app you have open will be signed out."
+          confirmLabel="Sign out others"
+          danger
+          busy={busy}
+          onConfirm={() => void onRevokeOthers()}
+          onClose={() => setRevokingOthers(false)}
+        />
+      )}
+    </section>
+  );
+}
+
+/** Shrink a User-Agent to the bit people recognise ("Chrome 142 · Windows"), falling back to the raw string. */
+function shortAgent(ua: string | null | undefined): string {
+  if (!ua) return '—';
+  const browser =
+    /Edg\/(\d+)/.exec(ua)?.[0] ||
+    /Chrome\/(\d+)/.exec(ua)?.[0] ||
+    /Firefox\/(\d+)/.exec(ua)?.[0] ||
+    /Safari\/(\d+)/.exec(ua)?.[0] ||
+    null;
+  const os = /Windows NT \d+/.exec(ua)?.[0] || /Mac OS X [\d_]+/.exec(ua)?.[0] || /Android \d+/.exec(ua)?.[0] || /iPhone|iPad/.exec(ua)?.[0] || /Linux/.exec(ua)?.[0] || null;
+  if (browser || os) return [browser, os].filter(Boolean).join(' · ');
+  return ua.slice(0, 60);
 }
 
 function EmployeeDevices({ employeeId }: { employeeId: string }) {

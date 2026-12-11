@@ -1,7 +1,7 @@
-import { istDateKey, regionText } from '@lexisora/shared';
+import { activeTimezone, istDateKey, regionText } from '@lexisora/shared';
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import type { AttendanceToday, LatePrompt, PunchResult } from '@lexisora/shared';
+import type { AttendanceToday, AwayBreakResult, LatePrompt, PunchResult } from '@lexisora/shared';
 import { Link } from 'react-router-dom';
 import { Modal } from '@/components/ui';
 import { Icon, IconTile, type IconName } from '@/components/icons';
@@ -13,11 +13,16 @@ import { handTrackerToMe } from '@/lib/tracker-handover';
 import { useToast } from '@/lib/toast';
 import { dur, hhmmss, tk, useToday } from './api';
 import { requestIdlePermission } from './idle';
+import { moodFor, usePunchReactions } from './punch-mood';
 // The dashboard's PunchCard uses time-* classes (timer, notes): load them with the card, not only
 // when an Attendance / Timesheet page happened to be opened first.
 import './time.css';
 // The Today card's look (db-today, round punch button) is shared with the dashboard.
 import '@/modules/workplace/workplace.css';
+
+/** "9:05 am" in the company's time zone (IST or UK time), whatever the browser's own zone is. */
+const clockTime = (at: string | number): string =>
+  new Intl.DateTimeFormat(undefined, { timeZone: activeTimezone(), hour: 'numeric', minute: '2-digit' }).format(new Date(at));
 
 /**
  * Punch controls owned by Time (ARCHITECTURE §8):
@@ -65,6 +70,15 @@ function askLate(prompt: LatePrompt): Promise<LateAnswer> {
 }
 
 const newKey = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`);
+
+/** "09:30"–"18:30" → 32400 seconds. Wraps past midnight (e.g., 22:00–06:00 → 8h). */
+function shiftDurationSec(start: string, end: string): number {
+  const [sh, sm] = start.split(':').map((n) => Number(n) || 0);
+  const [eh, em] = end.split(':').map((n) => Number(n) || 0);
+  let mins = eh * 60 + em - (sh * 60 + sm);
+  if (mins <= 0) mins += 24 * 60;
+  return mins * 60;
+}
 
 /**
  * Seconds worked today, ticking every second: closed sessions + the open one, minus the break and
@@ -182,6 +196,7 @@ export function usePunch() {
   const blocked = !!today && !punchedIn && !today.webPunchAllowed;
   /** Punched in somewhere the web can't close (biometric): punch out there. */
   const outElsewhere = !!today && punchedIn && !today.canPunchOut;
+  const onBreak = !!today?.breakSince && today.title === 'On break';
   const label = regionText(punchedIn ? 'Punch out' : 'Punch in');
 
   /** Punch in / out; resolves true once the punch is recorded. */
@@ -256,6 +271,31 @@ export function usePunch() {
     }
   }
 
+  /**
+   * Start / end a break while punched in. The server pauses the working-hours clock, records a Break
+   * span and emits attendance.state so every tab + the desktop tracker see it immediately.
+   */
+  async function breakToggle(): Promise<boolean> {
+    if (!today || !punchedIn || state.busy) return false;
+    setState({ busy: true });
+    try {
+      const res = await api<AwayBreakResult>('/attendance/me/break', {
+        method: 'POST',
+        body: { action: onBreak ? 'END' : 'START' },
+      });
+      void qc.invalidateQueries({ queryKey: tk.today });
+      void qc.invalidateQueries({ queryKey: ['time', 'month'] });
+      void qc.invalidateQueries({ queryKey: ['time', 'timeline'] });
+      toast(res.onBreak ? regionText('Break started — timer paused') : regionText(res.minutes ? `Break ended · ${res.minutes} min` : 'Break ended'));
+      return true;
+    } catch (e) {
+      toastError(e);
+      return false;
+    } finally {
+      setState({ busy: false });
+    }
+  }
+
   return {
     today,
     loading: q.isLoading,
@@ -265,12 +305,14 @@ export function usePunch() {
     punchedIn,
     blocked,
     outElsewhere,
+    onBreak,
     busy,
     label,
     title: regionText(today?.title ?? 'Not punched in'),
     elapsed: hhmmss(elapsedSec),
     elapsedSec,
     toggle,
+    breakToggle,
   };
 }
 
@@ -303,23 +345,13 @@ export function PunchButton() {
 
 /**
  * Shown when someone signs out while still punched in: signing out does not stop the working-hours
- * clock, so they are asked to punch out first (or, punched in on a biometric sensor, to punch out there),
- * or to go on break: still punched in, timer paused until they sign in again (as the desktop tracker does).
+ * clock, so they are asked to punch out first (or, punched in on a biometric sensor, to punch out there).
  */
 export function PunchedInSignOutDialog({ onClose, onSignOut }: { onClose: () => void; onSignOut: (onBreak?: boolean) => void | Promise<void> }) {
   const p = usePunch();
   const t = p.today;
-  const since = t?.openSessionStart ? new Date(t.openSessionStart).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : null;
+  const since = t?.openSessionStart ? clockTime(t.openSessionStart) : null;
   const where = (t?.openSessionSource ?? 'device').toLowerCase();
-  const [leaving, setLeaving] = useState(false);
-  const goOnBreak = async () => {
-    setLeaving(true);
-    try {
-      await onSignOut(true);
-    } finally {
-      setLeaving(false);
-    }
-  };
   return (
     <Modal
       title={
@@ -331,10 +363,7 @@ export function PunchedInSignOutDialog({ onClose, onSignOut }: { onClose: () => 
       onClose={onClose}
       actions={
         <>
-          <button type="button" className="btn btn-secondary" onClick={onClose} disabled={p.busy || leaving}>Stay signed in</button>
-          <button type="button" className="btn btn-secondary" onClick={() => void goOnBreak()} disabled={p.busy || leaving}>
-            {leaving ? regionText('Signing out…') : regionText('Go on break & sign out')}
-          </button>
+          <button type="button" className="btn btn-secondary" onClick={onClose} disabled={p.busy}>Stay signed in</button>
           {p.outElsewhere ? (
             <button type="button" className="btn btn-danger" onClick={() => void onSignOut()}>Sign out anyway</button>
           ) : (
@@ -365,7 +394,6 @@ export function PunchedInSignOutDialog({ onClose, onSignOut }: { onClose: () => 
             <p className="faint">{regionText('Please punch out before you sign out. Otherwise your working hours keep counting and you will still show as online to your team.')}</p>
           </>
         )}
-        <p className="faint">{regionText('Coming back later? Go on break: you stay punched in, your timer pauses, and the time until you sign in again counts as break.')}</p>
       </div>
     </Modal>
   );
@@ -397,13 +425,85 @@ function BlockNote({ t, outElsewhere }: { t: AttendanceToday; outElsewhere: bool
 /**
  * Round punch button. Punched out it is plain; punched in a ring in the brand's punch colour
  * circles it and the power icon becomes a stop square, so the state shows on the button itself.
+ * On a break the orb morphs into "End break" (amber) and ends the break instead of punching out —
+ * you cannot punch out while the timer is paused, so the only action from here is to resume.
  */
 function PunchOrb({ p, disabled }: { p: ReturnType<typeof usePunch>; disabled: boolean }) {
+  if (p.onBreak) {
+    return (
+      <button type="button" className="db-punch on-break" onClick={() => void p.breakToggle()} disabled={disabled || p.busy} aria-pressed title={regionText('End break — resume the timer')}>
+        <span>
+          <Icon name="play" size={30} />
+          {p.busy ? 'Saving…' : regionText('End break')}
+        </span>
+      </button>
+    );
+  }
   return (
     <button type="button" className={`db-punch${p.punchedIn ? ' out' : ''}`} onClick={() => void p.toggle()} disabled={disabled || p.busy} aria-pressed={p.punchedIn}>
       <span>
         {p.punchedIn ? <Icon name="stop" size={28} className="icon-stop" /> : <Icon name="power" size={30} />}
         {p.busy ? 'Saving…' : p.label}
+      </span>
+    </button>
+  );
+}
+
+/**
+ * The arrival reaction: a face that answers "how was my punch-in?" — delighted when early, sad
+ * once late, cross when the late costs half a day. Off from the profile menu (device preference).
+ */
+function MoodFace({ p }: { p: ReturnType<typeof usePunch> }) {
+  const enabled = usePunchReactions();
+  const look = moodFor(p.today, p.punchedIn);
+  if (!enabled || !look) return null;
+  return (
+    <div className={`db-mood m-${look.mood}`} title={look.text}>
+      <span className="db-mood-face" role="img" aria-label={look.text}>{look.emoji}</span>
+      <span className="db-mood-text">{look.text}</span>
+    </div>
+  );
+}
+
+/** Decorative background inside the Today card: faint rings + drifting dots. Purely visual. */
+function TodayBackdrop() {
+  return (
+    <svg className="db-today-bg" viewBox="0 0 400 400" aria-hidden="true" preserveAspectRatio="xMidYMid slice">
+      <defs>
+        <radialGradient id="db-today-glow" cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stopColor="currentColor" stopOpacity="0.18" />
+          <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
+        </radialGradient>
+      </defs>
+      <circle cx="320" cy="90" r="120" fill="url(#db-today-glow)" />
+      <g fill="none" stroke="currentColor" strokeWidth="1" opacity="0.14">
+        <circle cx="330" cy="80" r="46" />
+        <circle cx="330" cy="80" r="78" strokeDasharray="2 6" />
+        <circle cx="330" cy="80" r="112" strokeDasharray="3 10" />
+      </g>
+      <g className="db-today-dots" fill="currentColor" opacity="0.5">
+        {Array.from({ length: 12 }, (_, k) => (
+          <circle key={k} cx={30 + (k % 4) * 22} cy={250 + Math.floor(k / 4) * 18} r={1.2} />
+        ))}
+      </g>
+    </svg>
+  );
+}
+
+/** Amber orb for "Start break" / "End break". `big` renders it hero-sized (same as the Punch orb). */
+function BreakOrb({ p, big = false }: { p: ReturnType<typeof usePunch>; big?: boolean }) {
+  const isEnd = p.onBreak;
+  return (
+    <button
+      type="button"
+      className={`db-break-orb${big ? ' big' : ''}${isEnd ? ' on' : ''}`}
+      onClick={() => void p.breakToggle()}
+      disabled={p.busy}
+      title={isEnd ? regionText('End break — resume the timer') : regionText('Take a break — the timer pauses until you end it')}
+    >
+      <span>
+        <Icon name={isEnd ? 'play' : 'coffee'} size={big ? 30 : 20} />
+        {p.busy ? 'Saving…' : isEnd ? regionText('End break') : regionText('Start break')}
       </span>
     </button>
   );
@@ -415,23 +515,67 @@ export function PunchCard({ showSource = false, compact = false }: { showSource?
   if (!p.enabled) return null;
   const t = p.today;
   const late = lateText(t);
-  // Compact (Attendance page): just the timer and the punch button, plus a reason when punching isn't possible.
-  if (compact)
+  // Compact (Attendance page): status pill, timer, since time, progress, punch + break buttons, late chip, shift footer.
+  if (compact) {
+    const since = t?.openSessionStart
+      ? clockTime(t.openSessionStart)
+      : null;
+    const shiftTargetSec = t ? shiftDurationSec(t.shift.start, t.shift.end) : 0;
+    const pct = shiftTargetSec > 0 ? Math.min(100, Math.round((p.elapsedSec / shiftTargetSec) * 100)) : 0;
+    const expectedOut = t && p.punchedIn && t.openSessionStart && shiftTargetSec > 0
+      ? clockTime(Date.parse(t.openSessionStart) + shiftTargetSec * 1000)
+      : null;
+    const source = t?.openSessionSource ? t.openSessionSource.toLowerCase() : null;
     return (
       <section className="db-today compact" data-screen-label="Punch">
+        <TodayBackdrop />
+        <span className={`db-status${p.punchedIn ? ' in' : ''}${p.onBreak ? ' break' : ''}`}>
+          <i aria-hidden="true" />
+          {p.title}
+        </span>
         <div className="db-clock">{p.elapsed}</div>
+        <MoodFace p={p} />
+        {p.punchedIn && since && (
+          <div className="db-today-since">
+            {regionText(p.onBreak ? 'Paused · in since' : 'In since')} {since}
+            {source && <> · {regionText('via')} {source}</>}
+          </div>
+        )}
+        {p.punchedIn && shiftTargetSec > 0 && (
+          <div className="db-progress" role="progressbar" aria-label="Shift progress" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+            <div className="db-progress-bar"><span style={{ width: `${Math.max(2, pct)}%` }} /></div>
+            <div className="db-progress-text">
+              <span>{pct}% {regionText('of shift')}</span>
+              {expectedOut && <span>{regionText('out by')} {expectedOut}</span>}
+            </div>
+          </div>
+        )}
         {p.error && !t ? (
           <div className="db-today-block">
             Couldn't load today's attendance. <button className="btn btn-ghost btn-sm" style={{ color: '#fff' }} onClick={p.retry}>Retry</button>
           </div>
         ) : t && (p.blocked || p.outElsewhere) ? (
           <BlockNote t={t} outElsewhere={p.outElsewhere} />
+        ) : p.punchedIn && !p.outElsewhere && !p.onBreak ? (
+          <BreakOrb p={p} big />
         ) : (
           <PunchOrb p={p} disabled={!t} />
         )}
-        {late && <div className="db-today-note">{late}{t?.late.reason ? ` · “${t.late.reason}”` : ''}</div>}
+        {late && (
+          <div className="db-late-chip">
+            <Icon name="alert" size={13} />
+            <span>{late}{t?.late.reason ? ` · “${t.late.reason}”` : ''}</span>
+          </div>
+        )}
+        {t && (
+          <div className="db-foot-chips">
+            <span><Icon name="clock" size={12} />{t.shift.start} – {t.shift.end}</span>
+            <span><Icon name="mapPin" size={12} />{t.modeChip}</span>
+          </div>
+        )}
       </section>
     );
+  }
   // Shift line as chips: "Shift 09:30 – 18:30", "late after 09:45", then each part of the mode note.
   const chips: { icon: IconName; text: string }[] = t
     ? [
@@ -445,16 +589,24 @@ export function PunchCard({ showSource = false, compact = false }: { showSource?
     : [];
   return (
     <section className="db-today" data-screen-label="Today">
+      <TodayBackdrop />
       <div className="db-h">
         <IconTile name="clock" size={32} />
         <h3>Today</h3>
+        {p.punchedIn && !p.onBreak && (
+          <span className="db-live-pill" aria-label="Live">
+            <i aria-hidden="true" />
+            LIVE
+          </span>
+        )}
       </div>
       <div className="db-today-main">
-        <span className={`db-status${p.punchedIn ? ' in' : ''}`}>
+        <span className={`db-status${p.punchedIn ? ' in' : ''}${p.onBreak ? ' break' : ''}`}>
           <i aria-hidden="true" />
           {p.title}
         </span>
         <div className="db-clock">{p.elapsed}</div>
+        <MoodFace p={p} />
         {late && <div className="db-today-note">{late}{t?.late.reason ? ` · “${t.late.reason}”` : ''}</div>}
         {showSource && t?.openSessionSource && p.punchedIn && <div className="db-today-src">{regionText('Punched in via')} {t.openSessionSource.toLowerCase()}</div>}
         {p.error && !t ? (
@@ -463,6 +615,8 @@ export function PunchCard({ showSource = false, compact = false }: { showSource?
           </div>
         ) : t && (p.blocked || p.outElsewhere) ? (
           <BlockNote t={t} outElsewhere={p.outElsewhere} />
+        ) : p.punchedIn && !p.outElsewhere && !p.onBreak ? (
+          <BreakOrb p={p} big />
         ) : (
           <PunchOrb p={p} disabled={!t} />
         )}

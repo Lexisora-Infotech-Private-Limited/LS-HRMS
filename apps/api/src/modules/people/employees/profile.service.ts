@@ -52,6 +52,8 @@ export class ProfileService {
     tabs.push('attendance');
     if (rel.self || rel.hr || rel.manager) tabs.push('screenshots');
     if (rel.self || rel.hr) tabs.push('devices');
+    // Display preferences: yours alone, never shown to HR looking at someone else's profile.
+    if (rel.self) tabs.push('customize');
     return tabs;
   }
 

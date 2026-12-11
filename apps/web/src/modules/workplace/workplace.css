@@ -122,6 +122,15 @@
 .dbx-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; align-items: stretch; }
 .dbx-row:empty { display: none; }
 .dbx-trends { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
+
+/* Punch card on the left, KPI tiles on the right. Tiles stretch so there's no empty space below them. */
+.dbx-kpi-row { display: grid; grid-template-columns: minmax(300px, 1fr) minmax(0, 1.6fr); gap: 18px; align-items: stretch; }
+.dbx-kpi-row > .dbx-kpis { align-content: stretch; grid-auto-rows: 1fr; }
+.dbx-kpi-row > .db-today { height: 100%; }
+@media (max-width: 1100px) {
+  .dbx-kpi-row { grid-template-columns: minmax(0, 1fr); }
+  .dbx-kpi-row > .dbx-kpis { grid-auto-rows: auto; }
+}
 .dbx-card { gap: 12px; }
 .dbx-card .db-foot { padding-top: 4px; }
 .dbx-sub-h { font-size: 11px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--color-neutral-500, #8a93a6); margin-top: 2px; }
@@ -262,19 +271,48 @@
 
 /* Today: navy card, round punch button under the timer */
 .db-today {
+  position: relative; isolation: isolate;
   border-radius: 14px; padding: 20px; color: #fff; display: flex; flex-direction: column; gap: 16px; overflow: hidden; min-width: 0;
   background:
     radial-gradient(circle at 100% 0, color-mix(in srgb, var(--color-sidebar-rail-strong) 50%, transparent), transparent 55%),
     linear-gradient(160deg, color-mix(in srgb, var(--color-sidebar-bg) 65%, var(--color-accent) 35%), var(--color-sidebar-bg));
   box-shadow: 0 14px 30px color-mix(in srgb, var(--color-sidebar-bg) 28%, transparent);
 }
+/* Decorative SVG backdrop: rings + drifting dots. Sits behind every other child. */
+.db-today-bg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; color: #fff; z-index: 0; animation: db-bg-float 18s ease-in-out infinite; }
+.db-today > :not(.db-today-bg) { position: relative; z-index: 1; }
+.db-today-dots { animation: db-bg-drift 14s ease-in-out infinite; transform-origin: center; }
+@keyframes db-bg-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
+@keyframes db-bg-drift { 0%, 100% { opacity: 0.5; } 50% { opacity: 0.18; } }
+/* "LIVE" pill in the header: a tiny green dot that pulses + the label. */
+.db-live-pill { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 10.5px; font-weight: 700; letter-spacing: 0.14em; color: #4ade80; padding: 3px 9px; border-radius: 999px; background: rgba(74, 222, 128, 0.14); border: 1px solid rgba(74, 222, 128, 0.35); }
+.db-live-pill i { width: 6px; height: 6px; border-radius: 50%; background: #4ade80; box-shadow: 0 0 0 3px rgba(74, 222, 128, 0.25); animation: db-live-pulse 1.6s ease-in-out infinite; }
+@keyframes db-live-pulse { 50% { box-shadow: 0 0 0 6px rgba(74, 222, 128, 0); } }
 .db-today .db-h h3 { color: #fff; }
 .db-today .ic-tile { background: rgba(255, 255, 255, 0.12); border: 1px solid rgba(255, 255, 255, 0.2); box-shadow: none; }
 .db-today-main { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 12px; flex: 1; justify-content: center; }
 .db-status { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; background: rgba(255, 255, 255, 0.1); border: 1px solid rgba(255, 255, 255, 0.18); padding: 4px 12px; border-radius: 999px; }
 .db-status i { width: 8px; height: 8px; border-radius: 50%; background: #fbbf24; box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.25); }
 .db-status.in i { background: #4ade80; box-shadow: 0 0 0 3px rgba(74, 222, 128, 0.25); }
-.db-clock { font-family: var(--font-heading); font-weight: 600; font-size: 48px; line-height: 1; letter-spacing: 0.04em; font-feature-settings: 'tnum'; }
+.db-status.break i { background: #f59e0b; box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.3); animation: db-break-pulse 1.6s ease-in-out infinite; }
+@keyframes db-break-pulse { 50% { box-shadow: 0 0 0 5px rgba(245, 158, 11, 0.15); } }
+
+/* "Take a break" / "End break" pill under the big punch button. Timer paused marker lives on db-status.break. */
+.db-break {
+  display: inline-flex; align-items: center; gap: 6px; margin-top: 6px;
+  padding: 7px 14px; border-radius: 999px; cursor: pointer;
+  font: 600 13px var(--font-body); color: rgba(255, 255, 255, 0.92);
+  background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.2);
+  transition: background .14s ease, border-color .14s ease, transform .1s ease;
+}
+.db-break:hover:not(:disabled) { background: rgba(255, 255, 255, 0.14); border-color: rgba(255, 255, 255, 0.32); }
+.db-break:active:not(:disabled) { transform: translateY(1px); }
+.db-break:disabled { opacity: 0.55; cursor: not-allowed; }
+.db-break:focus-visible { outline: 2px solid var(--color-accent-300); outline-offset: 3px; }
+.db-break.on { background: rgba(245, 158, 11, 0.22); border-color: rgba(245, 158, 11, 0.5); color: #fff; }
+.db-break.on:hover:not(:disabled) { background: rgba(245, 158, 11, 0.32); border-color: rgba(245, 158, 11, 0.65); }
+.db-clock { font-family: var(--font-heading); font-weight: 600; font-size: 48px; line-height: 1; letter-spacing: 0.04em; font-feature-settings: 'tnum'; background: linear-gradient(135deg, #fff 0%, #dbeafe 60%, #fff 100%); background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; animation: db-clock-shimmer 5s linear infinite; }
+@keyframes db-clock-shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
 .db-punch {
   --pc1: var(--punch-1); --pc2: var(--punch-2); --pcb: var(--punch-3);
   position: relative; width: 112px; height: 112px; margin-top: 6px; border-radius: 50%; border: 0; cursor: pointer; display: grid; place-items: center;
@@ -298,11 +336,127 @@
 .db-punch:disabled { opacity: 0.6; cursor: not-allowed; }
 .db-punch:disabled::before { animation: none; opacity: 0; }
 .db-punch:focus-visible { outline: 3px solid var(--color-accent-300); outline-offset: 6px; }
+/* Pair layout: Punch orb and Break orb side by side when punched in (not on break). */
+.db-orb-pair { display: flex; align-items: center; justify-content: center; gap: 22px; margin-top: 6px; }
+
+/* Secondary amber mini-orb: "Start break" (not on break) / "End break" (on break). Matches Punch orb style, smaller. */
+.db-break-orb {
+  --pc1: #fbbf24; --pc2: #f59e0b; --pcb: #b45309;
+  position: relative; width: 84px; height: 84px; border-radius: 50%; border: 0; cursor: pointer; display: grid; place-items: center;
+  background: radial-gradient(circle at 35% 28%, var(--pc1), var(--pc2) 72%); color: #fff; font: 700 11.5px var(--font-body);
+  box-shadow: 0 5px 0 var(--pcb), 0 12px 24px color-mix(in srgb, var(--pc2) 42%, transparent), inset 0 2px 0 rgba(255, 255, 255, 0.35);
+  transition: transform .12s ease, box-shadow .12s ease;
+}
+.db-break-orb > span { display: flex; flex-direction: column; align-items: center; gap: 3px; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.2); line-height: 1.1; }
+.db-break-orb:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 7px 0 var(--pcb), 0 14px 28px color-mix(in srgb, var(--pc2) 50%, transparent), inset 0 2px 0 rgba(255, 255, 255, 0.35); }
+.db-break-orb:active:not(:disabled) { transform: translateY(4px); box-shadow: 0 1px 0 var(--pcb), 0 5px 12px color-mix(in srgb, var(--pc2) 40%, transparent), inset 0 2px 0 rgba(255, 255, 255, 0.35); }
+.db-break-orb:disabled { opacity: 0.6; cursor: not-allowed; }
+.db-break-orb:focus-visible { outline: 3px solid #fde68a; outline-offset: 4px; }
+.db-break-orb.on { animation: db-break-orb-pulse 2.4s ease-in-out infinite; }
+/* Hero-sized break orb: same size and treatment as the main Punch orb. */
+.db-break-orb.big { width: 112px; height: 112px; margin-top: 6px; font: 700 15px var(--font-body); box-shadow: 0 6px 0 var(--pcb), 0 16px 30px color-mix(in srgb, var(--pc2) 45%, transparent), inset 0 2px 0 rgba(255, 255, 255, 0.35); }
+.db-break-orb.big > span { gap: 5px; }
+.db-break-orb.big:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 8px 0 var(--pcb), 0 18px 34px color-mix(in srgb, var(--pc2) 50%, transparent), inset 0 2px 0 rgba(255, 255, 255, 0.35); }
+.db-break-orb.big:active:not(:disabled) { transform: translateY(5px); box-shadow: 0 1px 0 var(--pcb), 0 6px 14px color-mix(in srgb, var(--pc2) 40%, transparent), inset 0 2px 0 rgba(255, 255, 255, 0.35); }
+
+/* On a break: orb morphs into "End break" (amber) and resumes the timer. No punch-out shown while paused. */
+.db-punch.on-break {
+  --pc1: #fbbf24; --pc2: #f59e0b; --pcb: #b45309;
+  background: radial-gradient(circle at 35% 28%, var(--pc1), var(--pc2) 72%);
+  box-shadow: 0 6px 0 var(--pcb), 0 16px 30px color-mix(in srgb, var(--pc2) 45%, transparent), inset 0 2px 0 rgba(255, 255, 255, 0.35);
+}
+.db-punch.on-break::before {
+  opacity: 1;
+  background: conic-gradient(from 0deg, transparent 0 30%, color-mix(in srgb, var(--pc1) 90%, transparent) 75%, #fff 100%);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 6px), #000 calc(100% - 5px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 6px), #000 calc(100% - 5px));
+  animation: db-break-orb-pulse 2.4s ease-in-out infinite;
+}
+@keyframes db-break-orb-pulse { 50% { opacity: 0.55; } }
 .db-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .db-chips span { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; padding: 5px 10px; border-radius: 8px; background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.1); color: #dbe6ff; }
 .db-chips .icon { color: var(--color-sidebar-active-icon); }
 .db-today-note { font-size: 12.5px; color: #fecaca; text-align: center; }
 .db-today-block { font-size: 13px; color: #dbe6ff; border: 1px dashed rgba(255, 255, 255, 0.3); border-radius: 10px; padding: 10px 12px; text-align: center; }
+.db-today-since { font-size: 12px; color: rgba(219, 230, 255, 0.78); letter-spacing: 0.02em; text-align: center; margin-top: -4px; font-variant-numeric: tabular-nums; }
+
+/* Arrival reaction: an emoji face + one line, tinted and animated by mood. */
+.db-mood {
+  --mc: #4ade80;
+  display: inline-flex; align-items: center; gap: 8px; max-width: 100%;
+  padding: 5px 13px 5px 8px; border-radius: 999px;
+  background: color-mix(in srgb, var(--mc) 16%, transparent);
+  border: 1px solid color-mix(in srgb, var(--mc) 38%, transparent);
+  animation: db-mood-in .45s cubic-bezier(.2, 1.3, .4, 1) both;
+}
+.db-mood.m-early { --mc: #facc15; }
+.db-mood.m-ontime { --mc: #4ade80; }
+.db-mood.m-late { --mc: #60a5fa; }
+.db-mood.m-angry { --mc: #f87171; }
+.db-mood-face { font-size: 20px; line-height: 1; display: block; transform-origin: 50% 70%; }
+.db-mood-text { font-size: 12px; font-weight: 500; color: color-mix(in srgb, var(--mc) 55%, #fff); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@keyframes db-mood-in { from { opacity: 0; transform: translateY(6px) scale(.8); } to { opacity: 1; transform: none; } }
+/* Early / on time: a happy bounce. Late: a slow dejected sway. Angry: a short cross shake. */
+.db-mood.m-early .db-mood-face { animation: db-mood-bounce 1.6s ease-in-out .45s infinite; }
+.db-mood.m-ontime .db-mood-face { animation: db-mood-bounce 2.4s ease-in-out .45s infinite; }
+.db-mood.m-late .db-mood-face { animation: db-mood-sway 3.2s ease-in-out .45s infinite; }
+.db-mood.m-angry .db-mood-face { animation: db-mood-shake 2.8s ease-in-out .45s infinite; }
+@keyframes db-mood-bounce { 0%, 60%, 100% { transform: translateY(0) scale(1); } 20% { transform: translateY(-5px) scale(1.12); } 35% { transform: translateY(0) scale(.96); } }
+@keyframes db-mood-sway { 0%, 100% { transform: translateY(0) rotate(-5deg); } 50% { transform: translateY(2px) rotate(5deg); } }
+@keyframes db-mood-shake { 0%, 72%, 100% { transform: translateX(0) scale(1); } 76% { transform: translateX(-3px) scale(1.1); } 82% { transform: translateX(3px) scale(1.1); } 88% { transform: translateX(-2px) scale(1.05); } 94% { transform: translateX(2px) scale(1.05); } }
+.db-late-chip {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%;
+  margin-top: 4px; padding: 6px 12px; border-radius: 999px;
+  background: rgba(239, 68, 68, 0.14); border: 1px solid rgba(239, 68, 68, 0.35);
+  color: #fecaca; font-size: 12.5px; font-weight: 500;
+}
+.db-late-chip .icon { flex: none; color: #fca5a5; }
+.db-late-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Compact (Attendance page): give the card room, tighten the stack around the hero clock. */
+.db-today.compact { padding: 22px 20px 20px; gap: 10px; justify-content: center; align-items: center; min-height: 360px; }
+.db-today.compact .db-today-main { gap: 10px; }
+.db-today.compact .db-clock { font-size: 56px; }
+/* Shift progress bar: worked vs shift duration + expected clock-out time. */
+.db-progress { display: flex; flex-direction: column; gap: 5px; width: min(85%, 260px); margin-top: 2px; }
+.db-progress-bar { position: relative; height: 6px; border-radius: 999px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
+.db-progress-bar span { position: absolute; inset: 0 auto 0 0; background: linear-gradient(90deg, #4ade80, #22d3ee); border-radius: inherit; transition: width .3s ease; }
+.db-progress-bar span::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.55), transparent); animation: db-progress-sheen 2.2s linear infinite; }
+@keyframes db-progress-sheen { 0% { transform: translateX(-100%); } 100% { transform: translateX(100%); } }
+.db-progress-text { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; color: rgba(219, 230, 255, 0.7); font-variant-numeric: tabular-nums; letter-spacing: 0.02em; }
+/* Footer chips: shift + mode, minimal and quiet. */
+.db-foot-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 12px; margin-top: 8px; padding-top: 12px; border-top: 1px solid rgba(255, 255, 255, 0.1); width: 100%; }
+.db-foot-chips span { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: rgba(219, 230, 255, 0.78); font-variant-numeric: tabular-nums; }
+.db-foot-chips span .icon { color: rgba(255, 255, 255, 0.5); }
+
+/* Tablet (<=900px): tighten the hero clock and card padding. */
+@media (max-width: 900px) {
+  .db-today.compact { min-height: 320px; padding: 20px 16px 18px; }
+  .db-today.compact .db-clock { font-size: 48px; }
+}
+/* Phone (<=600px): compact further, keep every row readable without horizontal scroll. */
+@media (max-width: 600px) {
+  .db-today.compact { min-height: 300px; padding: 18px 14px 16px; gap: 8px; }
+  .db-today.compact .db-clock { font-size: 40px; }
+  .db-today.compact .db-today-since { font-size: 11.5px; }
+  .db-today.compact .db-late-chip { font-size: 12px; max-width: 100%; }
+  .db-today.compact .db-late-chip span { white-space: normal; }
+  .db-mood { padding: 4px 11px 4px 7px; gap: 6px; }
+  .db-mood-face { font-size: 18px; }
+  .db-mood-text { font-size: 11px; }
+  .db-progress { width: min(92%, 260px); }
+  .db-progress-text { font-size: 10.5px; }
+  .db-foot-chips { gap: 4px 10px; padding-top: 10px; }
+  .db-foot-chips span { font-size: 11px; }
+}
+/* Tiny phone (<=380px, e.g. iPhone SE): keep the orb and buttons inside the card. */
+@media (max-width: 380px) {
+  .db-today.compact { padding: 16px 12px 14px; }
+  .db-today.compact .db-clock { font-size: 36px; }
+  .db-today.compact .db-punch { width: 92px; height: 92px; }
+  .db-today.compact .db-break-orb { width: 72px; height: 72px; font-size: 10.5px; }
+  .db-orb-pair { gap: 14px; }
+  .db-foot-chips { flex-direction: column; align-items: center; gap: 4px; }
+}
 
 /* Leave balance: ring tiles in shades of the accent */
 .db-rings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
@@ -483,7 +637,10 @@
   .db-ann .db-go { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .db-punch::before, .db-due.overdue i, .db-balloon { animation: none; }
+  .db-punch::before, .db-due.overdue i, .db-balloon,
+  .db-today-bg, .db-today-dots, .db-clock, .db-progress-bar span::after, .db-live-pill i, .db-break-orb.on, .db-punch.on-break::before,
+  .db-mood, .db-mood-face { animation: none; }
+  .db-clock { background: none; -webkit-text-fill-color: #fff; color: #fff; }
 }
 
 .wp-todo { display: flex; gap: 10px; align-items: flex-start; font-size: 13.5px; padding: 3px 0; }

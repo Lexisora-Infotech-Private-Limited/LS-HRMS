@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Ip, Post, Query, Req, Res } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Ip, Param, Post, Query, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import {
@@ -120,6 +120,23 @@ export class AuthController {
   @HttpCode(204)
   async change(@Body(new ZodPipe(changePasswordSchema)) dto: z.infer<typeof changePasswordSchema>) {
     await this.auth.changePassword(requireContext().userId!, dto.currentPassword, dto.newPassword);
+  }
+
+  @Get('sessions')
+  listSessions(@Req() req: Request) {
+    return this.auth.listSessions(requireContext().userId!, req.cookies?.[COOKIE]);
+  }
+
+  @Post('sessions/revoke-others')
+  @HttpCode(200)
+  revokeOtherSessions(@Req() req: Request) {
+    return this.auth.revokeOtherSessions(requireContext().userId!, req.cookies?.[COOKIE]);
+  }
+
+  @Post('sessions/:id/revoke')
+  @HttpCode(200)
+  revokeSession(@Param('id') id: string, @Req() req: Request) {
+    return this.auth.revokeSessionById(requireContext().userId!, id, req.cookies?.[COOKIE]);
   }
 
   @Public()

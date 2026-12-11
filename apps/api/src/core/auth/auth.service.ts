@@ -8,6 +8,7 @@ import { AppError, badRequest } from '../http/errors';
 import { MailService } from '../mail/mail.service';
 import { resetPasswordEmail } from '../mail/templates/reset-password-email';
 import { AuditService } from '../audit/audit.service';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { randomToken, sha256, TokenService } from './token.service';
 import { applyVcardAccess } from './vcard-access';
 import { isWorkspaceSuspended, planPermissions } from './entitlement-hooks';
@@ -23,6 +24,7 @@ export class AuthService {
     private readonly tokens: TokenService,
     private readonly mail: MailService,
     private readonly audit: AuditService,
+    private readonly realtime: RealtimeGateway,
   ) {}
 
   /** Accepts "lexisora.hrms.app", "lexisora" or a custom domain. */
@@ -76,13 +78,100 @@ export class AuthService {
       throw new AppError(403, 'MOBILE_NOT_ALLOWED', 'Mobile access is enabled only for CEO, Admin and HR roles');
     }
 
-    await this.prisma.raw.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date(), status: 'ACTIVE' } });
-    const refreshToken = await this.issueRefresh(user.id, tenant.id, input.client, meta);
-    await this.audit.recordRaw(tenant.id, { actorUserId: user.id, actorName: user.name, action: 'auth.login', entity: 'User', entityId: user.id, meta: { client: input.client }, ip: meta.ip });
+    // Single active session policy: tracker keeps its own token lifecycle so field agents don't get
+    // bumped off by a web login; web and mobile share the one-session rule. The check-revoke-create
+    // path runs in one DB transaction so simultaneous logins can't both see "no existing session".
+    const rawRefreshToken = randomToken(48);
+    // Typed through a cast: it is set inside the transaction callback, which TypeScript's flow analysis
+    // can't see, so a plain `= null` would leave it typed as never after the transaction.
+    let forcedExisting = null as { client: string; ip: string | null; userAgent: string | null; createdAt: Date } | null;
+    let revokedTrackerIds: string[] = [];
+    await this.prisma.raw.$transaction(async (tx) => {
+      if (input.client !== 'tracker') {
+        const existing = await tx.refreshToken.findFirst({
+          where: { userId: user.id, revokedAt: null, expiresAt: { gt: new Date() }, client: { in: ['web', 'mobile'] } },
+          orderBy: { createdAt: 'desc' },
+        });
+        if (existing) {
+          if (!input.force) {
+            throw new AppError(
+              409,
+              'ACTIVE_SESSION_EXISTS',
+              'Your account is already signed in on another device. Continue here to sign the other session out.',
+              {
+                client: existing.client,
+                loginAt: existing.createdAt.toISOString(),
+                lastUsedAt: existing.createdAt.toISOString(),
+                ip: existing.ip,
+                userAgent: existing.userAgent,
+              },
+            );
+          }
+          forcedExisting = existing;
+          // Revoke every other interactive refresh token for this user.
+          await tx.refreshToken.updateMany({
+            where: { userId: user.id, revokedAt: null, client: { in: ['web', 'mobile'] } },
+            data: { revokedAt: new Date() },
+          });
+          // Spec § 6: the previous system's tracker must stop recording after a force-login elsewhere.
+          const activeTrackers = await tx.trackerDevice.findMany({
+            where: { userId: user.id, status: 'ACTIVE' },
+            select: { id: true },
+          });
+          revokedTrackerIds = activeTrackers.map((t) => t.id);
+          if (revokedTrackerIds.length) {
+            await tx.trackerDevice.updateMany({
+              where: { id: { in: revokedTrackerIds } },
+              data: { status: 'REVOKED', revokedAt: new Date(), revokeReason: 'Signed in on another device via Force login' },
+            });
+          }
+        }
+      }
+      await tx.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date(), status: 'ACTIVE' } });
+      await tx.refreshToken.create({
+        data: {
+          tenantId: tenant.id,
+          userId: user.id,
+          tokenHash: sha256(rawRefreshToken),
+          client: input.client,
+          ip: meta.ip,
+          userAgent: meta.userAgent?.slice(0, 250),
+          expiresAt: new Date(Date.now() + env.REFRESH_TOKEN_TTL_DAYS * 86400_000),
+        },
+      });
+    });
+
+    if (forcedExisting) {
+      await this.audit.recordRaw(tenant.id, {
+        actorUserId: user.id,
+        actorName: user.name,
+        action: 'auth.force_logout',
+        entity: 'User',
+        entityId: user.id,
+        meta: {
+          client: input.client,
+          endedClient: forcedExisting.client,
+          endedIp: forcedExisting.ip,
+          endedUserAgent: forcedExisting.userAgent,
+          revokedTrackers: revokedTrackerIds.length,
+        },
+        ip: meta.ip,
+      });
+      // Immediate kill signal: the old browser and the user's tracker both listen on this user room.
+      this.realtime.toUser(user.id, 'session.force_logout', {
+        reason: 'Your account signed in on another device.',
+        newClient: input.client,
+        at: new Date().toISOString(),
+      });
+      for (const deviceId of revokedTrackerIds) {
+        this.realtime.toRoom(`device:${deviceId}`, 'device.revoked', { reason: 'Signed in on another device' });
+      }
+    }
+    await this.audit.recordRaw(tenant.id, { actorUserId: user.id, actorName: user.name, action: 'auth.login', entity: 'User', entityId: user.id, meta: { client: input.client, forced: !!input.force }, ip: meta.ip });
     return {
       accessToken: this.tokens.signAccess(user.id, tenant.id),
       expiresIn: env.ACCESS_TOKEN_TTL_SEC,
-      refreshToken,
+      refreshToken: rawRefreshToken,
       user: await this.sessionUser(user.id),
     };
   }
@@ -266,12 +355,59 @@ export class AuthService {
     ]);
   }
 
+  async listSessions(userId: string, currentRefreshToken?: string) {
+    const rows = await this.prisma.raw.refreshToken.findMany({
+      where: { userId, revokedAt: null, expiresAt: { gt: new Date() } },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true, tokenHash: true, client: true, ip: true, userAgent: true, createdAt: true, expiresAt: true },
+    });
+    const currentHash = currentRefreshToken ? sha256(currentRefreshToken) : null;
+    return rows.map((r) => ({
+      id: r.id,
+      client: r.client,
+      ip: r.ip,
+      userAgent: r.userAgent,
+      createdAt: r.createdAt.toISOString(),
+      expiresAt: r.expiresAt.toISOString(),
+      current: currentHash !== null && r.tokenHash === currentHash,
+    }));
+  }
+
+  async revokeOtherSessions(userId: string, currentRefreshToken: string | undefined) {
+    const currentHash = currentRefreshToken ? sha256(currentRefreshToken) : null;
+    const where = currentHash
+      ? { userId, revokedAt: null, tokenHash: { not: currentHash } }
+      : { userId, revokedAt: null };
+    const r = await this.prisma.raw.refreshToken.updateMany({ where, data: { revokedAt: new Date() } });
+    if (r.count > 0) {
+      this.realtime.toUser(userId, 'session.force_logout', { reason: 'Signed out from another session.', at: new Date().toISOString() });
+    }
+    return { revoked: r.count };
+  }
+
+  async revokeSessionById(userId: string, sessionId: string, currentRefreshToken: string | undefined) {
+    const row = await this.prisma.raw.refreshToken.findFirst({ where: { id: sessionId, userId, revokedAt: null } });
+    if (!row) throw badRequest('Session not found', 'NOT_FOUND');
+    const currentHash = currentRefreshToken ? sha256(currentRefreshToken) : null;
+    if (currentHash && row.tokenHash === currentHash) throw badRequest('Use sign out to end the current session', 'CANNOT_REVOKE_CURRENT');
+    await this.prisma.raw.refreshToken.update({ where: { id: row.id }, data: { revokedAt: new Date() } });
+    this.realtime.toUser(userId, 'session.force_logout', { reason: 'This session was ended from another device.', at: new Date().toISOString() });
+    return { revoked: 1 };
+  }
+
   async changePassword(userId: string, current: string, next: string) {
     const u = await this.prisma.raw.user.findUniqueOrThrow({ where: { id: userId } });
     if (!u.passwordHash || !(await bcrypt.compare(current, u.passwordHash))) {
       throw badRequest('Current password is incorrect', 'INVALID_PASSWORD');
     }
-    await this.prisma.raw.user.update({ where: { id: userId }, data: { passwordHash: await bcrypt.hash(next, 10) } });
+    if (await bcrypt.compare(next, u.passwordHash)) {
+      throw badRequest('New password must be different from the current one', 'SAME_PASSWORD');
+    }
+    // Revoke every other active session so a compromised device cannot stay signed in after a change.
+    await this.prisma.raw.$transaction([
+      this.prisma.raw.user.update({ where: { id: userId }, data: { passwordHash: await bcrypt.hash(next, 10) } }),
+      this.prisma.raw.refreshToken.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: new Date() } }),
+    ]);
   }
 
   /** Invited users (Add employee → onboarding invite) set their password here. */

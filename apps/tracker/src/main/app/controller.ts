@@ -43,7 +43,7 @@ import { RealtimeClient } from '../services/realtime';
 import { captureScreens } from '../services/screenshots';
 import { SyncService } from '../services/sync';
 import { DiagLog } from './log';
-import { deviceIdentity } from './platform';
+import { deviceIdentity, persistentDeviceUuid } from './platform';
 import { emptyCache, LocalStore, type CacheDoc, type Credentials, type StoredPrefs } from './storage';
 import * as vm from './view-model';
 import { clockChangeEvent, eventToWire, isPunchEvent, punchInput, segmentToWire } from './wire';
@@ -142,6 +142,8 @@ export class TrackerController {
   private readonly sync: SyncService;
   readonly log: DiagLog;
   private readonly identity = deviceIdentity();
+  /** Hardware-anchored, survives app updates and reinstalls while the OS profile is intact. */
+  private readonly deviceUuid: string;
   /** A task-board switch that arrived while the idle dialog was open; applied after the choice. */
   private pendingSwitch: SwitchCommand | null = null;
   /** Idle dialog "Internal meeting" picker: last list fetched, used while offline. */
@@ -202,6 +204,7 @@ export class TrackerController {
 
   constructor(private readonly opts: ControllerOptions) {
     this.local = new LocalStore(opts.userData, opts.protector);
+    this.deviceUuid = persistentDeviceUuid(opts.userData);
     this.log = new DiagLog(this.local.logDir);
     this.store = new OutboxStore(this.local.outboxDir, this.local.key);
     this.prefs = this.local.readPrefs();
@@ -1416,7 +1419,7 @@ export class TrackerController {
     p.error = null;
     this.push();
     try {
-      const r = await this.api.pairStart(p.pairingToken, { hostname: this.identity.hostname, os: this.identity.os, appVersion: this.opts.appVersion });
+      const r = await this.api.pairStart(p.pairingToken, { hostname: this.identity.hostname, os: this.identity.os, appVersion: this.opts.appVersion, deviceUuid: this.deviceUuid });
       if (this.pair !== p) return;
       p.deviceId = r.deviceId;
       p.code = r.code;

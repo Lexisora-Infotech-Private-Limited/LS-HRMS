@@ -1,4 +1,4 @@
-import { useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -30,6 +30,7 @@ import { Icon, type IconName } from '@/components/icons';
 import { hueOf } from '@/components/premium';
 import { DevicesPanel } from '@/modules/tracker/DevicesPanel';
 import { CareerTab } from './CareerTab';
+import { CustomizeTab } from './CustomizeTab';
 import { ScreenshotGrid, ScreenshotIntervalEditor } from '@/modules/tracker/widgets';
 import { lpApi, lpKeys } from '@/modules/leavepay/api';
 import '@/modules/leavepay/gratuity.css';
@@ -39,8 +40,8 @@ import { RcSeg, type RcTone } from '../recruit-ui';
 import '../people.css';
 import '../profile-premium.css';
 
-const TAB_LABEL: Record<ProfileTab, string> = { overview: 'Overview', career: 'Career', documents: 'Documents', assets: 'Assets', pay: 'Offer & pay', attendance: 'Attendance', screenshots: 'Screenshots', devices: 'Devices' };
-const TAB_ICON: Record<ProfileTab, IconName> = { overview: 'user', career: 'history', documents: 'fileText', assets: 'laptop', pay: 'wallet', attendance: 'calendarCheck', screenshots: 'camera', devices: 'monitor' };
+const TAB_LABEL: Record<ProfileTab, string> = { overview: 'Overview', career: 'Career', documents: 'Documents', assets: 'Assets', pay: 'Offer & pay', attendance: 'Attendance', screenshots: 'Screenshots', devices: 'Devices', customize: 'Customize' };
+const TAB_ICON: Record<ProfileTab, IconName> = { overview: 'user', career: 'history', documents: 'fileText', assets: 'laptop', pay: 'wallet', attendance: 'calendarCheck', screenshots: 'camera', devices: 'monitor', customize: 'palette' };
 const MODE_ICON: Record<string, IconName> = { OFFICE: 'building', REMOTE: 'globe', HYBRID: 'laptop' };
 
 /** Colour family for the status pill and the dot on the photo (same families as the Employees list). */
@@ -93,6 +94,13 @@ export default function ProfilePage({ self }: { self?: boolean }) {
   const [sp, setSp] = useSearchParams();
   const [dialog, setDialog] = useState<null | 'edit' | 'exit' | 'convert' | 'invite' | 'delete'>(null);
   const q = useQuery({ queryKey: peopleKeys.profile(id), queryFn: () => peopleApi.profile(id) });
+  // The strip scrolls once the tabs outgrow the width: keep the selected one in view, so arriving
+  // on ?tab=customize (the last tab) does not land on a tab that is off-screen.
+  const tabStrip = useRef<HTMLDivElement>(null);
+  const tabParam = sp.get('tab') ?? 'overview';
+  useEffect(() => {
+    tabStrip.current?.querySelector('.rc-seg-btn.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [tabParam]);
   if (q.isLoading) return <Loading />;
   if (q.error || !q.data) return <ErrorBlock error={q.error} retry={() => void q.refetch()} />;
   const p = q.data;
@@ -152,13 +160,13 @@ export default function ProfilePage({ self }: { self?: boolean }) {
           {p.canLifecycle && p.employmentType === 'INTERN' && p.status === 'ACTIVE' && <button className="btn rc-btn-ghost" onClick={() => setDialog('convert')}><Icon name="graduation" size={16} />Convert to full-time</button>}
           {p.canLifecycle && (p.status === 'ACTIVE' || p.status === 'ONBOARDING') && <button className="btn rc-btn-ghost" onClick={() => setDialog('exit')}><Icon name="logout" size={16} />Start exit</button>}
           {p.canLifecycle && !p.isSelf && !p.deletedAt && <button className="btn ep-btn-danger" onClick={() => setDialog('delete')}><Icon name="trash" size={16} />Delete</button>}
-          {!p.deletedAt && (p.canEdit || p.canEditSelf) && <button className="btn rc-btn-glow" onClick={() => setDialog('edit')}><Icon name="pen" size={16} />Edit profile</button>}
+          {!p.deletedAt && p.canEdit && <button className="btn rc-btn-glow" onClick={() => setDialog('edit')}><Icon name="pen" size={16} />Edit profile</button>}
         </div>
       </section>
 
       {p.deletedAt && <DeletedBanner p={p} />}
 
-      <div className="ep-tabs">
+      <div className="ep-tabs" ref={tabStrip}>
         <RcSeg label="Profile sections" value={tab} onChange={setTab} options={p.visibleTabs.map((t) => ({ value: t, label: TAB_LABEL[t], icon: TAB_ICON[t] }))} />
       </div>
 
@@ -176,6 +184,7 @@ export default function ProfilePage({ self }: { self?: boolean }) {
         {tab === 'attendance' && <AttendanceTab id={p.id} />}
         {tab === 'screenshots' && <ScreenshotsTab id={p.id} isSelf={p.isSelf} />}
         {tab === 'devices' && <DevicesPanel employeeId={p.id} />}
+        {tab === 'customize' && <CustomizeTab />}
       </div>
 
       {dialog === 'edit' && (p.canEdit ? <EmployeeFormModal profile={p} onClose={() => setDialog(null)} /> : <SelfEditModal profile={p} onClose={() => setDialog(null)} />)}
