@@ -47,6 +47,7 @@ import type {
   ProfileAssetRow,
   ProfileAttendanceRow,
   ProfileDocumentRow,
+  OrgChartNode,
   ProfileDto,
   ProfilePayRow,
   ReviewDetail,
@@ -106,6 +107,7 @@ export type VCardFull = VCardDto & { slug: string; tenantSlug: string; vcf: stri
 export const peopleKeys = {
   employees: ['people', 'employees'] as const,
   profile: (id: string) => ['people', 'profile', id] as const,
+  orgChart: ['people', 'org-chart'] as const,
   masters: ['people', 'masters'] as const,
   vault: ['people', 'vault'] as const,
   onboardingMe: ['people', 'onboarding', 'me'] as const,
@@ -164,6 +166,7 @@ export const peopleApi = {
 
   // Profile
   profile: (id: string) => get<ProfileDto>(`/profile/${id}`),
+  orgChart: () => get<OrgChartNode[]>('/org-chart'),
   profileDocuments: (id: string) => get<ProfileDocumentRow[]>(`/profile/${id}/documents`),
   profileAssets: (id: string) => get<{ rows: ProfileAssetRow[] }>(`/profile/${id}/assets`),
   profilePay: (id: string) => get<{ rows: ProfilePayRow[]; effectiveFrom: string | null; source: string | null }>(`/profile/${id}/pay`),

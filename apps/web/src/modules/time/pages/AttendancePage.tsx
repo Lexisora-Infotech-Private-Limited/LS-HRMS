@@ -3,12 +3,13 @@ import { useSearchParams } from 'react-router-dom';
 import { DAY_STATUS_LABEL, LEAVE_ATTACHMENT_ACCEPT, REGULARIZATION_TYPES, REGULARIZATION_TYPE_LABEL, type AttendanceDayRow, type AttendanceMonthSummary, type AttendanceTimeline, type TeamTodayRow, type TimelineSegment, regionText } from '@lexisora/shared';
 import { FormModal, type FieldDef } from '@/components/form';
 import { DataTable } from '@/components/table';
-import { ErrorBlock, Kpis, Loading, Tag } from '@/components/ui';
+import { Avatar, ErrorBlock, Loading, Tag } from '@/components/ui';
 import { Icon, IconTile, type IconName } from '@/components/icons';
+import { StatTiles } from '@/components/premium';
 import { post, put } from '@/lib/api';
 import { useCan } from '@/lib/auth';
 import { useAction } from '@/lib/query';
-import { dayKeyLabel, dur, istToday, monthLabel, shiftMonth, timeOf, tk, useMonth, useMyIdCheck, useTeam, useTimeline } from '../api';
+import { addDaysKey, dayKeyLabel, dur, istToday, monthLabel, shiftMonth, timeOf, tk, useMonth, useMyIdCheck, useTeam, useTimeline } from '../api';
 import { useIdlePending, type PendingIdle } from '../idle';
 import { PunchCard, useLiveWorkedMinutes, usePunch } from '../punch';
 import '../time.css';
@@ -638,23 +639,42 @@ function TeamView({ onOpen }: { onOpen: (r: TeamTodayRow, date: string) => void 
   const [date, setDate] = useState(istToday());
   const q = useTeam(date, true);
   const c = q.data?.counts;
+  const today = istToday();
+  const isToday = date >= today;
   return (
-    <div className="stack" style={{ gap: 16 }}>
-      <div className="row">
-        <span>Date</span>
-        <input className="input" type="date" value={date} max={istToday()} onChange={(e) => e.target.value && setDate(e.target.value)} style={{ width: 170 }} />
-      </div>
+    <div className="stack" style={{ gap: 18 }}>
       {c && (
-        <Kpis
+        <StatTiles
           items={[
-            { label: 'Present', value: c.present, sub: `of ${c.total}` },
-            { label: 'Late', value: c.late },
-            { label: 'On leave', value: c.onLeave },
-            { label: date === istToday() ? 'Not yet in' : 'Not in', value: c.notYetIn },
-            { label: 'Absent', value: c.absent },
+            { label: 'Present', value: c.present, sub: `of ${c.total} ${c.total === 1 ? 'person' : 'people'}`, icon: 'checkCircle', tone: 'green' },
+            { label: 'Late', value: c.late, icon: 'clock', tone: 'amber' },
+            { label: 'On leave', value: c.onLeave, icon: 'calendar', tone: 'violet' },
+            { label: isToday ? 'Not yet in' : 'Not in', value: c.notYetIn, icon: 'hourglass', tone: 'slate' },
+            { label: 'Absent', value: c.absent, icon: 'alert', tone: 'red' },
           ]}
         />
       )}
+      <section className="pcard att-days att-team">
+        <div className="pcard-h att-days-h">
+          <IconTile name="users" size={32} />
+          <h3>{isToday ? 'Today' : dayKeyLabel(date)}</h3>
+          {q.data && <span className="att-chip"><Icon name="users" size={12} />{q.data.rows.length} {q.data.rows.length === 1 ? 'person' : 'people'}</span>}
+          <div className="att-pager">
+            <button className="att-pg" onClick={() => setDate(addDaysKey(date, -1))}>
+              <Icon name="arrowRight" size={13} className="flip" />
+              Previous day
+            </button>
+            <label className="att-date-pick">
+              <Icon name="calendar" size={13} />
+              <input type="date" aria-label="Date" value={date} max={today} onChange={(e) => e.target.value && setDate(e.target.value)} />
+            </label>
+            {!isToday && <button className="att-pg accent" onClick={() => setDate(today)}>Today</button>}
+            <button className="att-pg" disabled={isToday} onClick={() => setDate(addDaysKey(date, 1))}>
+              Next day
+              <Icon name="arrowRight" size={13} />
+            </button>
+          </div>
+        </div>
       {q.isError ? (
         <ErrorBlock error={q.error} retry={() => void q.refetch()} />
       ) : (
@@ -666,11 +686,23 @@ function TeamView({ onOpen }: { onOpen: (r: TeamTodayRow, date: string) => void 
           onRowClick={(r) => onOpen(r, date)}
           empty={can('attendance.manage') ? 'No active employees.' : 'No one reports to you yet.'}
           columns={[
-            { key: 'n', header: 'Employee', render: (r) => <span><span style={{ display: 'block' }}>{r.name}</span><span className="faint" style={{ fontSize: 11.5 }}>{r.empCode}{r.department ? ` · ${r.department}` : ''}</span></span> },
-            { key: 'm', header: 'Mode', render: (r) => r.workMode.charAt(0) + r.workMode.slice(1).toLowerCase() },
-            { key: 'i', header: 'In', render: (r) => r.in ?? '—' },
-            { key: 'o', header: 'Out', render: (r) => r.out ?? '—' },
-            { key: 's', header: 'Source', render: (r) => r.source ?? '—' },
+            {
+              key: 'n',
+              header: 'Employee',
+              render: (r) => (
+                <span className="att-person">
+                  <Avatar name={r.name} employeeId={r.employeeId} size={32} />
+                  <span>
+                    <b>{r.name}</b>
+                    <small>{r.empCode}{r.department ? ` · ${r.department}` : ''}</small>
+                  </span>
+                </span>
+              ),
+            },
+            { key: 'm', header: 'Mode', render: (r) => <span className="att-src"><Icon name={MODE_ICON[r.workMode] ?? 'building'} size={12} />{r.workMode.charAt(0) + r.workMode.slice(1).toLowerCase()}</span> },
+            { key: 'i', header: 'In', render: (r) => (r.in ? <span className="att-time in"><Icon name="login" size={13} />{r.in}</span> : '—') },
+            { key: 'o', header: 'Out', render: (r) => (r.out ? <span className="att-time out"><Icon name="logout" size={13} />{r.out}</span> : '—') },
+            { key: 's', header: 'Source', render: (r) => (r.source ? <span className="att-src">{r.source}</span> : '—') },
             {
               key: 'st',
               header: 'Status',
@@ -690,17 +722,29 @@ function TeamView({ onOpen }: { onOpen: (r: TeamTodayRow, date: string) => void 
         />
         </div>
       )}
+      </section>
     </div>
   );
 }
+
+const MODE_ICON: Record<string, IconName> = { OFFICE: 'building', REMOTE: 'globe', HYBRID: 'laptop' };
 
 function EmployeeAttendance({ id, name, date, onBack }: { id: string; name: string; date: string; onBack: () => void }) {
   const [month, setMonth] = useState(() => date.slice(0, 7));
   return (
     <div className="stack" style={{ gap: 18 }}>
-      <div className="row">
-        <button className="btn btn-ghost btn-sm" onClick={onBack}>‹ Team</button>
-        <h3 style={{ margin: 0 }}>{name}</h3>
+      <div className="att-who">
+        <button className="att-pg" onClick={onBack}>
+          <Icon name="arrowRight" size={13} className="flip" />
+          Team
+        </button>
+        <span className="att-person">
+          <Avatar name={name} employeeId={id} size={40} />
+          <span>
+            <b>{name}</b>
+            <small>Attendance · {dayKeyLabel(date)}</small>
+          </span>
+        </span>
       </div>
       <div className="att-cards one">
         <MonthCard employeeId={id} month={month} />

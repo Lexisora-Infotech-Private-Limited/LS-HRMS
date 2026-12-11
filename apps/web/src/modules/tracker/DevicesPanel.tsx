@@ -5,7 +5,8 @@ import { formatDate, TRACKER_FOOTER_NOTE, type DeviceRow } from '@lexisora/share
 import { useCan, useMe } from '@/lib/auth';
 import { onRealtime } from '@/lib/socket';
 import { DataTable, type Column } from '@/components/table';
-import { Card, ErrorBlock, Loading } from '@/components/ui';
+import { ErrorBlock, Loading } from '@/components/ui';
+import { Icon } from '@/components/icons';
 import { ago, trackerApi, trackerKeys } from './api';
 import { DeviceStatusTag, HrDecisionDialog, PairDeviceModal, RevokeDeviceDialog } from './components';
 import { TrackerDownloadCard } from './TrackerDownloadCard';
@@ -18,6 +19,8 @@ import './tracker.css';
  * - Own profile (no employeeId, or my own): "Pair device", revoke (reason optional).
  * - HR (devices.manage) on another profile: approve/reject AWAITING_HR, revoke with a mandatory reason.
  * - Reporting manager on a report's profile: read-only.
+ *
+ * Drawn with the profile's card styles (.ep-card in people/profile-premium.css); the profile is its only host.
  */
 export function DevicesPanel({ employeeId }: { employeeId?: string }) {
   const me = useMe();
@@ -80,42 +83,55 @@ function OwnDevices() {
   ];
 
   return (
-    <div className="stack" data-screen-label="Profile · Devices">
-      <TrackerDownloadCard platform="win" />
-      <TrackerDownloadCard platform="linux" />
-      <TrackerDownloadCard platform="mac" />
-      <Card
-        kicker="Devices"
-        title="Desktop tracker"
-        style={{ gap: 12 }}
-      >
-        <div className="row-between">
-          <p className="faint" style={{ margin: 0, fontSize: 13, maxWidth: 620 }}>
-            Laptops paired to your account. Sign in to Lexisora Tracker, then enter the 6-digit code it shows here. {TRACKER_FOOTER_NOTE}
-          </p>
-          <div className="row" style={{ gap: 8 }}>
+    <div className="stack dv-page" style={{ gap: 18 }} data-screen-label="Profile · Devices">
+      <section className="ep-card t-violet dv-card">
+        <header className="ep-card-head">
+          <span className="ep-card-ic" aria-hidden="true"><Icon name="download" size={17} /></span>
+          <h3>Get the desktop tracker</h3>
+        </header>
+        <p className="dv-lead">Install it on your work laptop, sign in with your portal email and password, then pair it below with the 6-digit code it shows.</p>
+        <div className="dv-platforms">
+          <TrackerDownloadCard platform="win" />
+          <TrackerDownloadCard platform="linux" />
+          <TrackerDownloadCard platform="mac" />
+        </div>
+      </section>
+
+      <section className="ep-card t-blue dv-card">
+        <header className="ep-card-head">
+          <span className="ep-card-ic" aria-hidden="true"><Icon name="monitor" size={17} /></span>
+          <h3>Paired devices</h3>
+          {!!q.data?.items.length && <span className="ep-card-n tnum">{q.data.items.length}</span>}
+          <div className="dv-head-actions">
             <AllDevicesLink />
-            <button className="btn btn-primary" onClick={() => setPairing(true)}>
+            <button className="btn btn-primary btn-sm" onClick={() => setPairing(true)}>
+              <Icon name="plus" size={14} />
               Pair device
             </button>
           </div>
-        </div>
+        </header>
+        <p className="dv-lead">Laptops paired to your account. Sign in to Lexisora Tracker, then enter the 6-digit code it shows here. {TRACKER_FOOTER_NOTE}</p>
         {waiting && (
-          <div className="note row-between" role="status">
-            <span>A device ({waiting}) is waiting — enter the code shown on it.</span>
-            <button className="btn btn-secondary btn-sm" onClick={() => setPairing(true)}>
+          <div className="dv-waiting" role="status">
+            <span className="dv-waiting-ic" aria-hidden="true"><Icon name="hourglass" size={16} /></span>
+            <span className="dv-waiting-text">A device (<b>{waiting}</b>) is waiting — enter the code shown on it.</span>
+            <button className="btn btn-primary btn-sm" onClick={() => setPairing(true)}>
               Enter code
             </button>
           </div>
         )}
-        {q.isLoading ? (
-          <Loading />
-        ) : q.error ? (
-          <ErrorBlock error={q.error} retry={() => void q.refetch()} />
-        ) : (
-          <DataTable columns={columns} rows={q.data?.items} rowKey={(d) => d.id} empty="No devices paired yet. Install Lexisora Tracker, sign in and pair it with the code it shows." />
-        )}
-      </Card>
+        <div className="dv-body">
+          {q.isLoading ? (
+            <Loading />
+          ) : q.error ? (
+            <ErrorBlock error={q.error} retry={() => void q.refetch()} />
+          ) : (
+            <div className="ptable">
+              <DataTable columns={columns} rows={q.data?.items} rowKey={(d) => d.id} empty="No devices paired yet. Install Lexisora Tracker, sign in and pair it with the code it shows." />
+            </div>
+          )}
+        </div>
+      </section>
       {pairing && (
         <PairDeviceModal
           invalidate={invalidate}
@@ -163,22 +179,31 @@ function EmployeeDevices({ employeeId }: { employeeId: string }) {
       : []),
   ];
   return (
-    <div className="stack" data-screen-label="Profile · Devices">
-      <Card kicker="Devices" title="Desktop tracker">
-        <div className="row-between" style={{ marginBottom: 8 }}>
-          <p className="faint" style={{ margin: 0, fontSize: 13 }}>
-            {canManage ? 'Tracker devices paired to this employee. Revoking signs the tracker out within seconds.' : 'Tracker devices paired to this employee (read-only).'}
-          </p>
-          <AllDevicesLink />
+    <div className="stack dv-page" style={{ gap: 18 }} data-screen-label="Profile · Devices">
+      <section className="ep-card t-blue dv-card">
+        <header className="ep-card-head">
+          <span className="ep-card-ic" aria-hidden="true"><Icon name="monitor" size={17} /></span>
+          <h3>Desktop tracker devices</h3>
+          {!!q.data?.items.length && <span className="ep-card-n tnum">{q.data.items.length}</span>}
+          <div className="dv-head-actions">
+            <AllDevicesLink />
+          </div>
+        </header>
+        <p className="dv-lead">
+          {canManage ? 'Tracker devices paired to this employee. Revoking signs the tracker out within seconds.' : 'Tracker devices paired to this employee (read-only).'}
+        </p>
+        <div className="dv-body">
+          {q.isLoading ? (
+            <Loading />
+          ) : q.error ? (
+            <ErrorBlock error={q.error} retry={() => void q.refetch()} />
+          ) : (
+            <div className="ptable">
+              <DataTable columns={columns} rows={q.data?.items} rowKey={(d) => d.id} empty="No tracker devices paired." />
+            </div>
+          )}
         </div>
-        {q.isLoading ? (
-          <Loading />
-        ) : q.error ? (
-          <ErrorBlock error={q.error} retry={() => void q.refetch()} />
-        ) : (
-          <DataTable columns={columns} rows={q.data?.items} rowKey={(d) => d.id} empty="No tracker devices paired." />
-        )}
-      </Card>
+      </section>
       {revoking && <RevokeDeviceDialog device={revoking} reasonRequired invalidate={invalidate} onClose={() => setRevoking(null)} />}
       {deciding && <HrDecisionDialog device={deciding} invalidate={invalidate} onClose={() => setDeciding(null)} />}
     </div>

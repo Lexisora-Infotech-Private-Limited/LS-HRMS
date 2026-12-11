@@ -1207,3 +1207,16 @@ export function suggestAppraisalCycle(d: string): { name: string; from: string; 
   if (m >= 4 && m <= 9) return { name: `H1 ${fy}`, from: `${fyStart}-04-01`, to: `${fyStart}-09-30` };
   return { name: `H2 ${fy}`, from: `${fyStart}-10-01`, to: `${fyStart + 1}-03-31` };
 }
+
+/** Org chart (/org-chart): one person. Everyone sees the whole company; only these fields are shared. */
+export type OrgChartNode = {
+  id: string;
+  name: string;
+  designation: string | null;
+  department: string | null;
+  photoFileId: string | null;
+  managerId: string | null;
+  isMe: boolean;
+  /** The caller may open this person's profile (self, HR, or in their reporting tree). */
+  canOpen: boolean;
+};

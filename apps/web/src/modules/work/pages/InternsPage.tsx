@@ -254,11 +254,28 @@ function WeekView({ internId, startDate }: { internId: string; startDate: string
           {d.tasks.length ? d.tasks.map((t) => <TaskRow key={t.id} t={t} w={w} />) : <div className="faint" style={{ fontSize: 13 }}>No tasks.</div>}
         </div>
       ))}
-      {w.canScore && <WeekScoreForm w={w} internId={internId} />}
-      {w.weekScore?.feedback && !w.canScore && <div className="note">Mentor feedback: {w.weekScore.feedback}</div>}
+      {w.canScore && <WeekScoreForm key={w.weekStart} w={w} internId={internId} />}
+      {w.weekScore?.feedback && !w.canScore && (
+        <div className="in-feedback">
+          <span className="in-feedback-ic" aria-hidden="true"><Icon name="star" size={15} /></span>
+          <div>
+            <div className="in-feedback-k">Mentor feedback{w.weekScore.scoredBy ? ` · ${w.weekScore.scoredBy}` : ''}</div>
+            <p>“{w.weekScore.feedback}”</p>
+          </div>
+        </div>
+      )}
       {w.trend.length > 1 && (
-        <div className="faint" style={{ fontSize: 12.5 }}>
-          Trend: {w.trend.map((x) => `${new Date(`${x.weekStart}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' })} ${x.score != null ? x.score.toFixed(1) : '—'}`).join(' · ')}
+        <div className="in-trend">
+          <div className="in-trend-k"><Icon name="trendingUp" size={13} />Score trend</div>
+          <div className="in-trend-bars">
+            {w.trend.map((x) => (
+              <div key={x.weekStart} className={`in-trend-col${x.weekStart === w.weekStart ? ' on' : ''}`} title={x.score != null ? `${x.score.toFixed(1)} / 10` : 'Not scored'}>
+                <span className="in-trend-v tnum">{x.score != null ? x.score.toFixed(1) : '—'}</span>
+                <span className="in-trend-track"><i className={x.score != null ? `s-${scoreBand(x.score)}` : ''} style={{ height: `${x.score != null ? Math.max(6, x.score * 10) : 0}%` }} /></span>
+                <span className="in-trend-d">{new Date(`${x.weekStart}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' })}</span>
+              </div>
+            ))}
+          </div>
         </div>
       )}
     </div>
@@ -314,15 +331,29 @@ function WeekScoreForm({ w, internId }: { w: InternWeek; internId: string }) {
   const [feedback, setFeedback] = useState(w.weekScore?.feedback ?? '');
   const save = useAction(() => workApi.scoreWeek(internId, { weekStart: w.weekStart, score: Number(score), feedback: feedback || null }), { success: 'Week score saved · intern notified', invalidate: inv });
   const valid = score !== '' && !Number.isNaN(Number(score)) && Number(score) >= 0 && Number(score) <= 10;
+  const n = Number(score);
   return (
-    <div className="card">
-      <div className="card-kicker">Weekly score</div>
-      <div className="wk-inline-form">
-        <input className="input" style={{ width: 110, minWidth: 0 }} inputMode="decimal" placeholder="0–10" value={score} onChange={(e) => setScore(e.target.value)} />
-        <input className="input" style={{ flex: 1 }} placeholder="Feedback for the week" value={feedback} onChange={(e) => setFeedback(e.target.value)} />
-        <button className="btn btn-primary" disabled={!valid || save.isPending} onClick={() => save.mutate(undefined)}>Save week score</button>
+    <section className="in-wscore">
+      <header className="in-wscore-head">
+        <span className="in-wscore-ic" aria-hidden="true"><Icon name="star" size={17} /></span>
+        <div className="in-wscore-title">
+          <h4>Weekly score</h4>
+          <span>Half-point steps. Overrides the average of task scores{w.totals.avgTaskScore != null ? ` (${w.totals.avgTaskScore.toFixed(1)})` : ''}.</span>
+        </div>
+        {valid && <span className={`in-score s-${scoreBand(n)} tnum`}>{n.toFixed(1)}<small>/10</small></span>}
+      </header>
+      <div className="in-wscore-body">
+        <label className={`in-wscore-num${score !== '' && !valid ? ' bad' : ''}`}>
+          <input inputMode="decimal" placeholder="0–10" aria-label="Week score out of 10" value={score} onChange={(e) => setScore(e.target.value)} />
+          <small>/10</small>
+        </label>
+        <input className="input in-wscore-fb" placeholder="Feedback for the week (the intern sees this)" aria-label="Feedback for the week" value={feedback} onChange={(e) => setFeedback(e.target.value)} />
+        <button className="btn btn-primary" disabled={!valid || save.isPending} onClick={() => save.mutate(undefined)}>
+          <Icon name="check" size={15} />
+          Save week score
+        </button>
       </div>
-      <div className="field-hint">Half-point steps. Overrides the average of task scores.</div>
-    </div>
+      {score !== '' && !valid && <div className="in-wscore-err">Enter a score between 0 and 10.</div>}
+    </section>
   );
 }

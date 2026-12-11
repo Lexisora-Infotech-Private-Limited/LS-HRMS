@@ -1,5 +1,6 @@
 export * from './time';
 export * from './leavepay';
+export * from './gratuity';
 export * from './work';
 export * from './finance';
 export * from './people';

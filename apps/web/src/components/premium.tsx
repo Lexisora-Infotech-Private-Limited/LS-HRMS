@@ -35,7 +35,7 @@ export function WorkHero({ icon, title, sub, kicker, actions, lead }: { icon: Ic
   );
 }
 
-export type StatTone = 'blue' | 'green' | 'amber' | 'violet' | 'slate';
+export type StatTone = 'blue' | 'green' | 'amber' | 'violet' | 'slate' | 'red';
 export type StatItem = { label: ReactNode; value: ReactNode; sub?: ReactNode; icon: IconName; tone?: StatTone };
 /** KPI row as raised tiles with a tinted icon chip. */
 export function StatTiles({ items }: { items: StatItem[] }) {

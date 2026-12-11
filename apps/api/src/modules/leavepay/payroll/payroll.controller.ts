@@ -3,6 +3,8 @@ import type { Response } from 'express';
 import { z } from 'zod';
 import {
   adjustmentSchema,
+  gratuitySettingsSchema,
+  type GratuitySettings,
   payrollCancelSchema,
   payrollHoldSchema,
   payrollProfileSchema,
@@ -31,6 +33,7 @@ import { ZodPipe } from '../../../core/http/zod.pipe';
 import { PayrollService } from './payroll.service';
 import { PayslipService } from './payslip.service';
 import { SalaryService } from './salary.service';
+import { GratuityService } from './gratuity.service';
 
 const periodParam = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Use a month like 2026-09');
 const refreshQuery = z.object({ refresh: z.coerce.boolean().optional() });
@@ -199,6 +202,36 @@ export class SalaryController {
   @RequirePerm('payroll.manage')
   profile(@Param('id') id: string, @Body(new ZodPipe(payrollProfileSchema)) body: PayrollProfileInput) {
     return this.salary.updateProfile(id, body);
+  }
+}
+
+/** India gratuity: an employee's figure (self, HR, payroll) and the company liability + settings (payroll). */
+@Controller('gratuity')
+export class GratuityController {
+  constructor(private readonly gratuity: GratuityService) {}
+
+  @Get('employee/:id')
+  @RequirePerm('payslips.self', 'employees.compensation', 'payroll.manage')
+  employee(@Param('id') id: string) {
+    return this.gratuity.forEmployee(id);
+  }
+
+  @Get('report')
+  @RequirePerm('payroll.manage')
+  report() {
+    return this.gratuity.report();
+  }
+
+  @Get('settings')
+  @RequirePerm('payroll.manage')
+  settings() {
+    return this.gratuity.settings();
+  }
+
+  @Put('settings')
+  @RequirePerm('payroll.manage')
+  saveSettings(@Body(new ZodPipe(gratuitySettingsSchema)) body: GratuitySettings) {
+    return this.gratuity.saveSettings(body);
   }
 }
 

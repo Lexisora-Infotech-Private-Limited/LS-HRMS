@@ -241,4 +241,28 @@
 .sr-hero-input input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: #fff; font: inherit; font-size: 15px; }
 .sr-hero-input input::placeholder { color: rgba(226, 234, 246, .6); }
 .sr-hero-form .btn { height: 46px; padding: 0 20px; }
-.sr-group { border-radius: 18px; }
+/* Result groups: tone (--tc) comes from .rc-page .t-* (people/recruit.css). */
+.sr-group {
+  --tc: #3b82f6; position: relative; overflow: hidden; border-radius: 18px; background: #fff; border: 1px solid #e3e9f2;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, .04), 0 14px 30px -24px rgba(15, 23, 42, .35);
+}
+.sr-group::before { content: ''; position: absolute; inset: 0 0 auto; height: 3px; background: linear-gradient(90deg, var(--tc), color-mix(in srgb, var(--tc) 30%, transparent)); }
+.sr-group-head { display: flex; align-items: center; gap: 10px; padding: 16px 18px 8px; }
+.sr-group-ic { width: 32px; height: 32px; border-radius: 10px; display: grid; place-items: center; color: var(--tc); background: color-mix(in srgb, var(--tc) 13%, #fff); }
+.sr-group-head h3 { margin: 0; flex: 1; font-size: 15px; }
+.sr-group-n { min-width: 24px; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 700; text-align: center; color: var(--color-neutral-600); background: #f6f8fc; }
+.sr-rows { display: flex; flex-direction: column; padding: 0 8px 10px; }
+.sr-row {
+  display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px; border: 0; border-radius: 12px;
+  background: transparent; font: inherit; color: inherit; text-align: left; cursor: pointer; transition: background .15s ease;
+}
+.sr-row + .sr-row { border-top: 1px dashed #e3e9f2; }
+.sr-row:not(.is-static):hover { background: color-mix(in srgb, var(--tc) 7%, #fff); }
+.sr-row:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
+.sr-row.is-static { cursor: default; }
+.sr-row-ic { flex: none; width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; color: var(--tc); background: #f6f8fc; border: 1px solid #e3e9f2; }
+.sr-row-end { margin-left: auto; flex: none; }
+.sr-row .btn.sr-row-end { display: inline-flex; align-items: center; gap: 6px; }
+.sr-row-go { color: var(--color-neutral-400); transition: transform .15s ease, color .15s ease; }
+.sr-row:hover .sr-row-go { color: var(--tc); transform: translateX(2px); }
+@media (prefers-reduced-motion: reduce) { .sr-row-go { transition: none; } }

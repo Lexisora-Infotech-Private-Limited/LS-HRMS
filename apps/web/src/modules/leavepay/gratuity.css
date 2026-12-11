@@ -1,0 +1,55 @@
+/* Finance → Gratuity, and the gratuity card on the profile Pay tab. Colours come from tokens (dark-mode ready). */
+
+.gr-card { display: flex; flex-direction: column; gap: 14px; }
+.gr-head { flex-wrap: wrap; gap: 12px; }
+.gr-search {
+  display: inline-flex; align-items: center; gap: 8px; min-width: 240px;
+  padding: 7px 12px; border-radius: 999px; border: 1px solid var(--color-divider);
+  background: var(--color-bg); color: var(--color-neutral-600);
+}
+.gr-search:focus-within { border-color: var(--color-accent); }
+.gr-search input { border: 0; outline: 0; background: transparent; font: inherit; color: var(--color-text); width: 100%; }
+
+.gr-emp { display: flex; flex-direction: column; line-height: 1.25; }
+.gr-emp small { color: var(--color-neutral-600); font-size: 12px; }
+.gr-svc { font-variant-numeric: tabular-nums; }
+.gr-amt { display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+.gr-cap {
+  font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em;
+  padding: 1px 6px; border-radius: 999px; color: var(--color-warning, #b45309);
+  background: color-mix(in srgb, var(--color-warning, #b45309) 14%, transparent);
+}
+
+.gr-chip {
+  display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
+  padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 600;
+}
+.gr-chip.ok { color: var(--color-success, #15803d); background: color-mix(in srgb, var(--color-success, #15803d) 13%, transparent); }
+.gr-chip.wait { color: var(--color-neutral-700); background: color-mix(in srgb, var(--color-neutral-500) 16%, transparent); }
+
+.gr-skipped { border-top: 1px dashed var(--color-divider); padding-top: 10px; font-size: 13px; color: var(--color-neutral-700); }
+.gr-skipped summary { cursor: pointer; display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.gr-skipped ul { margin: 8px 0 0; padding-left: 20px; display: grid; gap: 3px; }
+
+.gr-opt { display: grid; gap: 4px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--color-divider); background: var(--color-surface); }
+.gr-opt p { margin: 0 0 0 28px; font-size: 12.5px; color: var(--color-neutral-600); }
+
+/* Profile → Pay tab */
+.gr-profile { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 14px; align-items: stretch; }
+.gr-big {
+  display: flex; flex-direction: column; justify-content: center; gap: 4px; padding: 16px 18px; border-radius: 14px;
+  background: color-mix(in srgb, var(--tc, var(--color-accent)) 9%, var(--color-bg));
+  border: 1px solid color-mix(in srgb, var(--tc, var(--color-accent)) 22%, transparent);
+}
+.gr-big .lbl { font-size: 12px; font-weight: 600; color: var(--color-neutral-600); text-transform: uppercase; letter-spacing: .04em; }
+.gr-big .val { font-size: 28px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; color: var(--color-text); }
+.gr-big .note { font-size: 13px; color: var(--color-neutral-700); }
+.gr-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0; }
+.gr-facts div { padding: 10px 12px; border-radius: 12px; background: var(--color-surface); }
+.gr-facts dt { font-size: 11.5px; color: var(--color-neutral-600); }
+.gr-facts dd { margin: 2px 0 0; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--color-text); }
+
+@media (max-width: 760px) {
+  .gr-profile { grid-template-columns: 1fr; }
+  .gr-search { min-width: 0; width: 100%; }
+}

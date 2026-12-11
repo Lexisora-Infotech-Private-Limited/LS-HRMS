@@ -39,6 +39,12 @@ model Tenant {
   logoFileId  String?
   /// Login page design (shared LoginBranding: layout, side colours, decor, own logo, panel text); null = the default Lexisora login.
   brandLogin  Json?
+  /// India gratuity: covered by the Payment of Gratuity Act (15/26 + six-month round-up) or not (15/30, completed years).
+  gratuityCovered   Boolean @default(true)
+  /// Gratuity upper limit in paise (₹20 lakh).
+  gratuityCapPaise  Int     @default(200000000)
+  /// Count 4 years + 240 days as the 5-year minimum.
+  gratuityCount240  Boolean @default(false)
   createdAt   DateTime        @default(now())
   updatedAt   DateTime        @updatedAt
 }

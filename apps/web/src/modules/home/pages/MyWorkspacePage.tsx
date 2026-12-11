@@ -22,7 +22,6 @@ import { get } from '@/lib/api';
 import { onRealtime } from '@/lib/socket';
 import { Icon, type IconName } from '@/components/icons';
 import { HealthPill, SectionHead, WorkHero } from '@/components/premium';
-import { PunchCard } from '@/modules/time/punch';
 import { TodoCard } from '@/modules/workplace/components/TodoCard';
 import { wpApi, wpKeys } from '@/modules/workplace/api';
 import { homeApi, homeKeys } from '../home-api';
@@ -276,8 +275,6 @@ export default function MyWorkspacePage() {
             )}
           </section>
 
-          {punches && comingCard}
-
           {can('expenses.self') && expenses.data && (expenses.data.totals.approvedPaise > 0 || expenses.data.totals.pendingPaise > 0) && (
             <section className="pcard">
               <SectionHead icon="receipt" title="Money coming back to you" end={<button className="hm-link" onClick={() => nav('/expenses')}>Expenses <Icon name="arrowRight" size={14} /></button>} />
@@ -290,7 +287,8 @@ export default function MyWorkspacePage() {
         </div>
 
         <div className="hm-col">
-          {punches && <PunchCard />}
+          {/* Punching lives on the Dashboard and in the top bar; this page only shows the status (hero chip). */}
+          {comingCard}
 
           {can('leave.self') && (
             <section className="pcard">
@@ -317,8 +315,6 @@ export default function MyWorkspacePage() {
               )}
             </section>
           )}
-
-          {!punches && comingCard}
 
           {can('payslips.self') && (
             <section className="pcard">

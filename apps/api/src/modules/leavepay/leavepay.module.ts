@@ -20,7 +20,8 @@ import { PayrollService } from './payroll/payroll.service';
 import { PayslipService } from './payroll/payslip.service';
 import { PeriodLockPort } from './payroll/period-lock.port';
 import { UkPayrollController, UkPayrollService } from './payroll/uk/uk-payroll.service';
-import { PayrollController, PayslipsController, PayslipTemplateController, SalaryController, SalaryTemplatesController } from './payroll/payroll.controller';
+import { GratuityController, PayrollController, PayslipsController, PayslipTemplateController, SalaryController, SalaryTemplatesController } from './payroll/payroll.controller';
+import { GratuityService } from './payroll/gratuity.service';
 import { periodLabel } from './common/dates';
 import { ComplianceRegistry } from '../../core/registry/compliance.registry';
 import { DelegationService } from '../../core/org/delegation.service';
@@ -37,8 +38,8 @@ import { overtimePayPaise, type OvertimeKind, type OvertimePolicy } from '@lexis
  */
 @Module({
   imports: [TimeModule],
-  controllers: [LeaveController, PayrollController, PayslipsController, SalaryController, SalaryTemplatesController, PayslipTemplateController, UkPayrollController, ExpensesController],
-  providers: [WorkCalendarService, LeaveLedgerService, LeaveRequestsService, LeaveAdminService, LeaveLateArrivalService, LeaveJobs, SalaryService, PayrollEngineService, PayrollService, PayslipService, PeriodLockPort, UkPayrollService, ExpensesService],
+  controllers: [LeaveController, PayrollController, PayslipsController, SalaryController, SalaryTemplatesController, PayslipTemplateController, UkPayrollController, ExpensesController, GratuityController],
+  providers: [WorkCalendarService, LeaveLedgerService, LeaveRequestsService, LeaveAdminService, LeaveLateArrivalService, LeaveJobs, SalaryService, GratuityService, PayrollEngineService, PayrollService, PayslipService, PeriodLockPort, UkPayrollService, ExpensesService],
   exports: [LeaveRequestsService, SalaryService],
 })
 export class LeavepayModule implements OnModuleInit {

@@ -4,6 +4,7 @@ import { guard } from '@/layout/Guard';
 import { Loading } from '@/components/ui';
 
 const EmployeesPage = lazy(() => import('./pages/EmployeesPage'));
+const OrgChartPage = lazy(() => import('./pages/OrgChartPage'));
 const MastersPage = lazy(() => import('./pages/MastersPage'));
 const ProfilePage = lazy(() => import('./pages/ProfilePage'));
 const OnboardingPage = lazy(() => import('./pages/OnboardingPage'));
@@ -27,6 +28,7 @@ const s = (el: ReactNode) => <Suspense fallback={<Loading />}>{el}</Suspense>;
 /** people domain routes (relative to the app shell). Collected automatically by App.tsx. */
 export const routes: RouteObject[] = [
   { path: 'employees', element: guard('employees.view', s(<EmployeesPage />)) },
+  { path: 'org-chart', element: guard('dashboard.view', s(<OrgChartPage />)) },
   // Profile access is scoped by relationship on the server (self / reports / HR).
   { path: 'employees/:id', element: s(<ProfilePage />) },
   { path: 'me', element: guard('dashboard.view', s(<ProfilePage self />)) },
