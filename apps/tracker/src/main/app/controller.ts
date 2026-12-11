@@ -6,6 +6,7 @@ import type {
   PairStatusResponse,
   ScreenshotMeta,
   TrackerBreakCommand,
+  TrackerCoworker,
   TrackerEvent,
   TrackerLoginResponse,
   TrackerMode,
@@ -140,6 +141,8 @@ export class TrackerController {
   private readonly identity = deviceIdentity();
   /** A task-board switch that arrived while the idle dialog was open; applied after the choice. */
   private pendingSwitch: SwitchCommand | null = null;
+  /** Idle dialog "Internal meeting" picker: last list fetched, used while offline. */
+  private coworkersCache: TrackerCoworker[] | null = null;
   private engine: TrackerEngine;
   private rt: RealtimeClient | null = null;
 
@@ -1127,6 +1130,8 @@ export class TrackerController {
         return this.switchTask(cmd.taskId);
       case 'idle.resolve':
         return this.resolveIdle(cmd.resolution, cmd.note, cmd.claimType);
+      case 'idle.coworkers':
+        return this.idleCoworkers();
       case 'tab':
         return this.setTab(cmd.tab);
       case 'sync.force':
@@ -2081,6 +2086,19 @@ export class TrackerController {
           : `Idle logged · ${mins} min deducted`;
     this.log.add(msg);
     return ok(msg);
+  }
+
+  /** Idle dialog "Internal meeting" picker: fetched fresh each time, falling back to the last list when offline. */
+  private async idleCoworkers(): Promise<CommandResult> {
+    if (!this.isOnline()) return this.coworkersCache ? { ok: true, data: this.coworkersCache } : fail('OFFLINE', 'Coworker list needs a connection');
+    try {
+      const list = await this.api.coworkers();
+      this.coworkersCache = list;
+      return { ok: true, data: list };
+    } catch (e) {
+      if (this.coworkersCache) return { ok: true, data: this.coworkersCache };
+      return toFailure(e);
+    }
   }
 
   private setTab(tab: TrackerTab): CommandResult {

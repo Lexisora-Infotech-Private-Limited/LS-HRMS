@@ -263,11 +263,17 @@ describe('tracker tab', () => {
     expect(html(<mods.Home s={working()} />)).toMatch(/>Punch out</);
   });
 
-  it('idle dialog offers the three choices (claim hidden when HR turned claims off)', () => {
+  it('idle dialog offers the five choices (claims hidden when HR turned claims off)', () => {
     const idle = { cause: 'LOCK' as const, title: 'Your PC was locked from 13:05 to 13:52', body: 'The screen was locked.', since: '13:05', until: '13:52', claimsAllowed: true };
     const t = text(<mods.IdleDialog idle={idle} />);
-    for (const s of ['Your PC was locked from 13:05 to 13:52', 'I was working (meeting / call)', 'Count it as a break', 'Mark as idle & resume']) expect(t).toContain(s);
-    expect(text(<mods.IdleDialog idle={{ ...idle, claimsAllowed: false }} />)).not.toContain('I was working');
+    for (const s of ['Your PC was locked from 13:05 to 13:52', 'Client meeting', 'Internal meeting', 'Tea break', 'Lunch break', 'Others']) expect(t).toContain(s);
+    const off = text(<mods.IdleDialog idle={{ ...idle, claimsAllowed: false }} />);
+    expect(off).not.toContain('Client meeting');
+    expect(off).not.toContain('Internal meeting');
+    expect(off).not.toContain('Others');
+    expect(off).toContain('Tea break');
+    expect(off).toContain('Lunch break');
+    expect(off).toContain('Mark as idle & resume');
   });
 });
 

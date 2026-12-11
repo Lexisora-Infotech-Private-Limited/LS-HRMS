@@ -103,6 +103,12 @@ export class TrackerDeviceController {
   }
 
   @UseGuards(DeviceOnlyGuard)
+  @Get('coworkers')
+  coworkers() {
+    return this.ingest.coworkers(requireContext().employeeId!);
+  }
+
+  @UseGuards(DeviceOnlyGuard)
   @Get('today')
   today(@Req() req: Request) {
     void this.devices.touch(deviceIdOf(req)!);

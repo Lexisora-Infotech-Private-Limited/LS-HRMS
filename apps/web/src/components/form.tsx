@@ -13,7 +13,7 @@ export type Option = { value: string; label: string };
 export type FieldDef = {
   name: string;
   label: string;
-  type: 'text' | 'phone' | 'email' | 'number' | 'money' | 'date' | 'time' | 'datetime' | 'select' | 'multiselect' | 'area' | 'file' | 'checkbox' | 'toggle' | 'password' | 'color';
+  type: 'text' | 'phone' | 'email' | 'number' | 'money' | 'date' | 'time' | 'datetime' | 'select' | 'searchselect' | 'multiselect' | 'area' | 'file' | 'checkbox' | 'toggle' | 'password' | 'color';
   /** 2 = full row (wireframe "span 2"). */
   span?: 1 | 2;
   options?: Option[];
@@ -221,6 +221,8 @@ export function FieldInput({ f, value, onChange, onBlur, file, onFile, invalid }
           ))}
         </select>
       );
+    case 'searchselect':
+      return <SearchSelect options={f.options ?? []} value={value ?? ''} onChange={onChange} required={f.required} placeholder={f.placeholder} />;
     case 'multiselect':
       return <MultiSelect options={f.options ?? []} value={value ?? []} onChange={onChange} />;
     case 'area':
@@ -271,6 +273,58 @@ export function FieldInput({ f, value, onChange, onBlur, file, onFile, invalid }
         />
       );
   }
+}
+
+/** Single-value `select` with a type-to-filter dropdown — for option lists too long to scan (e.g. all employees). */
+export function SearchSelect({ options, value, onChange, placeholder, required }: { options: Option[]; value: string; onChange: (v: string) => void; placeholder?: string; required?: boolean }) {
+  const [q, setQ] = useState('');
+  const [open, setOpen] = useState(false);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const selected = options.find((o) => o.value === value);
+  const shown = options.filter((o) => o.label.toLowerCase().includes(q.toLowerCase()));
+
+  useEffect(() => {
+    if (!open) return;
+    function onDocClick(e: MouseEvent) {
+      if (boxRef.current && !boxRef.current.contains(e.target as Node)) { setOpen(false); setQ(''); }
+    }
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, [open]);
+
+  return (
+    <div ref={boxRef} style={{ position: 'relative' }}>
+      <input
+        className="input"
+        value={open ? q : selected?.label ?? ''}
+        placeholder={placeholder ?? 'Select…'}
+        onFocus={() => setOpen(true)}
+        onChange={(e) => { setQ(e.target.value); setOpen(true); }}
+      />
+      {open && (
+        <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 20, marginTop: 2, background: 'var(--color-surface, #fff)', border: '1px solid var(--color-divider)', borderRadius: 8, maxHeight: 220, overflow: 'auto', boxShadow: '0 4px 16px rgba(0,0,0,.12)' }}>
+          {!required && (
+            <div
+              style={{ padding: '6px 10px', cursor: 'pointer', fontSize: 13 }}
+              onClick={() => { onChange(''); setOpen(false); setQ(''); }}
+            >
+              {placeholder ?? 'Select…'}
+            </div>
+          )}
+          {shown.slice(0, 50).map((o) => (
+            <div
+              key={o.value}
+              style={{ padding: '6px 10px', cursor: 'pointer', fontSize: 13, background: o.value === value ? 'var(--color-hover, rgba(0,0,0,.04))' : undefined }}
+              onClick={() => { onChange(o.value); setOpen(false); setQ(''); }}
+            >
+              {o.label}
+            </div>
+          ))}
+          {!shown.length && <div className="faint" style={{ padding: '6px 10px', fontSize: 12 }}>No matches</div>}
+        </div>
+      )}
+    </div>
+  );
 }
 
 /** `locked`: always-included entries shown first as tags without a remove × (e.g. the leave approver). */

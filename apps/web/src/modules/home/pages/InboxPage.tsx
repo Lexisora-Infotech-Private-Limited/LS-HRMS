@@ -233,8 +233,8 @@ function DelegateModal({ hr, onClose }: { hr: boolean; onClose: () => void }) {
       title="Delegate approvals while away"
       intro={<span className="faint" style={{ fontSize: 12.5 }}>From the start date, new and waiting requests that would come to the person away go to the delegate. After the end date, anything not yet decided goes back.</span>}
       fields={[
-        ...(hr ? [{ name: 'fromEmployeeId', label: 'Person away (leave empty for yourself)', type: 'select' as const, span: 2 as const, options: opts(lk.data, 'employees') }] : []),
-        { name: 'toEmployeeId', label: 'Delegate to', type: 'select', span: 2, required: true, options: opts(lk.data, 'approvers'), hint: 'Only people whose role can approve requests are listed.' },
+        ...(hr ? [{ name: 'fromEmployeeId', label: 'Person away (leave empty for yourself)', type: 'searchselect' as const, span: 2 as const, options: opts(lk.data, 'employees') }] : []),
+        { name: 'toEmployeeId', label: 'Delegate to', type: 'searchselect', span: 2, required: true, options: opts(lk.data, 'approvers'), hint: 'Only people whose role can approve requests are listed.' },
         { name: 'startsOn', label: 'From', type: 'date', required: true, min: today },
         { name: 'endsOn', label: 'Until (inclusive)', type: 'date', required: true, min: today },
         { name: 'reason', label: 'Reason (optional)', type: 'text', span: 2, placeholder: 'e.g. Annual leave', maxLength: 300 },
