@@ -407,7 +407,7 @@ export class DashboardService {
         title: `New event: ${e.title}`,
         body: `${dayMonth(e.startsAt)}, ${shortTime(e.startsAt)}${e.location ? ` · ${e.location}` : ''}`,
         link: `/notices?tab=events&event=${e.id}`,
-        from: 'HR',
+        from: ctx.userName ?? 'HR',
       });
     }
     return this.eventRow(e, true);

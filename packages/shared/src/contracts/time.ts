@@ -150,6 +150,13 @@ export type AttendanceToday = {
   idleThresholdMinutes: number;
   /** The web app should watch for idle: auto-idle on, a non-desktop session open, no tracker data today. */
   webIdleWatch: boolean;
+  /**
+   * Worked seconds that complete today's shift (shift − break; half on a half-day leave). null = no
+   * work due today (weekly off, holiday, leave). Reaching it opens "Your shift time is complete".
+   */
+  requiredSeconds?: number | null;
+  /** The web asks "continue or punch out?" itself: a web / mobile session with no desktop tracker today. */
+  shiftDoneOnWeb?: boolean;
   late: TodayLate;
 };
 export type PunchResult = { ok: true; direction: 'IN' | 'OUT'; at: string; source: TimePunchSource; message: string; today: AttendanceToday };

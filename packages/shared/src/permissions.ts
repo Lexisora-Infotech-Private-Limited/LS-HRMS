@@ -159,6 +159,13 @@ export function withoutPlatformOnly<T extends string>(permissions: readonly T[],
 /** The system Admin / CEO role. Custom roles never get this key (role keys are unique per tenant). */
 export const ADMIN_ROLE_KEY: RoleKey = 'admin';
 
+/*
+ * Who punches in: everyone with an employee record (managers, HR and the CEO included), unless HR turns
+ * on "Punch-in not required" on that person's employee record (Employee.punchExempt, SessionUser.punchExempt).
+ * Exempt people get no punch button, no "you haven't punched in" reminder, no desktop "Start your day?"
+ * prompt, and a working day without punches counts as present, not absent.
+ */
+
 export function defaultPermissionsFor(role: RoleKey): PermissionKey[] {
   return PERMISSION_KEYS.filter((k) => (PERMISSIONS[k].roles as RoleKey[]).includes(role));
 }

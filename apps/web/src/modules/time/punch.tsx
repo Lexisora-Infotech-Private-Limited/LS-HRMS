@@ -1,4 +1,4 @@
-import { regionText } from '@lexisora/shared';
+import { istDateKey, regionText } from '@lexisora/shared';
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { AttendanceToday, LatePrompt, PunchResult } from '@lexisora/shared';
@@ -130,9 +130,27 @@ export function timedToday(t: AttendanceToday, requestedAt: number): TodayTimed 
   return { ...t, requestedAt, receivedAt: Date.now() };
 }
 
-export function usePunch() {
+/**
+ * My worked minutes for `dayKey`, from the same live clock as the header timer (so the Attendance
+ * table's today row and "Active hours" match it to the minute; the saved day row is only refreshed
+ * now and then). null when the clock isn't for that day: not loaded, or a shift opened on another
+ * day (a night shift still running after midnight).
+ */
+export function useLiveWorkedMinutes(dayKey: string): number | null {
   const { user } = useAuth();
   const enabled = !!user?.employeeId && (user?.permissions ?? []).includes('attendance.self');
+  const today = useToday(enabled).data;
+  const sec = useElapsed(today);
+  if (!today) return null;
+  if (today.openSessionStart && istDateKey(new Date(today.openSessionStart)) !== dayKey) return null;
+  return Math.floor(sec / 60);
+}
+
+export function usePunch() {
+  const { user } = useAuth();
+  // Admin / CEO don't punch in: no punch button or Today card.
+  // Everyone punches (managers, HR, CEO too) unless HR turned on "Punch-in not required" for them.
+  const enabled = !!user?.employeeId && (user?.permissions ?? []).includes('attendance.self') && !user?.punchExempt;
   const q = useToday(enabled);
   const qc = useQueryClient();
   const { toast, toastError } = useToast();
@@ -277,7 +295,7 @@ export function PunchButton() {
       aria-disabled={!!why}
       title={why ?? (p.punchedIn ? `Worked ${p.elapsed}` : `Shift ${p.today.shift.start} · late after ${p.today.late.lateAfter}`)}
     >
-      <Icon name={p.punchedIn ? 'logout' : 'login'} size={15} />
+      {p.punchedIn ? <Icon name="stop" size={15} className="icon-stop" /> : <Icon name="login" size={15} />}
       {p.punchedIn ? `${p.label} · ${p.elapsed}` : p.label}
     </button>
   );
@@ -366,13 +384,28 @@ function BlockNote({ t, outElsewhere }: { t: AttendanceToday; outElsewhere: bool
           </Link>
           {/* The tracker on this PC is already paired by someone else: it switches to me (no new pairing). */}
           <div style={{ marginTop: 10 }}>
-            <button type="button" className="btn btn-secondary btn-sm" onClick={() => void handTrackerToMe()}>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => void handTrackerToMe({ ask: false })}>
               Tracker on this PC signed in as someone else? Switch it to me
             </button>
           </div>
         </>
       )}
     </div>
+  );
+}
+
+/**
+ * Round punch button. Punched out it is plain; punched in a ring in the brand's punch colour
+ * circles it and the power icon becomes a stop square, so the state shows on the button itself.
+ */
+function PunchOrb({ p, disabled }: { p: ReturnType<typeof usePunch>; disabled: boolean }) {
+  return (
+    <button type="button" className={`db-punch${p.punchedIn ? ' out' : ''}`} onClick={() => void p.toggle()} disabled={disabled || p.busy} aria-pressed={p.punchedIn}>
+      <span>
+        {p.punchedIn ? <Icon name="stop" size={28} className="icon-stop" /> : <Icon name="power" size={30} />}
+        {p.busy ? 'Saving…' : p.label}
+      </span>
+    </button>
   );
 }
 
@@ -394,12 +427,7 @@ export function PunchCard({ showSource = false, compact = false }: { showSource?
         ) : t && (p.blocked || p.outElsewhere) ? (
           <BlockNote t={t} outElsewhere={p.outElsewhere} />
         ) : (
-          <button type="button" className={`db-punch${p.punchedIn ? ' out' : ''}`} onClick={() => void p.toggle()} disabled={!t || p.busy}>
-            <span>
-              <Icon name="power" size={30} />
-              {p.busy ? 'Saving…' : p.label}
-            </span>
-          </button>
+          <PunchOrb p={p} disabled={!t} />
         )}
         {late && <div className="db-today-note">{late}{t?.late.reason ? ` · “${t.late.reason}”` : ''}</div>}
       </section>
@@ -436,12 +464,7 @@ export function PunchCard({ showSource = false, compact = false }: { showSource?
         ) : t && (p.blocked || p.outElsewhere) ? (
           <BlockNote t={t} outElsewhere={p.outElsewhere} />
         ) : (
-          <button type="button" className={`db-punch${p.punchedIn ? ' out' : ''}`} onClick={() => void p.toggle()} disabled={!t || p.busy}>
-            <span>
-              <Icon name="power" size={30} />
-              {p.busy ? 'Saving…' : p.label}
-            </span>
-          </button>
+          <PunchOrb p={p} disabled={!t} />
         )}
       </div>
       <div className="db-chips">
@@ -453,6 +476,69 @@ export function PunchCard({ showSource = false, compact = false }: { showSource?
         )) : !p.error && <span>Loading…</span>}
       </div>
     </section>
+  );
+}
+
+const SHIFT_DONE_KEY = 'lx.shiftDoneAsked';
+
+/** "8h 05m" for a number of seconds. */
+function hmText(sec: number): string {
+  const m = Math.floor(sec / 60);
+  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
+}
+
+/**
+ * "Your shift time is complete" — once a day, when today's worked time reaches the shift's required
+ * time (shift − break; half on a half-day leave). Only for a web / mobile session without the desktop
+ * tracker today (`shiftDoneOnWeb`): with the tracker, the tracker asks. Continue working, or punch out.
+ */
+export function ShiftDoneDialog() {
+  const p = usePunch();
+  const { user } = useAuth();
+  const [open, setOpen] = useState(false);
+  const t = p.today;
+  const day = istDateKey(new Date());
+  const key = `${SHIFT_DONE_KEY}:${user?.employeeId ?? ''}`;
+  const due = !!t && p.punchedIn && !t.breakSince && !!t.shiftDoneOnWeb && !!t.requiredSeconds && p.elapsedSec >= t.requiredSeconds;
+  useEffect(() => {
+    if (!due || open) return;
+    // Once a day (also across tabs and reloads).
+    if (localStorage.getItem(key) === day) return;
+    localStorage.setItem(key, day);
+    setOpen(true);
+  }, [due, open, key, day]);
+  // Punched out / went on break some other way while it was open: it's answered.
+  useEffect(() => {
+    if (open && (!p.punchedIn || t?.breakSince)) setOpen(false);
+  }, [open, p.punchedIn, t?.breakSince]);
+  if (!open || !t) return null;
+  const shift = t.shift.start && t.shift.end ? ` (${t.shift.start} – ${t.shift.end})` : '';
+  return (
+    <Modal
+      title="Your shift time is complete"
+      onClose={() => setOpen(false)}
+      actions={
+        <>
+          <button className="btn btn-secondary" autoFocus onClick={() => setOpen(false)}>Continue working</button>
+          <button
+            className="btn btn-primary"
+            disabled={p.busy}
+            onClick={async () => {
+              if (await p.toggle()) setOpen(false);
+            }}
+          >
+            {regionText(p.busy ? 'Punching out…' : 'Punch out')}
+          </button>
+        </>
+      }
+    >
+      <div className="stack" style={{ gap: 12 }}>
+        <div>
+          {regionText(`You've worked ${hmText(p.elapsedSec)} today and completed your shift${shift}. Do you want to continue working, or punch out now?`)}
+        </div>
+        <div className="note">If you continue, your time keeps being counted until you punch out.</div>
+      </div>
+    </Modal>
   );
 }
 

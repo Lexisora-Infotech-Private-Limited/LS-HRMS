@@ -10,11 +10,13 @@ import { useToast } from '@/lib/toast';
 import { Avatar } from '@/components/ui';
 import { Icon, NAV_ICONS } from '@/components/icons';
 import { IdleWatcher } from '@/modules/time/idle';
-import { LatePunchDialog, PunchButton, PunchedInSignOutDialog, usePunch } from '@/modules/time/punch';
+import { LatePunchDialog, PunchButton, PunchedInSignOutDialog, ShiftDoneDialog, usePunch } from '@/modules/time/punch';
 import { GlobalSearch } from '@/modules/platform/GlobalSearch';
 import { PresenceSync, usePresenceSelf } from '@/lib/presence';
-import { AlertToastProvider, alertSoundOn, setAlertSound } from '@/lib/alert-toast';
+import { AlertToastProvider, alertSoundOn, previewAlertSound, setAlertSound } from '@/lib/alert-toast';
 import { selfStatus, StatusMenuSection } from '@/components/presence';
+import { SidebarNav } from './SidebarNav';
+import { TrackerHandoverDialog } from '@/components/TrackerHandoverDialog';
 
 export function AppShell() {
   const me = useMe();
@@ -103,26 +105,13 @@ export function AppShell() {
             ←
           </button>
         </div>
-        {groups.map((g) => (
-          <nav className="nav-group" key={g.group} aria-label={g.group}>
-            <div className="nav-group-title">{g.group}</div>
-            {g.items.map((it) => (
-              <NavLink key={it.id} to={it.path} onClick={() => setOpen(false)} className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}>
-                <span className="nav-label">
-                  <Icon name={NAV_ICONS[it.id] ?? 'dot'} size={16} />
-                  <span>{it.label}</span>
-                </span>
-                {!!badges[it.id] && <span className="nav-badge tnum">{badges[it.id]}</span>}
-              </NavLink>
-            ))}
-          </nav>
-        ))}
+        <SidebarNav groups={groups} badges={badges} onNavigate={() => setOpen(false)} />
       </aside>
 
       <div className={`shell-col${fullHeight ? ' shell-col-full' : ''}`}>
         {/* Background watchers live outside the top bar so they keep running where the bar is hidden. */}
         {/* Portalled to <body>: a parent's backdrop-filter / transform would otherwise trap these fixed dialogs. */}
-        {createPortal(<><LatePunchDialog /><IdleWatcher /></>, document.body)}
+        {createPortal(<><LatePunchDialog /><IdleWatcher /><ShiftDoneDialog /><TrackerHandoverDialog /></>, document.body)}
         <PresenceSync />
         {/* Comms hub: no top bar on desktop, so the chat gets the full height (phones keep it for the menu button). */}
         <header className={`topbar${fullHeight ? ' topbar-off' : ''}`}>
@@ -166,6 +155,8 @@ export function AppShell() {
                   onClick={() => {
                     setAlertSound(!sound);
                     setSound(!sound);
+                    // Turned on: play it once, so it's clear what it sounds like (and the browser allows audio).
+                    if (!sound) previewAlertSound();
                   }}
                 >
                   Alert sound: {sound ? 'On' : 'Off'}

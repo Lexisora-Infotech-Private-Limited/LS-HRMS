@@ -492,6 +492,7 @@ export class FacilityService {
         title: dto.walkIn ? `${dto.name} has arrived at reception` : `Visitor registered for you: ${dto.name}`,
         body: `${dayMonth(v.visitDate)} · ${dto.expectedTime}${dto.company ? ` · ${dto.company}` : ''}`,
         link: '/facility?tab=visitors',
+        from: ctx.userName ?? 'Reception',
       });
     }
     this.realtime.toTenant(ctx.tenantId, 'facility:visitor', { id: v.id, status: saved.status });

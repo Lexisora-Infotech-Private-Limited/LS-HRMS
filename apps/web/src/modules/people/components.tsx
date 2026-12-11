@@ -179,6 +179,18 @@ export function EmployeeFormModal({ profile, onClose, onCreated }: { profile?: P
           { name: 'dateOfBirth', label: 'Date of birth', type: 'date' },
           { name: 'probationEndDate', label: 'Probation ends', type: 'date', hint: 'Blank = no probation. Confirm or extend it on the Career tab.' },
           { name: 'contractEndDate', label: 'Contract ends', type: 'date', hint: 'Fixed-term and contract staff. Blank = open-ended.' },
+          // HR only (the server sends punchExempt in `editable` only to HR).
+          ...(profile && 'punchExempt' in (profile.editable ?? {})
+            ? [
+                {
+                  name: 'punchExempt',
+                  label: 'Punch-in not required',
+                  type: 'toggle',
+                  span: 2,
+                  hint: 'Off (normal): punches in like everyone else. On (e.g. the CEO): no punch button or reminders, never marked late or absent, a working day counts as present.',
+                } as FieldDef,
+              ]
+            : []),
           { name: 'maritalStatus', label: 'Marital status', type: 'select', options: ['Single', 'Married', 'Other'].map((g) => ({ value: g, label: g })) },
           { name: 'emergencyContactName', label: 'Emergency contact name', type: 'text' },
           { name: 'emergencyContactPhone', label: 'Emergency contact phone', type: 'phone' },

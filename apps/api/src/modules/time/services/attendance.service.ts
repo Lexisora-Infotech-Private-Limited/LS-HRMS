@@ -39,6 +39,7 @@ import {
   overrideKeepsLateHalfDay,
   punchLateness,
   requiredMinutes,
+  requiredWorkSeconds,
   secondHalfStart,
   shiftWindow,
   sourceLabel,
@@ -380,6 +381,13 @@ export class AttendanceService {
     return `Late mark ${marks} this month · ${rule} ${from2}, settled when payroll runs.`;
   }
 
+  /** HR turned on "Punch-in not required" for this person (Employee.punchExempt): no reminders, never late or absent. */
+  async isPunchExempt(userId: string | null | undefined): Promise<boolean> {
+    if (!userId) return false;
+    const e = await this.prisma.employee.findFirst({ where: { userId }, select: { punchExempt: true } });
+    return !!e?.punchExempt;
+  }
+
   /** Holidays follow the employee's work location (as in timesheets, leave and payroll). */
   private holidayLocation(emp: EmployeeLite, r: { location: { id: string } | null }): string | null {
     return emp.workLocationId ?? r.location?.id ?? null;
@@ -435,7 +443,7 @@ export class AttendanceService {
     const day = await this.recomputeDay(open.employeeId, date);
     if (open.source !== 'DESKTOP') {
       const userId = await this.org.userIdOf(open.employeeId);
-      if (userId) {
+      if (userId && !(await this.isPunchExempt(userId))) {
         await this.notifications.notify({ userIds: [userId], type: 'attendance.missedPunch', title: `Missed punch on ${dayLabel(date)}`, body: 'You did not punch out. Request a correction before the period is locked.', link: '/attendance', email: true });
       }
     }
@@ -455,12 +463,13 @@ export class AttendanceService {
 
     const sessions = await this.prisma.workSession.findMany({ where: { employeeId, attendanceDate: dateOf(key) }, orderBy: { startedAt: 'asc' } });
     const r = await this.resolve(emp, key, { biometricToday: sessions.some((s) => s.source === 'BIOMETRIC') });
-    const [holidays, leaveRows, tracker, excuse, idleSpans] = await Promise.all([
+    const [holidays, leaveRows, tracker, excuse, idleSpans, punchExempt] = await Promise.all([
       this.policies.holidaysBetween(key, key),
       this.cross.leaveDays([employeeId], key, key),
       this.cross.daySummary(employeeId, key),
       this.prisma.attendanceRegularization.findFirst({ where: { employeeId, date: dateOf(key), type: 'LATE_EXCUSE', status: 'APPROVED' }, select: { id: true } }),
       this.prisma.attendanceIdleSpan.findMany({ where: { employeeId, attendanceDate: dateOf(key) }, select: { startedAt: true, endedAt: true, reason: true } }),
+      this.isPunchExempt(emp.userId),
     ]);
     // Web idle by the reason picked on return: Meeting = work, Break = break, anything else = idle.
     const spanMin = (reason: (r: string) => boolean) =>
@@ -481,8 +490,9 @@ export class AttendanceService {
       webIdle,
       untrackedBreakMinutes,
       lateExcused: !!excuse,
-      lateOrdinal: limited && sessions.length ? await this.lateOrdinal(employeeId, key) : 0,
+      lateOrdinal: limited && sessions.length && !punchExempt ? await this.lateOrdinal(employeeId, key) : 0,
       policy: r.policy,
+      punchExempt,
     });
     const overridden = !!existing?.overriddenByName;
     const data = {
@@ -649,6 +659,8 @@ export class AttendanceService {
     const noTracker = !open && webPunchNeedsTracker(r.audience, r.policy.trackerRequired) && !(await this.cross.activeTrackerDevices([emp.id]));
     const webAllowed = webPunchAllowed(r.policy, loc) && ACTIVE_STATUSES.includes(emp.status) && !onLeave && !noTracker;
     const canPunchOut = !!open && (open.source === 'WEB' || open.source === 'DESKTOP' || open.source === 'MOBILE');
+    // The desktop tracker asks on its own once it has tracked today; the web asks only without it.
+    const trackerToday = await this.cross.hasSegments(emp.id, date);
     let blockReason: string | null = null;
     if (!webAllowed) {
       if (!ACTIVE_STATUSES.includes(emp.status)) blockReason = inactiveMessage(emp.status);
@@ -679,7 +691,9 @@ export class AttendanceService {
       modeChip: `${r.audience === 'OFFICE' ? 'Office' : 'Remote / WFH'} · ${r.location?.name ?? '—'}`,
       trackerRequired: r.audience === 'REMOTE' && r.policy.trackerRequired,
       idleThresholdMinutes: r.policy.autoIdleMinutes,
-      webIdleWatch: r.policy.autoIdleEnabled && !!open && open.source !== 'DESKTOP' && !(await this.cross.hasSegments(emp.id, date)),
+      webIdleWatch: r.policy.autoIdleEnabled && !!open && open.source !== 'DESKTOP' && !trackerToday,
+      requiredSeconds: requiredWorkSeconds(r.shift, offDay, Math.max(onLeave ? 1 : 0, leaveDay?.fraction ?? 0)),
+      shiftDoneOnWeb: canPunchOut && open!.source !== 'DESKTOP' && !trackerToday,
       late: {
         workingDay: !offDay && !onLeave,
         shiftStart: istHm(lateStart)!,
@@ -757,16 +771,28 @@ export class AttendanceService {
    * on a planned second-half leave, null on a full leave, holiday or weekly off (nothing to warn about).
    */
   async workEndToday(employeeId: string): Promise<string | null> {
+    return (await this.workDayToday(employeeId)).punchOutBy;
+  }
+
+  /**
+   * Today's work plan for the desktop tracker: `punchOutBy` (see workEndToday) and `requiredSeconds`,
+   * the worked time that completes the shift ("Your shift time is complete" pop-up; null = none due).
+   */
+  async workDayToday(employeeId: string): Promise<{ punchOutBy: string | null; requiredSeconds: number | null }> {
+    const none = { punchOutBy: null, requiredSeconds: null };
     const emp = await this.policies.employee(employeeId);
-    if (!emp) return null;
+    if (!emp) return none;
     const date = istKeyOf(new Date());
     const r = await this.resolve(emp, date);
     const [holidays, leaveRows] = await Promise.all([this.policies.holidaysBetween(date, date), this.cross.leaveDays([employeeId], date, date)]);
-    if (isWeeklyOff(date, r.shift) || this.policies.holidayName(holidays, date, this.holidayLocation(emp, r))) return null;
+    if (isWeeklyOff(date, r.shift) || this.policies.holidayName(holidays, date, this.holidayLocation(emp, r))) return none;
     const leave = CrossReader.leaveOnDay(leaveRows);
-    if (leave && leave.fraction >= 1) return null;
+    if (leave && leave.fraction >= 1) return none;
     const { expectedStart, expectedEnd } = shiftWindow(date, r.shift);
-    return istHm(leave && leave.fraction < 1 && leave.plannedSecondHalf ? secondHalfStart(expectedStart, r.shift) : expectedEnd) ?? null;
+    return {
+      punchOutBy: istHm(leave && leave.fraction < 1 && leave.plannedSecondHalf ? secondHalfStart(expectedStart, r.shift) : expectedEnd) ?? null,
+      requiredSeconds: requiredWorkSeconds(r.shift, false, leave?.fraction ?? 0),
+    };
   }
 
   /** Seconds of the day's web BREAK spans that no tracker segment covers (tracker days only). */
@@ -835,7 +861,7 @@ export class AttendanceService {
       } as any,
     });
     await this.audit.record({ action: 'attendance.away.started', entity: 'WorkSession', entityId: open.id, meta: { from } });
-    if (from === 'WEB') this.events.emit('attendance.awayBreak', { employeeId, action: 'START' });
+    if (from === 'WEB') this.events.emit('attendance.awayBreak', { employeeId, action: 'START', at: at.toISOString() });
     const userId = await this.org.userIdOf(employeeId);
     if (userId) this.realtime.toUser(userId, 'attendance.state', { state: 'IN', sessionStart: open.startedAt.toISOString(), source: open.source, breakSince: at.toISOString() });
     return { ok: true, onBreak: true, breakSince: at.toISOString(), minutes: 0 };
@@ -863,7 +889,7 @@ export class AttendanceService {
     const minutes = (await this.closeAway(employeeId, at)) ?? 0;
     await this.recomputeDay(employeeId, keyOf(away.attendanceDate));
     await this.audit.record({ action: 'attendance.away.ended', entity: 'AttendanceIdleSpan', entityId: away.id, meta: { minutes } });
-    this.events.emit('attendance.awayBreak', { employeeId, action: 'END' });
+    this.events.emit('attendance.awayBreak', { employeeId, action: 'END', at: at.toISOString() });
     const userId = await this.org.userIdOf(employeeId);
     if (userId) this.realtime.toUser(userId, 'attendance.day.updated', { date: keyOf(away.attendanceDate) });
     return { ok: true, onBreak: false, breakSince: null, minutes };
@@ -1370,7 +1396,11 @@ export class AttendanceService {
    */
   async punchInReminders(now = new Date()): Promise<number> {
     const today = istKeyOf(now);
-    const emps = (await this.prisma.employee.findMany({ where: { status: { in: ACTIVE_STATUSES as any }, userId: { not: null } }, select: EMP_SELECT })) as EmployeeLite[];
+    // People HR marked "Punch-in not required" are never reminded.
+    const emps = (await this.prisma.employee.findMany({
+      where: { status: { in: ACTIVE_STATUSES as any }, userId: { not: null }, punchExempt: false },
+      select: EMP_SELECT,
+    })) as EmployeeLite[];
     if (!emps.length) return 0;
     const [sessions, leaves, holidays, sent] = await Promise.all([
       this.prisma.workSession.findMany({ where: { attendanceDate: dateOf(today) }, select: { employeeId: true } }),

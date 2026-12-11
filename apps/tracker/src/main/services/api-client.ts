@@ -20,6 +20,8 @@ import type {
   TrackerTask,
   TrackerToday,
 } from '@lexisora/shared';
+import { once } from 'node:events';
+import { createWriteStream } from 'node:fs';
 
 /**
  * Thin fetch wrapper for the tracker endpoints (all under /api/v1, contract in
@@ -47,7 +49,7 @@ export class ApiError extends Error {
 }
 
 /** Optional server endpoint (not part of the core contract): GET /tracker/releases/latest. */
-export type LatestRelease = { version: string; url?: string; downloadUrl?: string; notes?: string; mandatory?: boolean };
+export type LatestRelease = { version: string; url?: string; downloadUrl?: string; notes?: string; mandatory?: boolean; sizeBytes?: number; sha256?: string | null };
 
 type RequestOpts = {
   token?: string | null;
@@ -209,6 +211,40 @@ export class ApiClient {
     } catch (e) {
       if (e instanceof ApiError && [404, 405, 501].includes(e.status)) return null;
       throw e;
+    }
+  }
+
+  /**
+   * Automatic update: streams the Windows installer from THIS tracker's server (never a URL from a
+   * response) into `dest`, reporting progress. Gives up after 2 min without a byte.
+   */
+  async downloadInstaller(dest: string, onProgress: (received: number, total: number | null) => void): Promise<void> {
+    if (this.forcedOffline) throw new ApiError(0, 'OFFLINE', "You're offline", true);
+    const ctl = new AbortController();
+    let stall = setTimeout(() => ctl.abort(), 120_000);
+    const out = createWriteStream(dest);
+    try {
+      const res = await fetch(`${this.baseUrl}/api/v1/tracker/releases/win/download`, { headers: { 'X-Client': this.userAgent }, signal: ctl.signal });
+      if (!res.ok || !res.body) throw new ApiError(res.status, `HTTP_${res.status}`, `Download failed (${res.status})`, res.status >= 500);
+      const total = Number(res.headers.get('content-length')) || null;
+      let received = 0;
+      const reader = res.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        clearTimeout(stall);
+        stall = setTimeout(() => ctl.abort(), 120_000);
+        received += value.byteLength;
+        if (!out.write(value)) await once(out, 'drain');
+        onProgress(received, total);
+      }
+      out.end();
+      await once(out, 'finish');
+    } catch (e) {
+      out.destroy();
+      throw e instanceof ApiError ? e : new ApiError(0, 'NETWORK', "Couldn't download the update", true, String(e));
+    } finally {
+      clearTimeout(stall);
     }
   }
 }

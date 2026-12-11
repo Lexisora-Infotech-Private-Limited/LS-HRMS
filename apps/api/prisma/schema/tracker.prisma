@@ -123,7 +123,8 @@ model ActivitySegment {
   @@index([tenantId, taskId, workDate])
 }
 
-/// Spine. "I was working" idle claims, reviewed by the task's project lead (else the RM) inside L1 approvals.
+/// Spine. Idle claims ("I was working", or "Mark as idle" with a reason), reviewed by the task's
+/// project lead (else the RM) inside L1 approvals. Approved → the idle counts as work.
 model IdleClaim {
   id                 String    @id @default(cuid())
   tenantId           String
@@ -136,6 +137,7 @@ model IdleClaim {
   taskId             String?
   projectId          String?
   note               String?
+  claimType          String    @default("WORKING") // WORKING ("I was working") | IDLE ("Mark as idle" + reason)
   status             String    @default("PENDING") // PENDING|APPROVED|REJECTED
   reviewerEmployeeId String?
   decidedByUserId    String?

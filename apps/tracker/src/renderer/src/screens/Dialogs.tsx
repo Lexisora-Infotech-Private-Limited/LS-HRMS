@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import type { IdleDialogView, StartPromptView, ViewState } from '@tracker-shared/ipc';
+import type { IdleDialogView, ShiftDoneView, ShutdownAskView, StartPromptView, ViewState } from '@tracker-shared/ipc';
 import { CONFIRM_CODES, run } from '../bridge';
 
 /** Modal over the window below the title bar (wireframe: inset 34px 0 0 0, neutral-900 45 %). */
@@ -26,15 +26,29 @@ function Overlay({ children, labelledBy, onEscape }: { children: ReactNode; labe
  *   Count it as a break → BREAK
  *   Mark as idle & resume → IDLE (deducted)
  */
+/**
+ * "You were idle": three answers. Both claims ("I was working" and "Mark as idle" with a reason) go to
+ * the Project Lead / RM; approved → the time counts as work, rejected or pending → deducted as idle.
+ * With idle claims turned off by HR, "Mark as idle" simply deducts the time (no reason asked).
+ */
 export function IdleDialog({ idle }: { idle: IdleDialogView }) {
-  const [claiming, setClaiming] = useState(false);
+  const [claiming, setClaiming] = useState<null | 'WORKING' | 'IDLE'>(null);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const resolve = async (resolution: 'WORKING' | 'BREAK' | 'IDLE', withNote?: string) => {
+  const resolve = async (resolution: 'WORKING' | 'BREAK' | 'IDLE', withNote?: string, claimType?: 'WORKING' | 'IDLE') => {
     setBusy(true);
-    await run({ type: 'idle.resolve', resolution, ...(withNote ? { note: withNote } : {}) });
+    await run({ type: 'idle.resolve', resolution, ...(withNote ? { note: withNote } : {}), ...(claimType ? { claimType } : {}) });
     setBusy(false);
+  };
+  const idleReason = claiming === 'IDLE';
+  const canSend = !busy && (!idleReason || note.trim().length > 0);
+  const send = () => {
+    if (canSend) void resolve('WORKING', note.trim(), claiming ?? 'WORKING');
+  };
+  const open = (kind: 'WORKING' | 'IDLE') => {
+    setNote('');
+    setClaiming(kind);
   };
 
   return (
@@ -46,29 +60,29 @@ export function IdleDialog({ idle }: { idle: IdleDialogView }) {
       {claiming ? (
         <div className="tw-stack">
           <div className="field">
-            <label htmlFor="tw-idle-note">What kept you away from the keyboard? (optional)</label>
+            <label htmlFor="tw-idle-note">{idleReason ? 'Why were you idle? (required)' : 'What kept you away from the keyboard? (optional)'}</label>
             <input
               id="tw-idle-note"
               className="input"
               maxLength={140}
               value={note}
               autoFocus
-              placeholder="e.g. Client call about AT-101"
+              placeholder={idleReason ? 'e.g. Power cut · system restart · waiting for a task' : 'e.g. Client call about AT-101'}
               onChange={(e) => setNote(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && !busy) void resolve('WORKING', note.trim());
+                if (e.key === 'Enter') send();
               }}
             />
             <div className="field-hint tw-row-between">
-              <span>Your Project Lead reviews claimed time.</span>
+              <span>{idleReason ? 'Your TL reviews it · approved time counts as work.' : 'Your Project Lead reviews claimed time.'}</span>
               <span className="tw-tnum">{note.length}/140</span>
             </div>
           </div>
           <div className="tw-grid-2">
-            <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setClaiming(false)}>
+            <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setClaiming(null)}>
               Back
             </button>
-            <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void resolve('WORKING', note.trim())}>
+            <button type="button" className="btn btn-primary" disabled={!canSend} onClick={send}>
               Send for review
             </button>
           </div>
@@ -76,14 +90,14 @@ export function IdleDialog({ idle }: { idle: IdleDialogView }) {
       ) : (
         <div className="tw-stack">
           {idle.claimsAllowed && (
-            <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => setClaiming(true)}>
+            <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => open('WORKING')}>
               I was working (meeting / call)
             </button>
           )}
           <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => void resolve('BREAK')}>
             Count it as a break
           </button>
-          <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void resolve('IDLE')}>
+          <button type="button" className="btn btn-primary" disabled={busy} onClick={() => (idle.claimsAllowed ? open('IDLE') : void resolve('IDLE'))}>
             Mark as idle &amp; resume
           </button>
         </div>
@@ -122,6 +136,76 @@ export function StartPromptDialog({ prompt }: { prompt: StartPromptView }) {
             OK
           </button>
         )}
+      </div>
+    </Overlay>
+  );
+}
+
+/**
+ * "Your shift time is complete" — once a day when today's worked time reaches the shift's required time.
+ * It pops up on its own, so "Continue working" has the focus: Enter never punches out by accident.
+ */
+export function ShiftDoneDialog({ view }: { view: ShiftDoneView }) {
+  const [busy, setBusy] = useState<'continue' | 'punchOut' | null>(null);
+  const answer = async (action: 'continue' | 'punchOut') => {
+    setBusy(action);
+    await run({ type: 'shiftDone', action });
+    setBusy(null);
+  };
+  return (
+    <Overlay labelledBy="tw-shiftdone-title" onEscape={busy ? undefined : () => void answer('continue')}>
+      <div className="dialog-title" id="tw-shiftdone-title">
+        {view.title}
+      </div>
+      <div className="dialog-body">{view.body}</div>
+      <div className="dialog-actions">
+        {view.canPunch ? (
+          <>
+            <button type="button" className="btn btn-secondary" autoFocus disabled={!!busy} onClick={() => void answer('continue')}>
+              Continue working
+            </button>
+            <button type="button" className="btn btn-primary" disabled={!!busy} onClick={() => void answer('punchOut')}>
+              {busy === 'punchOut' ? 'Punching out…' : 'Punch out'}
+            </button>
+          </>
+        ) : (
+          <button type="button" className="btn btn-primary" autoFocus disabled={!!busy} onClick={() => void answer('continue')}>
+            OK
+          </button>
+        )}
+      </div>
+    </Overlay>
+  );
+}
+
+/**
+ * "You haven't punched out" — Windows is shutting down / restarting / signing out while still punched
+ * in (Windows waits on its "preventing shutdown" screen). Punch out (done for the day), take a break
+ * (back later), or keep working (shutdown cancelled).
+ */
+export function ShutdownAskDialog({ view }: { view: ShutdownAskView }) {
+  const [busy, setBusy] = useState<'punchOut' | 'break' | 'keep' | null>(null);
+  const answer = async (action: 'punchOut' | 'break' | 'keep') => {
+    setBusy(action);
+    await run({ type: 'shutdownAsk', action });
+    setBusy(null);
+  };
+  return (
+    <Overlay labelledBy="tw-shutdown-title" onEscape={busy ? undefined : () => void answer('keep')}>
+      <div className="dialog-title" id="tw-shutdown-title">
+        {view.title}
+      </div>
+      <div className="dialog-body">{view.body}</div>
+      <div className="tw-stack">
+        <button type="button" className="btn btn-primary" autoFocus disabled={!!busy} onClick={() => void answer('punchOut')}>
+          {busy === 'punchOut' ? 'Punching out…' : 'Punch out'}
+        </button>
+        <button type="button" className="btn btn-secondary" disabled={!!busy} onClick={() => void answer('break')}>
+          {busy === 'break' ? 'Starting break…' : 'Take a break'}
+        </button>
+        <button type="button" className="btn btn-secondary" disabled={!!busy} onClick={() => void answer('keep')}>
+          Keep working
+        </button>
       </div>
     </Overlay>
   );

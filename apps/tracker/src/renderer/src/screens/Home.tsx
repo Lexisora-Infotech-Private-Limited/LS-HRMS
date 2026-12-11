@@ -25,7 +25,7 @@ export function Home({ s }: { s: ViewState }) {
             onClick={() => void run({ type: 'tab', tab: key })}
           >
             {label}
-            {key === 'settings' && s.update && <span className="tw-badge" title={`Update v${s.update.version} available`} />}
+            {key === 'settings' && s.update && <span className="tw-badge" title={s.update.stage === 'ready' ? `Update v${s.update.version} ready · installs after punch out` : `Update v${s.update.version} available`} />}
           </button>
         ))}
       </div>
@@ -382,7 +382,7 @@ function SettingRow({ row, s }: { row: SettingsRow; s: ViewState }) {
   if (row.action) {
     const action = row.action;
     return (
-      <button type="button" className="tw-setting is-clickable" title={row.hint} onClick={() => void run(action === 'copyDiagnostics' ? { type: 'copyDiagnostics' } : { type: 'update.open' })}>
+      <button type="button" className="tw-setting is-clickable" title={row.hint} onClick={() => void run({ type: action })}>
         {body}
       </button>
     );

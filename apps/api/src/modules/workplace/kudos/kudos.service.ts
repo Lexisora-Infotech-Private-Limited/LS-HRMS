@@ -299,7 +299,9 @@ export class KudosService {
     await this.audit.record({ action: 'eotm.announce', entity: 'EotmAward', entityId: award.id, meta: { employee: emp.fullName, month: dto.month } });
     await this.feed.afterPublish(post, { notify: false });
     const everyone = (await this.prisma.user.findMany({ where: { status: 'ACTIVE', employee: { isNot: null } }, select: { id: true } })).map((u) => u.id).filter((id) => id !== emp.userId);
-    await this.notifications.notify({ userIds: everyone, type: 'eotm.announced', title: `Employee of the Month · ${monthLabel(dto.month)}: ${emp.fullName}`, body: dto.citation, link: `/feed?post=${post.id}`, from: 'HR' });
+    // The alert's "From" is whoever announced it (as in the post), not a generic "HR".
+    const from = (await this.audience.briefs([me])).get(me)?.name ?? 'HR';
+    await this.notifications.notify({ userIds: everyone, type: 'eotm.announced', title: `Employee of the Month · ${monthLabel(dto.month)}: ${emp.fullName}`, body: dto.citation, link: `/feed?post=${post.id}`, from });
     if (emp.userId) {
       await this.notifications.notify({
         userIds: [emp.userId],
@@ -307,7 +309,7 @@ export class KudosService {
         title: `Congratulations, ${emp.firstName}! You are the Employee of the Month for ${monthLabel(dto.month)}`,
         body: `${dto.citation}\n\nYour certificate is ready to download from the company feed.`,
         link: `/feed?post=${post.id}`,
-        from: 'HR',
+        from,
         email: true,
       });
     }

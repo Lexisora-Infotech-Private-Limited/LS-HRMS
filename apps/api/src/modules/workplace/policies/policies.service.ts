@@ -269,7 +269,7 @@ export class PoliciesService {
         title: `Acknowledge the ${version.version > 1 ? 'updated ' : ''}${lowerTitle(policy.title)}`,
         body: `${version.changeSummary ? `What changed: ${version.changeSummary}\n\n` : ''}Please read and acknowledge it by ${formatDate(reqs.find((r) => !r.acknowledgedAt)?.dueAt ?? now)}.`,
         link: `/policies?read=${policy.id}`,
-        from: 'HR',
+        from: 'HR', // → the publisher's name when a person published it (NotificationsService)
         email: true,
       });
       this.realtime.toUsers(users, 'dashboard:invalidate', { sections: ['todos'] });

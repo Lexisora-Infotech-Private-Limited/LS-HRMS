@@ -159,7 +159,7 @@ export class IngestService {
       confirmedAt: summary?.confirmedAt?.toISOString() ?? null,
       weekSubmitted: await this.weekSubmitted(employeeId, dateKey),
       untrackedSeconds: await this.untrackedSeconds(employeeId, date),
-      ...(dateKey === trackerWorkDate(new Date()) ? { clock: await this.time.clock(employeeId), punchOutBy: await this.time.workEndToday(employeeId) } : { clock: null }),
+      ...(dateKey === trackerWorkDate(new Date()) ? { clock: await this.time.clock(employeeId), ...(await this.time.workDayToday(employeeId)) } : { clock: null }),
     };
   }
 
@@ -360,6 +360,7 @@ export class IngestService {
             taskId: task?.id ?? null,
             projectId: task?.projectId ?? null,
             note: s.note ?? null,
+            claimType: s.claimType ?? 'WORKING',
             status: 'PENDING',
             reviewerEmployeeId: pickClaimReviewer({
               employeeId,
@@ -475,10 +476,11 @@ export class IngestService {
       const users = await this.notifications.usersForEmployees([rid]);
       const first = list[0]!;
       const key = first.taskId ? taskById.get(first.taskId)?.key : null;
+      const what = first.claimType === 'IDLE' ? `sent a reason for ${first.minutes} min idle` : `marked ${first.minutes} min idle as working`;
       await this.notifications.notify({
         userIds: users,
         type: 'approval',
-        title: `${name.split(' ')[0]} marked ${first.minutes} min idle as working${key ? ` (${key})` : ''}`,
+        title: `${name.split(' ')[0]} ${what}${key ? ` (${key})` : ''}`,
         body: list.length > 1 ? `${list.length} idle claims awaiting review` : (first.note ?? undefined),
         link: '/approvals',
         from: name,

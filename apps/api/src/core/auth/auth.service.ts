@@ -214,6 +214,7 @@ export class AuthService {
       permissions: withoutPlatformOnly(await planPermissions(u.tenantId, await applyVcardAccess(this.prisma, u.tenantId, { roleKey: u.role.key, employeeId: e?.id ?? null }, u.role.permissions)), u.isPlatformAdmin),
       isPlatformAdmin: u.isPlatformAdmin,
       workMode: e?.workMode ?? null,
+      punchExempt: !!e?.punchExempt,
       branding:
         published || t.logoFileId
           ? {

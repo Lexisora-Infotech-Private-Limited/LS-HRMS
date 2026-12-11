@@ -67,6 +67,8 @@ export type SessionUser = {
   permissions: string[];
   isPlatformAdmin: boolean;
   workMode: 'OFFICE' | 'REMOTE' | 'HYBRID' | null;
+  /** HR switched "Punch-in not required" on for this person (no punch button / reminders). */
+  punchExempt: boolean;
   branding: { accent: string; accent2: string; logoUrl: string | null; font?: string | null } | null;
   /** Country the tenant runs in: drives currency, time zone, payroll rules and wording. */
   region: RegionCode;

@@ -212,7 +212,9 @@ export class ApprovalService {
     );
     for (const c of claimsInStepScope(claims, (id) => tasks.get(id)?.projectId, scopeProjectId)) {
       const d = keyOf(c.workDate);
-      items.push({ type: 'IDLE_AS_WORK', id: c.id, date: d, dateLabel: `${dayLabel(d)} · ${istHm(c.startAt)}–${istHm(c.endAt)}`, minutes: c.minutes, task: (c.taskId && tasks.get(c.taskId)?.key) || 'Idle marked as work', reason: c.note ?? '', status: claimDecisions.get(c.id) ?? c.status });
+      // "Mark as idle" + reason (tracker 1.5.7+) vs "I was working": same review, labelled apart for the approver.
+      const idleReason = c.claimType === 'IDLE';
+      items.push({ type: 'IDLE_AS_WORK', id: c.id, date: d, dateLabel: `${dayLabel(d)} · ${istHm(c.startAt)}–${istHm(c.endAt)}`, minutes: c.minutes, task: (c.taskId && tasks.get(c.taskId)?.key) || (idleReason ? 'Idle · reason given' : 'Idle marked as work'), reason: idleReason ? `Idle · ${c.note ?? 'no reason'}` : c.note ?? '', status: claimDecisions.get(c.id) ?? c.status });
     }
 
     // screenshots mapped to tasks

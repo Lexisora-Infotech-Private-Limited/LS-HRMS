@@ -280,7 +280,7 @@ export function IdleClaimsReview({ employeeId, week, onChanged }: { employeeId: 
   return (
     <div className="stack" style={{ '--gap': '0px' } as React.CSSProperties}>
       <div style={{ fontSize: 11, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--color-neutral-600)', marginBottom: 6 }}>
-        Idle marked as working · {rows.filter((r) => r.status === 'PENDING').length} pending
+        Idle claims (working / idle reason) · {rows.filter((r) => r.status === 'PENDING').length} pending
       </div>
       {rows.map((c: IdleClaimRow) => (
         <div key={c.id} className="list-row" style={{ alignItems: 'center' }}>
@@ -289,7 +289,12 @@ export function IdleClaimsReview({ employeeId, week, onChanged }: { employeeId: 
               {new Date(`${c.workDate}T00:00:00Z`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' })} · {formatTime(c.startAt)}–{formatTime(c.endAt)} · {c.minutes} min
               {c.task ? ` · ${c.task.key}` : ''}
             </div>
-            {c.note && <div className="faint" style={{ fontSize: 12.5 }}>“{c.note}”</div>}
+            {(c.note || c.claimType === 'IDLE') && (
+              <div className="faint" style={{ fontSize: 12.5 }}>
+                {c.claimType === 'IDLE' ? 'Idle · reason: ' : ''}
+                {c.note ? `“${c.note}”` : '—'}
+              </div>
+            )}
             {c.comment && c.status !== 'PENDING' && <div className="faint" style={{ fontSize: 12 }}>Reviewer: {c.comment}</div>}
           </div>
           <div className="row" style={{ flexWrap: 'nowrap' }}>

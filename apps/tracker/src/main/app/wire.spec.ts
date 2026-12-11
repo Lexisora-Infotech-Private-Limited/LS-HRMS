@@ -20,6 +20,12 @@ describe('engine → wire payloads (validated with the shared API contract)', ()
   it('"I was working" → IDLE_WORK + WORKING with the note (idle claim for the Project Lead)', () => {
     const w = segmentToWire(seg({ kind: 'IDLE_WORK', resolution: 'WORKING', cause: 'NO_INPUT', note: 'Client call' }));
     expect(activitySegmentSchema.parse(w)).toMatchObject({ kind: 'IDLE_WORK', resolution: 'WORKING', idleCause: 'NO_INPUT', note: 'Client call', taskId: 't1' });
+    expect(w.claimType).toBeUndefined();
+  });
+
+  it('"Mark as idle" + reason → the same claim with claimType IDLE', () => {
+    const w = segmentToWire(seg({ kind: 'IDLE_WORK', resolution: 'WORKING', cause: 'NO_INPUT', note: 'Power cut', claimType: 'IDLE' }));
+    expect(activitySegmentSchema.parse(w)).toMatchObject({ kind: 'IDLE_WORK', resolution: 'WORKING', note: 'Power cut', claimType: 'IDLE' });
   });
 
   it('"Count it as a break" → IDLE + BREAK, so HR sees the break came from the idle dialog', () => {

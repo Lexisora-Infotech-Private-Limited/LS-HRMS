@@ -1,4 +1,5 @@
 import { useEffect, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { PRESENCE_LABELS, regionText, type PresenceStatus } from '@lexisora/shared';
 import { fileUrl } from '@/lib/api';
 import { usePresence } from '@/lib/presence';
@@ -222,7 +223,9 @@ export function Modal({ title, onClose, children, actions, wide, className }: { 
       }
     };
   }, []);
-  return (
+  // Rendered on <body>: a page card with a transform/filter would otherwise trap the "fixed" backdrop
+  // inside that card, so the popup sat at the card's top (under the header) instead of the screen centre.
+  return createPortal(
     <div className="dialog-backdrop">
       <div className={`dialog${wide ? ' dialog-wide' : ''}${className ? ` ${className}` : ''}`} role="dialog" aria-modal onMouseDown={(e) => e.stopPropagation()}>
         <div className="dialog-head">
@@ -232,7 +235,8 @@ export function Modal({ title, onClose, children, actions, wide, className }: { 
         {children}
         {actions && <div className="dialog-actions">{actions}</div>}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
