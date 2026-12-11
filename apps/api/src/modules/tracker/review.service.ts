@@ -131,6 +131,7 @@ export class ReviewService {
       minutes: c.minutes,
       task: c.taskId && t.get(c.taskId) ? { id: c.taskId, key: t.get(c.taskId)!.key, title: t.get(c.taskId)!.title } : null,
       note: c.note,
+      claimType: c.claimType === 'IDLE' ? 'IDLE' : 'WORKING',
       status: c.status as IdleClaimRow['status'],
       reviewer: c.reviewerEmployeeId ? { id: c.reviewerEmployeeId, name: e.get(c.reviewerEmployeeId) ?? '—' } : null,
       decidedAt: c.decidedAt?.toISOString() ?? null,

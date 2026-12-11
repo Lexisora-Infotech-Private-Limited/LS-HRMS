@@ -145,6 +145,29 @@ describe('worked clock shared with the web', () => {
     expect(vm.deviceClockSeconds({ ...clock, breakSince: new Date(B).toISOString() }, E + 5_000, off, { ...st, unsyncedDeductedSec: sec + 2, unsyncedSpans: idle })).toBe(frozen + 3);
   });
 
+  it('punched out here while offline: the clock stops — it never counts on from the old "punched in" data', () => {
+    const open = Date.parse(clock.openSessionStart);
+    const off = 700;
+    const st = { status: 'OUT' as const, unsyncedDeductedSec: 0, localBreakEndAt: null, openBreakAt: null };
+    const out = open + 3600_000 - off; // punched out 1 h in (local ms), still queued
+    const atOut = 5881 + 3600;
+    // Hours later, server data still says "in since open": stopped at the punch-out.
+    expect(vm.deviceClockSeconds(clock, out + 3 * 3600_000, off, { ...st, localOutAt: out, queuedPunches: [{ direction: 'OUT', at: out }] })).toBe(atOut);
+    // Synced but not refreshed yet (nothing queued): the engine's last punch-out still stops it.
+    expect(vm.deviceClockSeconds(clock, out + 60_000, off, { ...st, localOutAt: out })).toBe(atOut);
+    // Then punched in and out again offline (65 min later, 3 s): only those 3 s count, not the gap.
+    const again = [{ direction: 'OUT' as const, at: out }, { direction: 'IN' as const, at: out + 3900_000 }, { direction: 'OUT' as const, at: out + 3903_000 }];
+    expect(vm.deviceClockSeconds(clock, out + 4000_000, off, { ...st, localOutAt: out + 3903_000, queuedPunches: again })).toBe(atOut + 3);
+    // Punched in again offline and still working: counts from that punch-in.
+    const inAgain = again.slice(0, 2);
+    expect(vm.deviceClockSeconds(clock, out + 3960_000, off, { ...st, status: 'WORKING', localOutAt: out, queuedPunches: inAgain })).toBe(atOut + 60);
+    // On a break since 20 s after that punch-in: stops there.
+    expect(vm.deviceClockSeconds(clock, out + 3960_000, off, { ...st, status: 'BREAK', openBreakAt: out + 3920_000, localOutAt: out, queuedPunches: inAgain })).toBe(atOut + 20);
+    // Punched in again on the web after this punch-out (server has the newer session): the server's number.
+    const webIn = { ...clock, openSessionStart: new Date(out + off + 600_000).toISOString() };
+    expect(vm.deviceClockSeconds(webIn, out + 900_000, off, { ...st, localOutAt: out })).toBe(5881 + 300);
+  });
+
   it('offset uses the middle of the round trip; ticks land just after each whole second', () => {
     expect(vm.serverOffsetMs('2026-12-03T16:00:00.000Z', Date.parse('2026-12-03T15:59:59.900Z'), Date.parse('2026-12-03T16:00:00.100Z'))).toBe(0);
     expect(vm.msToNextSecond(10_250, 10_000)).toBe(755);
@@ -356,5 +379,67 @@ describe('start-up / wake pop-up ("Start your day?")', () => {
     expect(p.body).toContain('Shift 11:00 – 20:00');
     expect(vm.startPromptView({ mode: 'PUNCH', shiftLabel: 'Shift 11:00 – 20:00', blocked: null, workedTodaySec: 7200 }).title).toBe('Back at work?');
     expect(vm.startPromptView({ mode: 'MONITOR_ONLY', shiftLabel: 'Shift 11:00 – 20:00', blocked: null, workedTodaySec: 0 }).canPunch).toBe(false);
+  });
+});
+
+describe('"Your shift time is complete" pop-up', () => {
+  const base = { status: 'WORKING' as const, prompting: false, workedSec: 8 * 3600, requiredSec: 8 * 3600, askedDay: null, today: '2026-12-10' };
+  it('asks once the worked time reaches the shift time', () => {
+    expect(vm.shouldAskShiftDone(base)).toBe(true);
+    expect(vm.shouldAskShiftDone({ ...base, workedSec: 8 * 3600 - 1 })).toBe(false);
+  });
+  it('asks only once a day, only while working, never with the idle dialog open or nothing due', () => {
+    expect(vm.shouldAskShiftDone({ ...base, askedDay: '2026-12-10' })).toBe(false);
+    expect(vm.shouldAskShiftDone({ ...base, askedDay: '2026-12-09' })).toBe(true);
+    expect(vm.shouldAskShiftDone({ ...base, status: 'BREAK' })).toBe(false);
+    expect(vm.shouldAskShiftDone({ ...base, prompting: true })).toBe(false);
+    expect(vm.shouldAskShiftDone({ ...base, requiredSec: null })).toBe(false);
+    expect(vm.shouldAskShiftDone({ ...base, requiredSec: undefined })).toBe(false);
+  });
+  it('offers continue or punch out; biometric sessions only get OK', () => {
+    const v = vm.shiftDoneView({ workedSec: 8 * 3600 + 300, shiftLabel: 'Shift 09:30 – 18:30', canPunch: true });
+    expect(v.title).toBe('Your shift time is complete');
+    expect(v.body).toContain('your shift (09:30 – 18:30)');
+    expect(v.body).toContain('continue working, or punch out now');
+    expect(vm.shiftDoneView({ workedSec: 8 * 3600, shiftLabel: 'Shift 09:30 – 18:30', canPunch: false }).body).toContain('biometric');
+  });
+});
+
+describe('automatic update row in Settings', () => {
+  const u = { version: '1.5.8', mandatory: false, notes: null };
+  it('downloading → ready (Install now) → installing; failed offers Retry', () => {
+    expect(vm.updateRow({ ...u, stage: 'downloading', progress: 42 })).toMatchObject({ label: 'Downloading update v1.5.8…', value: '42%' });
+    expect(vm.updateRow({ ...u, stage: 'downloading', progress: 42 }).action).toBeUndefined();
+    expect(vm.updateRow({ ...u, stage: 'ready' })).toMatchObject({ label: 'Update v1.5.8 ready', value: 'Install now', action: 'update.install' });
+    expect(vm.updateRow({ ...u, stage: 'ready' }).note).toContain('after you punch out');
+    expect(vm.updateRow({ ...u, stage: 'installing' })).toMatchObject({ value: 'Restarting' });
+    expect(vm.updateRow({ ...u, stage: 'failed', error: 'The download is incomplete' })).toMatchObject({ value: 'Retry', action: 'update.install', note: 'The download is incomplete' });
+  });
+  it('no automatic install (not Windows / dev): the old Download link', () => {
+    expect(vm.updateRow({ ...u, stage: 'available' })).toMatchObject({ value: 'Download', action: 'update.open' });
+    expect(vm.updateRow(u)).toMatchObject({ value: 'Download', action: 'update.open' });
+  });
+});
+
+describe('Windows shutdown while punched in ("You haven\'t punched out")', () => {
+  const base = { status: 'WORKING' as const, mode: 'PUNCH' as const, attached: false, reasons: ['shutdown'] };
+  it('holds a shutdown / restart / sign-out while working', () => {
+    expect(vm.shouldHoldShutdown(base)).toBe(true);
+    expect(vm.shouldHoldShutdown({ ...base, reasons: ['logoff'] })).toBe(true);
+    expect(vm.shouldHoldShutdown({ ...base, attached: true })).toBe(true); // web punch-in followed here
+  });
+  it('lets it go when punched out, on a break, biometric, or critical', () => {
+    expect(vm.shouldHoldShutdown({ ...base, status: 'OUT' })).toBe(false);
+    expect(vm.shouldHoldShutdown({ ...base, status: 'BREAK' })).toBe(false);
+    expect(vm.shouldHoldShutdown({ ...base, mode: 'MONITOR_ONLY', attached: true })).toBe(false);
+    expect(vm.shouldHoldShutdown({ ...base, reasons: ['shutdown', 'critical'] })).toBe(false);
+  });
+  it('says what is happening and what to do', () => {
+    const v = vm.shutdownAskView({ logoff: false, workedSec: 6 * 3600 });
+    expect(v.title).toBe("You haven't punched out");
+    expect(v.body).toContain('shut down or restart');
+    expect(v.body).toContain('punch out');
+    expect(v.body).toContain('take a break');
+    expect(vm.shutdownAskView({ logoff: true, workedSec: 60 }).again).toBe('sign out');
   });
 });

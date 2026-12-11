@@ -34,6 +34,10 @@ export interface TimeSource {
 }
 
 export const CLOCK_CHANGE_THRESHOLD_MS = 30_000;
+/** A PC clock this far off the server (or more) is brought in line (see TrustedClock.alignToServer). */
+export const SERVER_ALIGN_MIN_MS = 1_000;
+/** Beyond this the server itself corrects the times (SKEW_CORRECT_THRESHOLD_SEC): no alignment here. */
+export const SERVER_ALIGN_MAX_MS = 300_000;
 /** Detection stays quiet this long (monotonic) after a suspend / resume signal. */
 export const POWER_QUIET_MS = 15_000;
 /** A forward jump is confirmed as a clock change when no resume signal follows within this time. */
@@ -52,6 +56,8 @@ type PendingForward = { change: ClockChange; driftMs: number; untilMono: number 
 
 export class TrustedClock {
   private offset = 0;
+  /** Server time − (PC clock + offset), ms: a PC clock a few seconds / minutes off (alignToServer). */
+  private align = 0;
   private lastWall: number;
   private lastMono: number;
   private floor = Number.NEGATIVE_INFINITY;
@@ -83,12 +89,35 @@ export class TrustedClock {
     return this.pending !== null;
   }
 
+  /** How far the tracker's time is moved to match the server (ms; see alignToServer). */
+  get serverAlignMs(): number {
+    return this.align;
+  }
+
   /** Trusted epoch ms; never lower than a value already handed out. */
   now(): number {
     this.observe();
-    const t = this.src.wall() + this.offset;
+    const t = this.src.wall() + this.offset + this.align;
     if (t > this.floor) this.floor = t;
     return this.floor;
+  }
+
+  /**
+   * Follow the server's clock when the PC clock is a little off (1 s – 5 min): every punch, break and
+   * segment is then stamped in server time, so the web and the tracker stop at the same second and the
+   * stored times are right (the server itself only corrects a skew above 5 min). `serverMs` is the
+   * server's time at the middle of a request's round trip; `uncertaintyMs` half that round trip — a slow
+   * reply is not precise enough to move by. Behind the server: time moves on at once. Ahead: handed-out
+   * time holds still until the server catches up (never runs backwards, so segments never overlap).
+   * Returns the ms applied (0 = none).
+   */
+  alignToServer(serverMs: number, uncertaintyMs = 0): number {
+    if (!Number.isFinite(serverMs) || uncertaintyMs > SERVER_ALIGN_MIN_MS) return 0;
+    this.observe();
+    const diff = serverMs - (this.src.wall() + this.offset + this.align);
+    if (Math.abs(diff) < SERVER_ALIGN_MIN_MS || Math.abs(this.align + diff) > SERVER_ALIGN_MAX_MS) return 0;
+    this.align += diff;
+    return diff;
   }
 
   /** Confirmed changes since the last call (the caller reports them to the server). */
@@ -134,7 +163,7 @@ export class TrustedClock {
   resumeFrom(lastRecorded: number | null | undefined): ClockChange | null {
     if (!lastRecorded || !Number.isFinite(lastRecorded)) return null;
     this.observe();
-    const behind = lastRecorded - (this.src.wall() + this.offset);
+    const behind = lastRecorded - (this.src.wall() + this.offset + this.align);
     if (behind <= this.thresholdMs) return null;
     this.offset += behind;
     const change: ClockChange = { at: this.now(), driftSec: -Math.round(behind / 1000), cause: 'RESTART' };
@@ -155,7 +184,7 @@ export class TrustedClock {
     this.lastMono = mono;
     if (mono >= this.quietUntilMono && Math.abs(drift) > this.thresholdMs) {
       this.offset = this.settleOffset(this.offset - drift);
-      const change: ClockChange = { at: Math.max(wall + this.offset, this.floor), driftSec: Math.round(drift / 1000), cause: 'JUMP' };
+      const change: ClockChange = { at: Math.max(wall + this.offset + this.align, this.floor), driftSec: Math.round(drift / 1000), cause: 'JUMP' };
       if (drift > 0) {
         if (this.pending) this.changes.push(this.pending.change);
         this.pending = { change, driftMs: drift, untilMono: mono + FORWARD_CONFIRM_MS };

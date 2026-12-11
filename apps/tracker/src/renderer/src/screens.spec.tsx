@@ -51,6 +51,8 @@ function baseState(over: Partial<ViewState> = {}): ViewState {
     activeTask: { id: 't1', key: 'AT-101', title: 'Invoice PDF export' },
     idle: null,
     startPrompt: null,
+    shiftDone: null,
+    shutdownAsk: null,
     punch: { blocked: null, helper: 'Punch in starts activity tracking and 10-minute screenshots.', busy: false },
     serverSession: null,
     monitorNote: null,
@@ -282,7 +284,7 @@ describe('daily summary and settings tabs', () => {
   });
 
   it('settings: HR rows, user toggles as switches, device row, footnote, sign out', () => {
-    const markup = html(<mods.Home s={baseState({ tab: 'settings', update: { version: '1.4.3', mandatory: false, notes: null, hasUrl: true } })} />);
+    const markup = html(<mods.Home s={baseState({ tab: 'settings', update: { version: '1.4.3', mandatory: false, notes: null, hasUrl: true, stage: 'available', progress: null, error: null } })} />);
     const t = text(<mods.Home s={baseState({ tab: 'settings' })} />);
     for (const x of ['Auto-idle after', '5 min · HR policy', 'Every 10 min · HR policy', 'Launch at Windows start-up', 'Show tray widget', 'Break reminders', 'Up to 7 days', 'PRIYA-LAPTOP · paired 29 Sep', 'v1.4.2', 'Rules marked "HR policy" are set by your admin', 'Sign out & unpair'])
       expect(t).toContain(x);

@@ -79,6 +79,10 @@ export type CacheDoc = {
    * the retry still tells the server "on break until back".
    */
   signOutBreak?: boolean;
+  /** IST date the "Your shift time is complete" pop-up was shown (once a day, also across restarts). */
+  shiftDoneAskedDay?: string | null;
+  /** Version an automatic update was installing when the tracker quit ("Updated to v…" on the next start). */
+  updatingTo?: string | null;
 };
 
 export const emptyCache = (): CacheDoc => ({

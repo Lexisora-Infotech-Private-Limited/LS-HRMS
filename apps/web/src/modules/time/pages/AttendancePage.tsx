@@ -10,7 +10,7 @@ import { useCan } from '@/lib/auth';
 import { useAction } from '@/lib/query';
 import { dayKeyLabel, dur, istToday, monthLabel, shiftMonth, timeOf, tk, useMonth, useMyIdCheck, useTeam, useTimeline } from '../api';
 import { useIdlePending, type PendingIdle } from '../idle';
-import { PunchCard, usePunch } from '../punch';
+import { PunchCard, useLiveWorkedMinutes, usePunch } from '../punch';
 import '../time.css';
 import { BiometricPanel } from './BiometricPanel';
 import { CorrectionsPanel, MyCorrections } from './CorrectionsPanel';
@@ -212,10 +212,13 @@ function penaltyRule(s: AttendanceMonthSummary): string {
 
 function MonthCard({ employeeId, month }: { employeeId: string | null; month: string }) {
   const q = useMonth(employeeId, month);
-  const s = q.data?.summary;
-  // The tiles add up every day of the month so far (not today, not this week): say so on the card.
   const today = istToday();
   const isCurrent = month === today.slice(0, 7);
+  // My own month: today's worked time comes from the live clock (the header timer), not the saved row.
+  const live = useLiveWorkedMinutes(today);
+  const savedToday = q.data?.days.find((d) => d.date === today)?.workedMinutes ?? 0;
+  const s = q.data?.summary && !employeeId && isCurrent && live != null ? { ...q.data.summary, activeMinutes: q.data.summary.activeMinutes - savedToday + live } : q.data?.summary;
+  // The tiles add up every day of the month so far (not today, not this week): say so on the card.
   const monthShort = new Date(`${month}-01T00:00:00Z`).toLocaleDateString('en-IN', { month: 'short', timeZone: 'UTC' });
   const range = isCurrent ? `1–${Number(today.slice(8, 10))} ${monthShort}` : 'whole month';
   return (
@@ -286,13 +289,22 @@ function TimelineBlock({ employeeId, date, live = false }: { employeeId: string 
   const isToday = date === istToday();
   const q = useTimeline(employeeId, date, isToday && (live || !!employeeId));
   const pending = useIdlePending();
+  const punch = usePunch();
+  // My own day today: "Active today" is the punch clock's worked time, so both always show the same.
+  const mine = !employeeId && isToday && punch.enabled && !!punch.today;
   return (
     <section className="pcard att-tl">
       <div className="pcard-h">
         <IconTile name="clock" size={32} />
         <h3>{isToday ? "Today's timeline" : `Timeline · ${dayKeyLabel(date)}`}</h3>
       </div>
-      {q.isLoading ? <Loading /> : q.isError ? <ErrorBlock error={q.error} retry={() => void q.refetch()} /> : q.data && <TimelineStrip tl={q.data} live={employeeId || !isToday ? null : pending} />}
+      {q.isLoading ? (
+        <Loading />
+      ) : q.isError ? (
+        <ErrorBlock error={q.error} retry={() => void q.refetch()} />
+      ) : (
+        q.data && <TimelineStrip tl={q.data} live={employeeId || !isToday ? null : pending} workedSec={mine ? punch.elapsedSec : undefined} />
+      )}
     </section>
   );
 }
@@ -337,7 +349,7 @@ function paint(tl: AttendanceTimeline, segments: TimelineSegment[], now: number)
 }
 
 /** `live`: your open idle span (not saved yet), drawn on top in the idle colour. Hover or tap a part for its label. */
-export function TimelineStrip({ tl, live }: { tl: AttendanceTimeline; live?: PendingIdle | null }) {
+export function TimelineStrip({ tl, live, workedSec }: { tl: AttendanceTimeline; live?: PendingIdle | null; workedSec?: number }) {
   const [hover, setHover] = useState<{ i: number; x: number; pct: number } | null>(null);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -360,7 +372,10 @@ export function TimelineStrip({ tl, live }: { tl: AttendanceTimeline; live?: Pen
   const has = (k: StripPart['kind']) => parts.some((p) => p.kind === k);
   // Hover (or tap, on touch screens) "Active" in the legend: the day's active time, as drawn in blue.
   const [showActive, setShowActive] = useState(false);
-  const activeMin = Math.round(parts.filter((p) => p.kind === 'active').reduce((m, p) => m + (p.end - p.start), 0) / 60_000);
+  // Whole minutes, rounded down like the punch clock (05:38:56 is 5h 38m, never 5h 39m). `workedSec`: my
+  // own day today — the punch clock's worked time itself, so the two can't disagree.
+  const activeSec = workedSec ?? parts.filter((p) => p.kind === 'active').reduce((m, p) => m + (p.end - p.start), 0) / 1000;
+  const activeMin = Math.floor(activeSec / 60);
   const activeText = `${tl.date === istToday() ? 'Active today' : 'Active'} · ${dur(activeMin)}`;
   return (
     <>
@@ -446,7 +461,12 @@ function DaysTable({
 }) {
   const q = useMonth(employeeId, month);
   const today = istToday();
-  const rows = (q.data?.days ?? []).filter((d) => d.date <= today).sort((a, b) => b.date.localeCompare(a.date));
+  // My own today row: worked time from the live clock, as the header timer shows it (the saved row lags).
+  const live = useLiveWorkedMinutes(today);
+  const rows = (q.data?.days ?? [])
+    .filter((d) => d.date <= today)
+    .map((d) => (!employeeId && d.isToday && live != null ? { ...d, workedMinutes: live } : d))
+    .sort((a, b) => b.date.localeCompare(a.date));
   const isCurrent = month >= today.slice(0, 7);
   const left = q.data?.summary.correctionsLeft;
   // A month locked only part of the way ("Locked up to 15 Nov"); `locked` alone is the whole month.

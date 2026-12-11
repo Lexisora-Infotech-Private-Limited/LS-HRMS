@@ -12,7 +12,7 @@ import { dateOf, keyOf } from './lib/time-utils';
 
 export type SegmentRow = { id: string; clientId?: string; employeeId: string; workDate: Date; kind: 'WORK' | 'BREAK' | 'IDLE' | 'IDLE_WORK' | string; taskId: string | null; projectId: string | null; startAt: Date; endAt: Date; durationSec: number; idleResolution: string | null };
 export type DaySummaryRow = { employeeId: string; workDate: Date; workedSec: number; breakSec: number; idleSec: number; idleDeductedSec: number; screenshotCount: number };
-export type IdleClaimRow = { id: string; employeeId: string; segmentId?: string | null; workDate: Date; startAt: Date; endAt: Date; minutes: number; taskId: string | null; projectId?: string | null; note: string | null; status: string };
+export type IdleClaimRow = { id: string; employeeId: string; segmentId?: string | null; workDate: Date; startAt: Date; endAt: Date; minutes: number; taskId: string | null; projectId?: string | null; note: string | null; claimType?: string | null; status: string };
 export type ScreenshotRow = { id: string; employeeId: string; capturedAt: Date; workDate: Date; taskId: string | null; fileId: string | null; thumbFileId: string | null; blurred: boolean };
 export type ProjectRow = { id: string; key: string; name: string; isInternal: boolean; leadEmployeeId: string | null; billable: boolean; status?: string };
 export type TaskRow = { id: string; key: string; title: string; projectId: string; moduleName: string | null; assigneeEmployeeId: string | null; isStanding: boolean; status?: string; estimatedMinutes?: number | null; loggedMinutes?: number };

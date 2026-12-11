@@ -92,7 +92,7 @@ export type DayInput = {
   /** This day's place among the month's late arrivals if it is late (1 = first); see `lateOrdinal`. */
   lateOrdinal?: number;
   policy: PolicyLike;
-  /** Admin / CEO (isPunchExemptRole): never late or absent; a working day counts as present. */
+  /** HR's "Punch-in not required" (Employee.punchExempt): never late or absent; a working day counts as present. */
   punchExempt?: boolean;
 };
 
@@ -135,6 +135,16 @@ export function shiftDurationMinutes(shift: Pick<ShiftLike, 'startMinute' | 'end
 /** Required payable minutes for a full day (shift duration − break); 480 for General. */
 export function requiredMinutes(shift: ShiftLike): number {
   return Math.max(0, shiftDurationMinutes(shift) - shift.breakMinutes);
+}
+
+/**
+ * Worked seconds that complete today's shift, for the "Your shift time is complete" pop-up: shift
+ * length − break, half of it on a half-day leave. null when no work is due (weekly off, holiday, full leave).
+ */
+export function requiredWorkSeconds(shift: ShiftLike, offDay: boolean, leaveFraction: number): number | null {
+  if (offDay || leaveFraction >= 1) return null;
+  const sec = Math.round(requiredMinutes(shift) * (1 - Math.max(0, leaveFraction)) * 60);
+  return sec > 0 ? sec : null;
 }
 
 export function shiftWindow(date: string, shift: Pick<ShiftLike, 'startMinute' | 'endMinute'>) {

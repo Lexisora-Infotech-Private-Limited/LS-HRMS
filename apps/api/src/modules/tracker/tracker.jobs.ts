@@ -96,9 +96,9 @@ export class TrackerJobs implements OnModuleInit {
       if (e?.userId) this.realtime.toUser(e.userId, 'attendance.state', { state: 'IN', source: 'DESKTOP' });
     });
     // Signed out of the web while punched in / signed in again: the desktop tracker starts / ends its break.
-    this.events.on('attendance.awayBreak', async (p: { employeeId: string; action: 'START' | 'END' }) => {
+    this.events.on('attendance.awayBreak', async (p: { employeeId: string; action: 'START' | 'END'; at?: string }) => {
       const ids = await this.devices.activeDeviceIdsForEmployees([p.employeeId]);
-      const cmd: TrackerBreakCommand = { action: p.action, reason: 'SIGN_OUT' };
+      const cmd: TrackerBreakCommand = { action: p.action, reason: 'SIGN_OUT', ...(p.at ? { at: p.at } : {}) };
       for (const id of ids) this.realtime.toRoom(`d:${id}`, TRACKER_SOCKET_EVENTS.breakCommand, cmd);
     });
     // Task board moves drive the desktop timer: start on In progress, stop when the card leaves it.

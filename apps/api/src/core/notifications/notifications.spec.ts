@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { runAsTenant } from '../context/request-context';
-import { NotificationsService } from './notifications.service';
+import { alertFrom, NotificationsService } from './notifications.service';
 
 type Row = { id: string; userId: string; type: string; title: string; body: string | null; link: string | null; fromLabel: string; readAt: Date | null; createdAt: Date };
 
@@ -102,5 +102,13 @@ describe('NotificationsService tabs', () => {
     for (const r of rows) {
       expect(realtime.toUser).toHaveBeenCalledWith(r.userId, 'notification', expect.objectContaining({ id: r.id, title: 'Tracker switched', fromLabel: 'Lexisora Tracker', readAt: null }));
     }
+  });
+
+  it('"From" shows the person who did it (CEO announcing Employee of the Month), not a generic "HR"', () => {
+    expect(alertFrom('HR', 'Arun Kumar')).toBe('Arun Kumar');
+    expect(alertFrom('HR', undefined)).toBe('HR'); // a scheduled reminder: nobody behind it
+    expect(alertFrom('HR', '  ')).toBe('HR');
+    expect(alertFrom('Helpdesk', 'Arun Kumar')).toBe('Helpdesk'); // explicit senders kept
+    expect(alertFrom(undefined, 'Arun Kumar')).toBe('System');
   });
 });

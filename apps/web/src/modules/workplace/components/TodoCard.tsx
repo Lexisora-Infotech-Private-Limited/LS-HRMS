@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import type { DashboardTodo, PersonalTodoRow } from '@lexisora/shared';
 import { useCan, useMe } from '@/lib/auth';
@@ -7,7 +7,7 @@ import { useAction } from '@/lib/query';
 import { Loading, Modal } from '@/components/ui';
 import { Icon, IconTile } from '@/components/icons';
 import { FormModal, type FieldDef } from '@/components/form';
-import { opts, useLookups } from '@/components/lookups';
+import { AddTaskModal } from '@/modules/work/components';
 import { wpApi, wpKeys } from '../api';
 import '../workplace.css';
 
@@ -86,7 +86,7 @@ export function TodoCard({ todos, more, failed = false, onRetry }: { todos: Dash
                 </span>
                 Personal to-do
               </button>
-              {can('tasks.manage') && (
+              {(can('tasks.board') || can('tasks.manage')) && (
                 <button role="menuitem" onClick={() => setAdd('task')}>
                   <span className="pmenu-ic" aria-hidden="true">
                     <Icon name="kanban" size={16} />
@@ -175,41 +175,15 @@ function PersonalTodoModal({ onClose, todo }: { onClose: () => void; todo?: Pers
   );
 }
 
-/** FORMS.task — creates a real board task through the Work domain's POST /tasks. */
+/** FORMS.task — the Work domain's "Add task" popup, picking the project + team board (Internal by default). */
 function BoardTaskModal({ onClose }: { onClose: () => void }) {
   const me = useMe();
-  const lk = useLookups(['projects', 'employees', 'teams']);
-  const save = useAction((v: Record<string, any>) => wpApi.createTask(v as Parameters<typeof wpApi.createTask>[0]), { success: 'Task added', invalidate: [wpKeys.dashboard, ['work']] });
-  const fields = useMemo<FieldDef[]>(
-    () => [
-      { name: 'title', label: 'Title', type: 'text', span: 2, required: true },
-      { name: 'projectId', label: 'Project', type: 'select', required: true, options: opts(lk.data, 'projects') },
-      { name: 'moduleName', label: 'Module', type: 'text', placeholder: 'e.g. Billing' },
-      { name: 'assigneeEmployeeId', label: 'Assignee', type: 'select', options: opts(lk.data, 'employees'), placeholder: 'Unassigned' },
-      { name: 'estimatedHours', label: 'Estimated hours', type: 'number', placeholder: 'e.g. 6', required: true },
-      { name: 'dueDate', label: 'Due date', type: 'date' },
-      { name: 'departmentId', label: 'Team board', type: 'select', required: true, options: opts(lk.data, 'teams') },
-      { name: 'description', label: 'Description', type: 'area' },
-    ],
-    [lk.data],
-  );
-  if (lk.isLoading) return null;
-  return (
-    <FormModal
-      title={
-        <>
-          <IconTile name="kanban" size={34} />
-          <span>Add task</span>
-        </>
-      }
-      wide
-      fields={fields}
-      submitLabel="Add task"
-      initial={{ assigneeEmployeeId: me.employeeId ?? '' }}
-      onSubmit={(v) => save.mutateAsync({ ...v, estimatedHours: v.estimatedHours ?? null })}
-      onClose={onClose}
-    />
-  );
+  const qc = useQueryClient();
+  const close = () => {
+    void qc.invalidateQueries({ queryKey: wpKeys.dashboard });
+    onClose();
+  };
+  return <AddTaskModal pickBoard projectId="" departmentId="" members={[]} me={me.employeeId ?? null} canAssignOthers={false} onClose={close} />;
 }
 
 function AllTodosModal({ onClose, onAdd }: { onClose: () => void; onAdd: () => void }) {

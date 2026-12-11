@@ -216,6 +216,17 @@ describe('idle resolutions', () => {
     expect((ist('11:51') - ist('11:00')) / 1000).toBe(spanInvariant(e, ist('11:51')));
   });
 
+  it('"Mark as idle" + reason → the same claim, tagged IDLE, with the reason as its note', () => {
+    const e = scenario();
+    const out = e.resolveIdle(ist('11:51'), 'WORKING', 'Power cut', 'IDLE');
+    expect(out.segments[0]).toMatchObject({ kind: 'IDLE_WORK', note: 'Power cut', claimType: 'IDLE' });
+    const t = e.totals(ist('11:51'));
+    expect(mins(t.workedSec)).toBe(43); // not work until approved
+    expect(mins(t.claimedSec)).toBe(8);
+    // "I was working" stays untagged
+    expect(scenario().resolveIdle(ist('11:51'), 'WORKING', 'Client call').segments[0]!.claimType).toBeUndefined();
+  });
+
   it('"Count it as a break" → BREAK segment, status back to working', () => {
     const e = scenario();
     const out = e.resolveIdle(ist('11:51'), 'BREAK');

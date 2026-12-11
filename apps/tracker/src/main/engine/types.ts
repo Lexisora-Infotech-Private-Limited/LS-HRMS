@@ -8,6 +8,8 @@ export type SegmentKind = 'WORK' | 'BREAK' | 'IDLE' | 'IDLE_WORK';
 export type Status = 'OUT' | 'WORKING' | 'BREAK';
 export type IdleCause = 'NO_INPUT' | 'LOCK' | 'SUSPEND' | 'APP_NOT_RUNNING';
 export type Resolution = 'WORKING' | 'BREAK' | 'IDLE';
+/** Which dialog button made an idle claim: "I was working" or "Mark as idle" with a reason. */
+export type ClaimType = 'WORKING' | 'IDLE';
 
 export interface Segment {
   clientId: string;
@@ -18,8 +20,10 @@ export interface Segment {
   /** Set on spans produced by the idle dialog: how the user classified them and why they were idle. */
   resolution?: Resolution;
   cause?: IdleCause;
-  /** "I was working" note (≤ 140 chars) — becomes the idle claim note for the Project Lead. */
+  /** Claim note (≤ 140 chars) — "I was working" note or the idle reason, for the Project Lead. */
   note?: string;
+  /** On a claimed span (resolution WORKING): IDLE when it came from "Mark as idle" + reason. */
+  claimType?: ClaimType;
 }
 
 export interface OpenSegment {

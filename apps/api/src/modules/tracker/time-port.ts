@@ -17,6 +17,7 @@ type AttendanceLike = {
   punch(input: PunchCall & Record<string, unknown>): Promise<unknown>;
   attendanceClock(employeeId: string): Promise<TrackerAttendanceClock>;
   workEndToday(employeeId: string): Promise<string | null>;
+  workDayToday?(employeeId: string): Promise<{ punchOutBy: string | null; requiredSeconds: number | null }>;
   startAwayBreak(employeeId: string, from: 'WEB' | 'DESKTOP'): Promise<AwayBreakResult>;
   endAwayBreak(employeeId: string, at?: Date, opts?: { minAgeMs?: number; keepIfTrackerBreak?: boolean }): Promise<AwayBreakResult>;
 };
@@ -79,6 +80,14 @@ export class TimePort {
     const svc = this.resolve();
     if (!svc?.workEndToday) return undefined;
     return svc.workEndToday(employeeId).catch(() => undefined);
+  }
+
+  /** Today's work end + the worked seconds that complete the shift ({} when attendance isn't available). */
+  async workDayToday(employeeId: string): Promise<{ punchOutBy?: string | null; requiredSeconds?: number | null }> {
+    const svc = this.resolve();
+    if (svc?.workDayToday) return svc.workDayToday(employeeId).catch(() => ({}));
+    const punchOutBy = await this.workEndToday(employeeId);
+    return punchOutBy === undefined ? {} : { punchOutBy };
   }
 
   /** Signed out of the tracker while punched in: on break until back. */

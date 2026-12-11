@@ -8,6 +8,28 @@ import { Icon, type IconName } from '@/components/icons';
 
 type Props = { call: CallJoin; onClose: () => void };
 
+/**
+ * Self-hosted LiveKit sits behind our own web server at /livekit (nginx, and Caddy for https). Connect
+ * to it on the address this page was opened with — http://localhost:5173, https://<office IP>, … — so
+ * calls work from any of them. A hosted LiveKit (LiveKit Cloud: wss://<project>.livekit.cloud) is used as is.
+ */
+function signalUrl(url: string, loc: Pick<Location, 'protocol' | 'host'> = location): string {
+  try {
+    if (new URL(url).pathname.replace(/\/+$/, '') !== '/livekit') return url;
+  } catch {
+    return url;
+  }
+  return `${loc.protocol === 'https:' ? 'wss' : 'ws'}://${loc.host}/livekit`;
+}
+
+/** The LiveKit client's errors, in words people can act on. */
+function callError(e: unknown): string {
+  const msg = (e as Error)?.message ?? '';
+  if (/signal connection|failed to fetch|websocket/i.test(msg)) return 'Could not reach the call server. Check your connection and try again; if it keeps happening, ask your admin to check that calls are switched on.';
+  if (/permission|notallowed|denied/i.test(msg)) return 'Allow the microphone (and camera) for this site in the browser, then try again.';
+  return msg || 'Could not access the camera or microphone';
+}
+
 const KIND_LABEL: Record<string, string> = { AUDIO: 'Audio call', VIDEO: 'Video call', SCREEN: 'Screen share' };
 
 /** Round call control with its label underneath (red for Leave, highlighted when on/off). */
@@ -113,7 +135,7 @@ export function CallPanel({ call: initial, onClose }: Props) {
             track.detach().forEach((el) => el.remove());
             remoteGrid.current?.querySelector(`[data-sid="${track.sid}"]`)?.remove();
           });
-          await room.connect(call.url!, call.token!);
+          await room.connect(signalUrl(call.url!), call.token!);
           if (cancelled) return void room.disconnect();
           await room.localParticipant.setMicrophoneEnabled(true);
           if (call.kind === 'VIDEO') await room.localParticipant.setCameraEnabled(true);
@@ -130,7 +152,7 @@ export function CallPanel({ call: initial, onClose }: Props) {
           if (call.kind === 'SCREEN') await startScreen();
         }
       } catch (e) {
-        setError((e as Error).message || 'Could not access the camera or microphone');
+        setError(callError(e));
       }
     })();
     return () => {

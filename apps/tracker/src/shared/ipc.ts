@@ -57,6 +57,10 @@ export const commandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('punchIn') }),
   /** The "Start your day?" pop-up shown at PC start-up / wake: punch in, or not now. */
   z.object({ type: z.literal('startPrompt'), action: z.enum(['punchIn', 'dismiss']) }),
+  /** The "Your shift time is complete" pop-up: keep working, or punch out now. */
+  z.object({ type: z.literal('shiftDone'), action: z.enum(['continue', 'punchOut']) }),
+  /** The "You haven't punched out" pop-up shown when Windows shuts down / signs out while punched in. */
+  z.object({ type: z.literal('shutdownAsk'), action: z.enum(['punchOut', 'break', 'keep']) }),
   z.object({ type: z.literal('punchOut'), confirmed: z.boolean().optional() }),
   z.object({ type: z.literal('attach') }),
   z.object({ type: z.literal('break.toggle') }),
@@ -65,6 +69,8 @@ export const commandSchema = z.discriminatedUnion('type', [
     type: z.literal('idle.resolve'),
     resolution: z.enum(['WORKING', 'BREAK', 'IDLE']),
     note: z.string().trim().max(140).optional(),
+    /** "Mark as idle" with a reason: sent as a claim (resolution WORKING) of type IDLE. */
+    claimType: z.enum(['WORKING', 'IDLE']).optional(),
   }),
   z.object({ type: z.literal('tab'), tab: z.enum(['track', 'summary', 'settings']) }),
   /** "Add to weekly timesheet": checkpoint + force sync + confirm the day. */
@@ -81,6 +87,8 @@ export const commandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('copyDiagnostics') }),
   z.object({ type: z.literal('update.open') }),
   z.object({ type: z.literal('update.check') }),
+  /** Settings → "Install now" for a downloaded update (refused while punched in: it installs after punch out). */
+  z.object({ type: z.literal('update.install') }),
   z.object({ type: z.literal('simulate'), kind: z.enum(SIMULATIONS) }),
 ]);
 export type Command = z.infer<typeof commandSchema>;
@@ -112,7 +120,7 @@ export type SettingsRow = {
   value: string;
   tone: Tone;
   toggle?: keyof Prefs;
-  action?: 'copyDiagnostics' | 'update.open';
+  action?: 'copyDiagnostics' | 'update.open' | 'update.install';
   disabled?: boolean;
   hint?: string;
 };
@@ -133,6 +141,22 @@ export type StartPromptView = {
   canPunch: boolean;
   /** Punch in can't go through right now (offline too long / update required). */
   blocked: string | null;
+};
+
+/** "Your shift time is complete — continue or punch out?" (once a day). */
+export type ShiftDoneView = {
+  title: string;
+  body: string;
+  /** false for biometric (monitor-only) sessions: they punch out at the sensor, so only "OK" is offered. */
+  canPunch: boolean;
+};
+
+/** Windows is shutting down / signing out while still punched in: "punch out or take a break?". */
+export type ShutdownAskView = {
+  title: string;
+  body: string;
+  /** "shut down" / "sign out": what to do again once answered. */
+  again: string;
 };
 
 export type ViewState = {
@@ -185,6 +209,10 @@ export type ViewState = {
   idle: IdleDialogView | null;
   /** "Start your day?" pop-up (PC start-up / wake while not punched in). */
   startPrompt: StartPromptView | null;
+  /** "Your shift time is complete" pop-up (worked time reached the shift's required time). */
+  shiftDone: ShiftDoneView | null;
+  /** Windows shutdown / sign-out held while punched in: punch out, take a break, or keep working. */
+  shutdownAsk: ShutdownAskView | null;
   punch: {
     /** Punch in blocked (offline too long / update required / not allowed). */
     blocked: string | null;
@@ -223,7 +251,16 @@ export type ViewState = {
   handover: null | { current: string; next: string; punchedIn: boolean; monitorOnly: boolean; busy: boolean; error: string | null };
   prefs: Prefs;
   device: null | { hostname: string; pairedAt: string | null };
-  update: null | { version: string; mandatory: boolean; notes: string | null; hasUrl: boolean };
+  update: null | {
+    version: string;
+    mandatory: boolean;
+    notes: string | null;
+    hasUrl: boolean;
+    /** Automatic update (Windows): available → downloading → ready → installing, or failed. */
+    stage: 'available' | 'downloading' | 'ready' | 'installing' | 'failed';
+    progress: number | null;
+    error: string | null;
+  };
   unpair: { busy: boolean; progress: string | null };
   widget: { open: boolean; lastShot: string | null };
   log: LogLine[];

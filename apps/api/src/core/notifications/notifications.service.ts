@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { ALERT_TAB_CATEGORY, alertCategory, type AlertCounts, type AlertDto, type AlertTab } from '@lexisora/shared';
 import { PrismaService } from '../prisma/prisma.service';
-import { requireContext } from '../context/request-context';
+import { getContext, requireContext } from '../context/request-context';
 import { MailService } from '../mail/mail.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { env } from '../../config/env';
@@ -24,6 +24,17 @@ export type NotifyInput = {
 };
 
 /**
+ * The alert's "From": a person did it (HR announcing Employee of the Month, publishing a policy,
+ * changing a designation…) → that person's name, as the alert's own page shows it. Only the generic
+ * "HR" label is replaced; a scheduled job (reminders, digests) has no person behind it and keeps "HR".
+ * Explicit senders (a name, "Helpdesk", "Payroll", "Lexisora Tracker") are kept as given.
+ */
+export function alertFrom(from: string | undefined, actorName: string | undefined): string {
+  if (from === 'HR' && actorName?.trim()) return actorName.trim();
+  return from ?? 'System';
+}
+
+/**
  * In-app alerts (Alerts screen + header count), realtime push and optional email.
  * Every domain calls this instead of writing Notification rows directly.
  */
@@ -39,6 +50,7 @@ export class NotificationsService {
     const ids = [...new Set(n.userIds.filter(Boolean))];
     if (!ids.length) return;
     const tenantId = requireContext().tenantId;
+    const fromLabel = alertFrom(n.from, getContext()?.userName);
     const rows = await this.prisma.notification.createManyAndReturn({
       data: ids.map((userId) => ({
         tenantId,
@@ -47,7 +59,7 @@ export class NotificationsService {
         title: n.title,
         body: n.body,
         link: n.link,
-        fromLabel: n.from ?? 'System',
+        fromLabel,
       })),
       select: { id: true, userId: true, type: true, title: true, body: true, link: true, fromLabel: true, createdAt: true },
     });
@@ -61,7 +73,7 @@ export class NotificationsService {
       const users = await this.prisma.user.findMany({ where: { id: { in: ids } }, select: { email: true, name: true } });
       await Promise.all(
         users.map((u) =>
-          this.mail.send({ to: u.email, subject: n.title, text: `Hi ${u.name},\n\n${n.body ?? n.title}${link ? `\n\nOpen: ${link}` : ''}\n\n— Lexisora HRMS` }),
+          this.mail.send({ to: u.email, subject: n.title, text: `Hi ${u.name},\n\n${n.body ?? n.title}${link ? `\n\nOpen in Lexisora HRMS: ${link}` : ''}\n\n— Lexisora HRMS` }),
         ),
       );
     }

@@ -218,17 +218,40 @@ export function CreateProjectModal({ onClose }: { onClose: () => void }) {
   );
 }
 
+/** The Internal project (tasks outside any client project) comes in the projects lookup as "… · INT". */
+export const INTERNAL_PROJECT_LABEL = 'Internal · general tasks (no project)';
+export const isInternalProjectOption = (label: string) => /· INT$/.test(label);
+
+type NewTask = { title: string; projectId: string; departmentId: string; moduleName: string | null; assigneeEmployeeId: string | null; estimatedHours: number; dueDate: string | null };
+
+/** Create, then (optionally) move to In progress — the board move that starts the desktop tracker on it. */
+async function createAndStart(a: NewTask & { start: boolean }) {
+  const { start, ...body } = a;
+  const r = await workApi.createTask(body);
+  if (!start) return { ...r, started: false, startError: null as string | null };
+  try {
+    await workApi.moveTask(r.id, { toStatus: 'WIP' });
+    return { ...r, started: true, startError: null };
+  } catch (e) {
+    return { ...r, started: false, startError: (e as Error).message || 'could not start it' };
+  }
+}
+
 /**
- * FORMS.task — "Add task" on a team board: title, module, assignee (blank = Open), estimate, due date.
- * The board and project come from the board being viewed; the key (AT-112) comes from the API.
+ * FORMS.task — "Add task": title, module, assignee (blank = Open), estimate, due date.
+ * On a board the project and board come from the board being viewed; the key (AT-112) comes from the API.
+ * With `pickBoard` (the button everyone gets, even someone on no project yet) the popup picks the project
+ * and team board itself — the Internal project's own-department board by default — and the task is theirs.
  * Only board members can be assigned (the lead may pick anyone on the board; others only themselves).
+ * "Start working on it now" moves the new task to In progress, which starts the desktop tracker on it.
  */
 export function AddTaskModal({
-  projectId,
-  departmentId,
+  projectId: boardProjectId,
+  departmentId: boardDepartmentId,
   members,
   me,
   canAssignOthers,
+  pickBoard = false,
   onClose,
 }: {
   projectId: string;
@@ -236,18 +259,34 @@ export function AddTaskModal({
   members: { employeeId: string; name: string; isLead: boolean }[];
   me: string | null;
   canAssignOthers: boolean;
+  /** Choose the project + team board inside the popup (default: Internal, own department); assignee = me. */
+  pickBoard?: boolean;
   onClose: () => void;
 }) {
-  const projectQ = useQuery({ queryKey: workKeys.project(projectId), queryFn: () => workApi.project(projectId) });
+  const lk = useLookups(['projects']);
+  const projectOpts = pickBoard ? opts(lk.data, 'projects').map((p) => (isInternalProjectOption(p.label) ? { ...p, label: INTERNAL_PROJECT_LABEL } : p)) : [];
+  const [pickedProject, setPickedProject] = useState(boardProjectId);
+  const projectId = pickBoard ? pickedProject || projectOpts.find((p) => isInternalProjectOption(p.label))?.value || projectOpts[0]?.value || '' : boardProjectId;
+  const boardsQ = useQuery({ queryKey: workKeys.boards(projectId), queryFn: () => workApi.projectBoards(projectId), enabled: pickBoard && !!projectId });
+  const openBoards = (boardsQ.data ?? []).filter((b) => !b.locked);
+  const [pickedBoard, setPickedBoard] = useState(boardDepartmentId);
+  const departmentId = pickBoard ? (openBoards.some((b) => b.departmentId === pickedBoard) ? pickedBoard : (openBoards[0]?.departmentId ?? '')) : boardDepartmentId;
+
+  const projectQ = useQuery({ queryKey: workKeys.project(projectId), queryFn: () => workApi.project(projectId), enabled: !!projectId });
   const modules = (projectQ.data?.modules ?? []).filter((m) => !m.isArchived).map((m) => ({ value: m.name, label: m.name }));
-  const assignees = (canAssignOthers ? members : members.filter((m) => m.employeeId === me)).map((m) => ({ value: m.employeeId, label: m.name }));
+  const assignees = pickBoard
+    ? me ? [{ value: me, label: 'Me' }] : []
+    : (canAssignOthers ? members : members.filter((m) => m.employeeId === me)).map((m) => ({ value: m.employeeId, label: m.name }));
   // A member adding a task for themselves gets it pre-assigned, so it lands on their tracker straight away.
-  const selfOnly = !canAssignOthers && assignees.length === 1 ? assignees[0]!.value : '';
+  const selfOnly = (pickBoard || !canAssignOthers) && assignees.length === 1 ? assignees[0]!.value : '';
   const [v, setV] = useState<Record<string, string>>({ title: '', moduleName: '', assigneeEmployeeId: selfOnly, estimatedHours: '', dueDate: '' });
+  const [start, setStart] = useState(pickBoard);
   const [err, setErr] = useState<string | null>(null);
-  const add = useAction(workApi.createTask, {
-    success: (r) => (r.warning ? `Task added · ${r.key} · ${r.warning}` : `Task added · ${r.key}`),
-    invalidate: [['work', 'board', projectId], workKeys.projects],
+  const mine = !!me && v.assigneeEmployeeId === me;
+  const add = useAction(createAndStart, {
+    success: (r) =>
+      [`Task added · ${r.key}`, r.warning, r.started ? 'started · your desktop tracker is timing it' : r.startError ? `not started: ${r.startError}` : null].filter(Boolean).join(' · '),
+    invalidate: [['work'], workKeys.projects],
     onSuccess: () => onClose(),
   });
   const set = (k: string) => (x: string) => setV((s) => ({ ...s, [k]: x }));
@@ -256,6 +295,7 @@ export function AddTaskModal({
   const saving = useRef(false);
   function submit() {
     if (saving.current || add.isPending) return;
+    if (!projectId || !departmentId) return setErr(pickBoard && projectId && !boardsQ.isLoading ? 'You can’t add tasks on this project’s boards · pick another project' : 'Pick a project and team board');
     if (v.title.trim().length < 2) return setErr('Title is required');
     const raw = (v.estimatedHours ?? '').trim().replace(/h$/i, '');
     const est = Number(raw);
@@ -273,6 +313,7 @@ export function AddTaskModal({
         assigneeEmployeeId: v.assigneeEmployeeId || null,
         estimatedHours: est,
         dueDate: v.dueDate || null,
+        start: start && mine,
       },
       { onSettled: () => { saving.current = false; } },
     );
@@ -296,10 +337,36 @@ export function AddTaskModal({
     >
       <form className="form-grid" onSubmit={(e) => { e.preventDefault(); submit(); }}>
         {f('title', 'Title', 'text', { span: 2, required: true })}
+        {pickBoard && (
+          <>
+            <div className="field">
+              <label htmlFor="f-pick-project">Project</label>
+              <FieldInput
+                f={{ name: 'pick-project', label: 'Project', type: 'select', options: projectOpts, placeholder: lk.isLoading ? 'Loading…' : 'Pick a project' }}
+                value={projectId}
+                onChange={(x) => { setPickedProject(x); setPickedBoard(''); setV((s) => ({ ...s, moduleName: '' })); }}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="f-pick-board">Team board</label>
+              <FieldInput
+                f={{ name: 'pick-board', label: 'Team board', type: 'select', options: openBoards.map((b) => ({ value: b.departmentId, label: b.name })), placeholder: boardsQ.isLoading ? 'Loading…' : openBoards.length ? 'Pick a board' : 'No board you can add to' }}
+                value={departmentId}
+                onChange={setPickedBoard}
+              />
+            </div>
+          </>
+        )}
         {f('moduleName', 'Module', 'select', { options: modules, placeholder: 'No module' })}
         {f('assigneeEmployeeId', 'Assignee', 'select', { options: assignees, placeholder: 'Unassigned (Open)' })}
         {f('estimatedHours', 'Estimate (hours)', 'text', { placeholder: 'e.g. 8 or 1.5 (max 16)', required: true })}
         {f('dueDate', 'Due date', 'date', { min: istDateKey(new Date()) })}
+        {mine && (
+          <label className="span-2 row" style={{ gap: 8, alignItems: 'center', fontSize: 13.5 }}>
+            <input type="checkbox" checked={start} onChange={(e) => setStart(e.target.checked)} />
+            <span>Start working on it now <span className="faint">· moves it to In progress and your desktop tracker starts timing it</span></span>
+          </label>
+        )}
         <button type="submit" hidden />
       </form>
       {err && <div className="field-error" role="alert">{err}</div>}
