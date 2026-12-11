@@ -74,6 +74,8 @@ export function AppShell() {
   // The top bar (search, punch, alerts, profile) shows on every page; the Comms hub fills the height under it.
   const onPage = (p: string) => loc.pathname === p || loc.pathname.startsWith(`${p}/`);
   const fullHeight = onPage('/chat');
+  // Org chart: no top bar on desktop either, so the chart gets the whole screen.
+  const noTopbar = fullHeight || onPage('/org-chart');
 
   return (
     <AlertToastProvider>
@@ -115,7 +117,7 @@ export function AppShell() {
         {createPortal(<><LatePunchDialog /><IdleWatcher /><TrackerIdlePromptDialog /><ShiftDoneDialog /><TrackerHandoverDialog /></>, document.body)}
         <PresenceSync />
         {/* Comms hub: no top bar on desktop, so the chat gets the full height (phones keep it for the menu button). */}
-        <header className={`topbar${fullHeight ? ' topbar-off' : ''}`}>
+        <header className={`topbar${noTopbar ? ' topbar-off' : ''}`}>
           <button className="btn btn-secondary btn-icon mobile-nav-toggle" aria-label="Menu" onClick={() => setOpen((o) => !o)}>☰</button>
           <GlobalSearch />
           <div className="topbar-spacer" style={{ marginLeft: 'auto' }} />

@@ -303,17 +303,38 @@ export const openDoc = (id: string) => window.open(authUrl(`/documents/${id}/fil
 /** Documents table used on the profile (HR can verify). */
 export function DocumentsTable({ rows, loading, employeeId }: { rows: (ProfileDocumentRow | VaultRow)[] | undefined; loading?: boolean; employeeId: string }) {
   const cols: Column<ProfileDocumentRow | VaultRow>[] = [
-    { key: 'd', header: 'Document', render: (r) => <div><div>{r.title}</div>{r.rejectionReason && r.status === 'REJECTED' && <div className="pp-err">{r.rejectionReason}</div>}</div> },
-    { key: 'c', header: 'Category', render: (r) => r.categoryLabel },
+    {
+      key: 'd',
+      header: 'Document',
+      render: (r) => (
+        <span className="ep-cell">
+          <span className="ep-cell-ic" aria-hidden="true"><Icon name="fileText" size={15} /></span>
+          <span className="ep-cell-text">
+            <b>{r.title}</b>
+            <small>{r.categoryLabel}</small>
+            {r.rejectionReason && r.status === 'REJECTED' && <span className="pp-err">{r.rejectionReason}</span>}
+          </span>
+        </span>
+      ),
+    },
     { key: 'u', header: 'Uploaded', render: (r) => formatDate(r.uploadedAt) },
-    { key: 'x', header: 'Valid until', render: (r) => (r.expiresOn ? <span style={{ color: r.expiresOn < todayKey() ? 'var(--color-danger)' : undefined }}>{formatDate(r.expiresOn)}{r.expiresOn < todayKey() ? ' · expired' : ''}</span> : '—') },
+    {
+      key: 'x',
+      header: 'Valid until',
+      render: (r) =>
+        r.expiresOn ? (
+          r.expiresOn < todayKey() ? <span className="ep-expired"><Icon name="alert" size={12} />{formatDate(r.expiresOn)} · expired</span> : formatDate(r.expiresOn)
+        ) : (
+          <span className="faint">No expiry</span>
+        ),
+    },
     { key: 's', header: 'Status', render: (r) => <DocStatus status={r.status} label={r.statusLabel} /> },
     {
       key: 'a',
       header: '',
       render: (r) => (
         <span className="row" style={{ gap: 6, justifyContent: 'flex-end' }}>
-          <button className="btn btn-ghost btn-sm" onClick={() => openDoc(r.id)}>View</button>
+          <button className="btn btn-ghost btn-sm" onClick={() => openDoc(r.id)}><Icon name="eye" size={14} />View</button>
           {'canVerify' in r && r.canVerify && <VerifyButtons doc={r} invalidate={[['people', 'profile', employeeId, 'documents'], peopleKeys.queue, peopleKeys.onboardingList]} />}
         </span>
       ),

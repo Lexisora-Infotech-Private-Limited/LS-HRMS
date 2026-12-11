@@ -1,4 +1,4 @@
-import { useState, type CSSProperties } from 'react';
+import { useState, type CSSProperties, type ReactNode } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -6,6 +6,7 @@ import {
   EXIT_TYPE_LABELS,
   EXIT_TYPES,
   VAULT_UPLOAD_TYPES,
+  activeRegion,
   formatDate,
   formatHm,
   formatINR,
@@ -30,6 +31,8 @@ import { hueOf } from '@/components/premium';
 import { DevicesPanel } from '@/modules/tracker/DevicesPanel';
 import { CareerTab } from './CareerTab';
 import { ScreenshotGrid, ScreenshotIntervalEditor } from '@/modules/tracker/widgets';
+import { lpApi, lpKeys } from '@/modules/leavepay/api';
+import '@/modules/leavepay/gratuity.css';
 import { peopleApi, peopleKeys } from '../api';
 import { DocumentsTable, EmployeeFormModal, SelfEditModal, WORK_MODE_SHORT, statusTone, todayKey } from '../components';
 import { RcSeg, type RcTone } from '../recruit-ui';
@@ -164,7 +167,12 @@ export default function ProfilePage({ self }: { self?: boolean }) {
         {tab === 'career' && <CareerTab p={p} />}
         {tab === 'documents' && <DocumentsTab p={p} />}
         {tab === 'assets' && <AssetsTab id={p.id} />}
-        {tab === 'pay' && <PayTab id={p.id} />}
+        {tab === 'pay' && (
+          <div className="stack" style={{ gap: 14 }}>
+            <PayTab id={p.id} />
+            <GratuityCard id={p.id} />
+          </div>
+        )}
         {tab === 'attendance' && <AttendanceTab id={p.id} />}
         {tab === 'screenshots' && <ScreenshotsTab id={p.id} isSelf={p.isSelf} />}
         {tab === 'devices' && <DevicesPanel employeeId={p.id} />}
@@ -394,12 +402,23 @@ function DocumentsTab({ p }: { p: ProfileDto }) {
   if (q.error) return <ErrorBlock error={q.error} />;
   const hr = can('employees.manage') && !p.isSelf;
   return (
-    <div className="stack" style={{ gap: 12 }}>
-      <div className="row-between">
-        <span className="faint" style={{ fontSize: 12.5 }}>Visible only to {p.isSelf ? 'you' : p.fullName.split(' ')[0]} and HR.</span>
-        {p.isSelf ? <button className="btn btn-secondary btn-sm" onClick={() => nav('/vault')}>Open my vault</button> : hr && <button className="btn btn-secondary btn-sm" onClick={() => setUploading(true)}>Upload document</button>}
+    <Section
+      tone="violet"
+      icon="fileText"
+      title="Documents"
+      count={q.data?.length}
+      lead={<><Icon name="lock" size={13} />Visible only to {p.isSelf ? 'you' : p.fullName.split(' ')[0]} and HR.</>}
+      tools={
+        p.isSelf ? (
+          <button className="btn btn-secondary btn-sm" onClick={() => nav('/vault')}><Icon name="folder" size={14} />Open my vault</button>
+        ) : (
+          hr && <button className="btn btn-primary btn-sm" onClick={() => setUploading(true)}><Icon name="plus" size={14} />Upload document</button>
+        )
+      }
+    >
+      <div className="ptable">
+        <DocumentsTable rows={q.data} loading={q.isLoading} employeeId={p.id} />
       </div>
-      <DocumentsTable rows={q.data} loading={q.isLoading} employeeId={p.id} />
       {uploading && (
         <FormModal
           title={`Upload document for ${p.fullName}`}
@@ -415,52 +434,139 @@ function DocumentsTab({ p }: { p: ProfileDto }) {
           onSubmit={(v) => up.mutateAsync(v)}
         />
       )}
-    </div>
+    </Section>
+  );
+}
+
+/** One profile tab's frame: the Overview card look (icon, title, count), tools on the right, a one-line lead. */
+function Section({ tone, icon, title, count, tools, lead, children }: { tone: RcTone; icon: IconName; title: string; count?: number; tools?: ReactNode; lead?: ReactNode; children: ReactNode }) {
+  return (
+    <section className={`ep-card t-${tone} ep-sec`}>
+      <header className="ep-card-head">
+        <span className="ep-card-ic" aria-hidden="true"><Icon name={icon} size={17} /></span>
+        <h3>{title}</h3>
+        {count != null && count > 0 && <span className="ep-card-n tnum">{count}</span>}
+        {tools && <div className="ep-sec-tools">{tools}</div>}
+      </header>
+      {lead && <p className="ep-sec-lead">{lead}</p>}
+      <div className="ep-sec-body">{children}</div>
+    </section>
   );
 }
 
 function AssetsTab({ id }: { id: string }) {
   const q = useQuery({ queryKey: ['people', 'profile', id, 'assets'], queryFn: () => peopleApi.profileAssets(id) });
   const cols: Column<ProfileAssetRow>[] = [
-    { key: 'i', header: 'Item', render: (r) => r.item },
-    { key: 's', header: 'Serial', render: (r) => r.serial },
+    {
+      key: 'i',
+      header: 'Item',
+      render: (r) => (
+        <span className="ep-cell">
+          <span className="ep-cell-ic" aria-hidden="true"><Icon name="laptop" size={15} /></span>
+          <b>{r.item}</b>
+        </span>
+      ),
+    },
+    { key: 's', header: 'Serial', render: (r) => (r.serial ? <code className="ep-code">{r.serial}</code> : '—') },
     { key: 'a', header: 'Assigned', render: (r) => r.assigned },
     { key: 't', header: 'Status', render: (r) => <Tag tone={statusTone(r.status)}>{r.statusLabel}</Tag> },
   ];
   if (q.error) return <ErrorBlock error={q.error} />;
-  return <DataTable columns={cols} rows={q.data?.rows} loading={q.isLoading} rowKey={(r) => r.id} empty="No assets assigned." />;
+  return (
+    <Section tone="teal" icon="laptop" title="Assets" count={q.data?.rows.length} lead="Company equipment issued to this person. Return it on the last working day.">
+      <div className="ptable">
+        <DataTable columns={cols} rows={q.data?.rows} loading={q.isLoading} rowKey={(r) => r.id} empty="No assets assigned." />
+      </div>
+    </Section>
+  );
 }
 
 function PayTab({ id }: { id: string }) {
   const q = useQuery({ queryKey: ['people', 'profile', id, 'pay'], queryFn: () => peopleApi.profilePay(id) });
   const cols: Column<ProfilePayRow>[] = [
-    { key: 'c', header: 'Component', render: (r) => (r.isTotal ? <b>{r.component}</b> : r.component) },
-    { key: 'm', header: 'Monthly', num: true, render: (r) => (r.isTotal ? <b>{formatINR(r.monthlyPaise)}</b> : formatINR(r.monthlyPaise)) },
-    { key: 'a', header: 'Annual', num: true, render: (r) => (r.isTotal ? <b>{formatINR(r.annualPaise)}</b> : formatINR(r.annualPaise)) },
+    { key: 'c', header: 'Component', render: (r) => (r.isTotal ? <b className="ep-total">{r.component}</b> : r.component) },
+    { key: 'm', header: 'Monthly', num: true, render: (r) => (r.isTotal ? <b className="ep-total">{formatINR(r.monthlyPaise)}</b> : formatINR(r.monthlyPaise)) },
+    { key: 'a', header: 'Annual', num: true, render: (r) => (r.isTotal ? <b className="ep-total">{formatINR(r.annualPaise)}</b> : formatINR(r.annualPaise)) },
   ];
   if (q.error) return <ErrorBlock error={q.error} />;
   return (
-    <div className="stack" style={{ gap: 10 }}>
-      {q.data?.effectiveFrom && <span className="faint" style={{ fontSize: 12.5 }}>Salary structure effective {formatDate(q.data.effectiveFrom)}. Visible only to the employee and Payroll/HR.</span>}
-      <DataTable columns={cols} rows={q.data?.rows} loading={q.isLoading} rowKey={(r) => r.component} empty="No salary structure has been set up yet." />
-    </div>
+    <Section
+      tone="amber"
+      icon="wallet"
+      title="Offer & pay"
+      tools={q.data?.effectiveFrom ? <span className="ep-sec-chip"><Icon name="calendar" size={12} />Effective {formatDate(q.data.effectiveFrom)}</span> : undefined}
+      lead={<><Icon name="lock" size={13} />Visible only to the employee and Payroll/HR.</>}
+    >
+      <div className="ptable ep-pay">
+        <DataTable columns={cols} rows={q.data?.rows} loading={q.isLoading} rowKey={(r) => r.component} empty="No salary structure has been set up yet." />
+      </div>
+    </Section>
+  );
+}
+
+/** India: gratuity accrued so far (or due at exit), under the Pay tab. Hidden where it doesn't apply. */
+function GratuityCard({ id }: { id: string }) {
+  const india = activeRegion() === 'IN';
+  const q = useQuery({ queryKey: lpKeys.gratuityOf(id), queryFn: () => lpApi.gratuityOf(id), enabled: india });
+  const v = q.data;
+  if (!india || q.error || !v) return null;
+  if (!v.applicable || !v.result) {
+    return (
+      <Section tone="slate" icon="gift" title="Gratuity" lead={<><Icon name="alert" size={13} />{v.notApplicableReason}</>}>
+        {null}
+      </Section>
+    );
+  }
+  const r = v.result;
+  const tone: RcTone = r.eligible ? 'green' : 'violet';
+  const status = r.eligible ? (v.atExit ? 'Payable at exit' : 'Eligible') : `Eligible from ${formatDate(r.eligibleOn)}`;
+  return (
+    <Section
+      tone={tone}
+      icon="gift"
+      title="Gratuity"
+      tools={<span className="ep-sec-chip"><Icon name={r.eligible ? 'checkCircle' : 'hourglass'} size={12} />{status}</span>}
+      lead={<><Icon name="book" size={13} />Basic + DA × 15 / {r.divisor} × years of service{v.atExit ? `, on the last working day (${formatDate(v.asOf)})` : ', as of today'}.</>}
+    >
+      <div className="gr-profile">
+        <div className="gr-big">
+          <span className="lbl">{v.atExit ? 'Gratuity at exit' : r.eligible ? 'Accrued so far' : 'Provision so far'}</span>
+          <span className="val">{formatINR(r.amountPaise)}</span>
+          <span className="note">{r.note}</span>
+        </div>
+        <dl className="gr-facts">
+          <div><dt>Joined</dt><dd>{formatDate(v.joiningDate)}</dd></div>
+          <div><dt>Service</dt><dd>{r.service.years}y {r.service.months}m {r.service.days}d</dd></div>
+          <div><dt>Years counted</dt><dd>{r.countedYears}</dd></div>
+          <div><dt>Basic + DA / month</dt><dd>{formatINR(v.basicDaMonthlyPaise)}</dd></div>
+        </dl>
+      </div>
+    </Section>
   );
 }
 
 function ScreenshotsTab({ id, isSelf }: { id: string; isSelf: boolean }) {
-  const [week, setWeek] = useState(mondayOf(todayKey()));
+  const thisWeek = mondayOf(todayKey());
+  const [week, setWeek] = useState(thisWeek);
+  const label = new Date(`${week}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
   return (
-    <div className="stack" style={{ gap: 10 }}>
+    <div className="stack" style={{ gap: 14 }}>
       {!isSelf && <ScreenshotIntervalEditor employeeId={id} />}
-      <div className="row-between">
-        <span className="faint" style={{ fontSize: 12.5 }}>Week of {week}</span>
-        <div className="row" style={{ gap: 8 }}>
-          <button className="btn btn-secondary btn-sm" onClick={() => setWeek((w) => shiftWeek(w, -1))}>‹ Previous week</button>
-          <button className="btn btn-secondary btn-sm" onClick={() => setWeek(mondayOf(todayKey()))}>This week</button>
-          <button className="btn btn-secondary btn-sm" onClick={() => setWeek((w) => shiftWeek(w, 1))}>Next week ›</button>
-        </div>
-      </div>
-      <ScreenshotGrid employeeId={id} week={week} />
+      <Section
+        tone="blue"
+        icon="camera"
+        title="Screenshots"
+        tools={
+          <div className="ep-pager">
+            <button className="ep-pg" onClick={() => setWeek((w) => shiftWeek(w, -1))}><Icon name="arrowLeft" size={13} />Previous</button>
+            <span className="ep-sec-chip"><Icon name="calendar" size={12} />Week of {label}</span>
+            {week !== thisWeek && <button className="ep-pg accent" onClick={() => setWeek(thisWeek)}>This week</button>}
+            <button className="ep-pg" disabled={week >= thisWeek} onClick={() => setWeek((w) => shiftWeek(w, 1))}>Next<Icon name="arrowRight" size={13} /></button>
+          </div>
+        }
+      >
+        <ScreenshotGrid employeeId={id} week={week} />
+      </Section>
     </div>
   );
 }
@@ -468,14 +574,20 @@ function ScreenshotsTab({ id, isSelf }: { id: string; isSelf: boolean }) {
 function AttendanceTab({ id }: { id: string }) {
   const q = useQuery({ queryKey: ['people', 'profile', id, 'attendance'], queryFn: () => peopleApi.profileAttendance(id) });
   const cols: Column<ProfileAttendanceRow>[] = [
-    { key: 'm', header: 'Month', render: (r) => r.month },
-    { key: 'p', header: 'Present', num: true, render: (r) => r.present },
-    { key: 'l', header: 'Leave', num: true, render: (r) => r.leave },
+    { key: 'm', header: 'Month', render: (r) => <b>{r.month}</b> },
+    { key: 'p', header: 'Present', num: true, render: (r) => <span className="ep-num ok">{r.present}</span> },
+    { key: 'l', header: 'Leave', num: true, render: (r) => <span className="ep-num">{r.leave}</span> },
     { key: 'i', header: 'Idle', num: true, render: (r) => formatHm(r.idleMinutes * 60) },
-    { key: 't', header: 'Late', num: true, render: (r) => r.late },
+    { key: 't', header: 'Late', num: true, render: (r) => <span className={`ep-num${r.late > 0 ? ' warn' : ''}`}>{r.late}</span> },
   ];
   if (q.error) return <ErrorBlock error={q.error} />;
-  return <DataTable columns={cols} rows={q.data?.rows} loading={q.isLoading} rowKey={(r) => r.month} empty="No attendance recorded yet." />;
+  return (
+    <Section tone="teal" icon="calendarCheck" title="Attendance" count={q.data?.rows.length} lead="Month-by-month totals. Open Attendance for the day-by-day record.">
+      <div className="ptable">
+        <DataTable columns={cols} rows={q.data?.rows} loading={q.isLoading} rowKey={(r) => r.month} empty="No attendance recorded yet." />
+      </div>
+    </Section>
+  );
 }
 
 /** Soft delete with a reason. The record is hidden everywhere and the login is disabled; HR can restore it. */

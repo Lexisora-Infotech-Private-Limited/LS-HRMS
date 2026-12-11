@@ -175,6 +175,23 @@
 .hrd-access-note { display: flex; align-items: flex-start; gap: 9px; padding: 11px 14px; border-radius: 14px; font-size: 12.5px; line-height: 1.55; color: var(--color-neutral-700); background: #fff; border: 1px solid #dde7f7; }
 .hrd-access-note .icon { color: #d97706; flex: none; margin-top: 2px; }
 
+/* Company details for the ID card QR page (same frame as the access panel). */
+.hrd-company .hrd-access-h .btn { display: inline-flex; align-items: center; gap: 6px; }
+.hrd-company .hrd-access-note .icon { color: var(--color-accent-600); }
+.hrd-co-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; margin: 0; }
+.hrd-co-field {
+  display: grid; grid-template-columns: 32px minmax(0, 1fr); grid-template-areas: 'ic dt' 'ic dd'; column-gap: 10px; align-items: center;
+  padding: 10px 12px; border-radius: 12px; background: #fff; border: 1px solid #dde7f7;
+}
+.hrd-co-ic { grid-area: ic; width: 32px; height: 32px; border-radius: 10px; display: grid; place-items: center; color: var(--color-accent-700); background: var(--color-accent-100); }
+.hrd-co-field dt { grid-area: dt; font-size: 11.5px; font-weight: 600; letter-spacing: .02em; color: var(--color-neutral-500); }
+.hrd-co-field dd { grid-area: dd; margin: 1px 0 0; font-size: 13.5px; font-weight: 500; overflow-wrap: anywhere; }
+.hrd-co-field.empty dd, .hrd-co-field.fallback dd { font-weight: 400; font-style: italic; color: var(--color-neutral-500); }
+.hrd-co-field.empty .hrd-co-ic { opacity: .55; }
+.hrd-co-swatches { display: flex; align-items: center; gap: 6px; }
+.hrd-co-swatches > span { width: 22px; height: 22px; border-radius: 7px; border: 2px solid #fff; box-shadow: 0 0 0 1px #dde7f7; }
+.hrd-co-swatches code { font-size: 11.5px; color: var(--color-neutral-600); }
+
 /* ── Responsive ─────────────────────────────────────────────────────────── */
 @media (max-width: 1280px) {
   .pp-idc.hrd-designer { grid-template-columns: 210px minmax(0, 1fr) 260px; }

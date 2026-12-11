@@ -6,6 +6,9 @@ import type {
   CompOffRules,
   CreditBatchRow,
   CreditRuleRow,
+  GratuityReport,
+  GratuitySettings,
+  GratuityView,
   HolidayInput,
   HolidayRow,
   LeaveApplyInput,
@@ -73,6 +76,8 @@ export const lpKeys = {
   salaries: ['leavepay', 'salaries'] as const,
   salary: (id: string) => ['leavepay', 'salary', id] as const,
   templates: ['leavepay', 'salary-templates'] as const,
+  gratuity: ['leavepay', 'gratuity'] as const,
+  gratuityOf: (id: string) => ['leavepay', 'gratuity', 'employee', id] as const,
   payslipTemplate: ['leavepay', 'payslip-templates'] as const,
   payslips: ['leavepay', 'payslips'] as const,
   payslip: (id: string) => ['leavepay', 'payslip', id] as const,
@@ -93,10 +98,10 @@ export const HOLIDAY_DEPENDENTS = [LEAVE_ALL, ['time'], ['workplace']];
 export type AdminRequests = Paginated<LeaveRequestRow> & { counts: Record<string, number> };
 
 export const lpApi = {
-  // leave — self
+  // leave â€” self
   balances: () => get<LeaveBalanceView[]>('/leave/me/balances'),
   myApprover: () => get<{ approver: { id: string; name: string; source: string } | null; autoApprove: boolean }>('/leave/me/approver'),
-  // Leave settings (HR): two-level approval, escalation, comp-off thresholds…
+  // Leave settings (HR): two-level approval, escalation, comp-off thresholdsâ€¦
   settings: () => get<LeaveSettings>('/leave/settings'),
   saveSettings: (body: LeaveSettings) => put<LeaveSettings>('/leave/settings', body),
   myRequests: (q: { page?: number; pageSize?: number; year?: number; status?: string } = {}) => get<Paginated<LeaveRequestRow>>('/leave/me/requests', { pageSize: 50, ...q }),
@@ -106,17 +111,17 @@ export const lpApi = {
   detail: (id: string) => get<LeaveRequestDetail>(`/leave/requests/${id}`),
   withdraw: (id: string) => post<LeaveRequestRow>(`/leave/requests/${id}/withdraw`),
   cancel: (id: string, reason?: string) => post<LeaveRequestRow>(`/leave/requests/${id}/cancel`, { reason }),
-  // leave — approvals
+  // leave â€” approvals
   team: (tab: 'PENDING' | 'HISTORY') => get<TeamRequestRow[]>('/leave/team/requests', { tab }),
   approve: (id: string, comment?: string) => post<LeaveRequestRow>(`/leave/requests/${id}/approve`, { comment }),
   reject: (id: string, comment: string) => post<LeaveRequestRow>(`/leave/requests/${id}/reject`, { comment }),
   decideCancellation: (id: string, approve: boolean, comment?: string) => post<LeaveRequestRow>(`/leave/requests/${id}/cancellation/${approve ? 'approve' : 'reject'}`, approve ? undefined : { comment }),
   approveCompOff: (id: string) => post(`/leave/comp-off/requests/${id}/approve`, {}),
   rejectCompOff: (id: string, comment: string) => post(`/leave/comp-off/requests/${id}/reject`, { comment }),
-  // comp-off — self
+  // comp-off â€” self
   myCompOffs: () => get<CompOffRow[]>('/leave/me/comp-offs'),
   compOffRules: () => get<CompOffRules>('/leave/comp-off/rules'),
-  // leave — setup
+  // leave â€” setup
   types: () => get<LeaveTypeRow[]>('/leave/types'),
   createType: (body: Partial<LeaveTypeInput>) => post<LeaveTypeRow>('/leave/types', body),
   updateType: (id: string, body: Partial<LeaveTypeInput> & { active?: boolean }) => patch<LeaveTypeRow>(`/leave/types/${id}`, body),
@@ -127,7 +132,7 @@ export const lpApi = {
   credits: () => get<ManualCreditRow[]>('/leave/credits'),
   credit: (body: ManualCreditInput) => post<{ employees?: number }>('/leave/credits', body),
   adminRequests: (q: Record<string, unknown>) => get<AdminRequests>('/leave/admin/requests', q),
-  // holidays — the time-domain calendar (reads open to all; writes need holidays.manage)
+  // holidays â€” the time-domain calendar (reads open to all; writes need holidays.manage)
   holidays: (year: number) => get<HolidayRow[]>('/holidays', { year }),
   createHoliday: (body: HolidayInput) => post<{ ok: boolean; count: number }>('/holidays', body),
   updateHoliday: (id: string, body: Partial<HolidayInput>) => patch<{ ok: boolean }>(`/holidays/${id}`, body),
@@ -163,6 +168,10 @@ export const lpApi = {
   assignPayslipTemplate: (body: PayslipAssignInput) => put<PayslipTemplatesView>('/payslip-templates/assign', body),
   previewPayslipPdf: (body: PayslipCanvas) => postBlob('/payslip-templates/preview', body),
   templates: () => get<SalaryTemplateRow[]>('/salary-templates'),
+  // India gratuity
+  gratuityReport: () => get<GratuityReport>('/gratuity/report'),
+  gratuityOf: (id: string) => get<GratuityView>(`/gratuity/employee/${id}`),
+  saveGratuitySettings: (body: GratuitySettings) => put<GratuitySettings>('/gratuity/settings', body),
   createTemplate: (body: SalaryTemplateInput) => post<SalaryTemplateRow>('/salary-templates', body),
   updateTemplate: (id: string, body: SalaryTemplateInput) => patch<SalaryTemplateRow>(`/salary-templates/${id}`, body),
   deleteTemplate: (id: string) => del<{ ok: true; deactivated: boolean }>(`/salary-templates/${id}`),
@@ -184,7 +193,7 @@ export function currentPeriod(): string {
 /** Comp-off thresholds for the signed-in employee (timesheet hints). Quietly empty without leave access. */
 export const useCompOffRules = () => useQuery({ queryKey: lpKeys.compOffRules, queryFn: lpApi.compOffRules, staleTime: 300_000, retry: false });
 
-/** Same rule as the API (leave-calc compOffUnitsFor): 1 from the full-day threshold, ½ from the half-day one. */
+/** Same rule as the API (leave-calc compOffUnitsFor): 1 from the full-day threshold, Â½ from the half-day one. */
 export function compOffUnits(minutes: number, rules: Pick<CompOffRules, 'fullDayMinutes' | 'halfDayMinutes'>): number {
   if (minutes >= rules.fullDayMinutes) return 1;
   if (minutes >= rules.halfDayMinutes) return 0.5;

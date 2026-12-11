@@ -9,6 +9,7 @@ import { EmployeesController, MastersController, ProfileController } from './emp
 import { EmployeesService } from './employees/employees.service';
 import { EmployeeEraseService } from './employees/erase.service';
 import { ProfileService } from './employees/profile.service';
+import { OrgChartController, OrgChartService } from './employees/org-chart.service';
 import { IdCardsController, VcardController } from './idcards/idcards.controller';
 import { IdCardsService } from './idcards/idcards.service';
 import { KitsService } from './kits/kits.service';
@@ -38,6 +39,7 @@ import { VcardService } from './vcard/vcard.service';
   controllers: [
     EmployeesController,
     ProfileController,
+    OrgChartController,
     MastersController,
     OnboardingController,
     DocumentsController,
@@ -57,6 +59,7 @@ import { VcardService } from './vcard/vcard.service';
     EmployeeEraseService,
     EmployeesService,
     ProfileService,
+    OrgChartService,
     MastersService,
     VaultService,
     EsignService,

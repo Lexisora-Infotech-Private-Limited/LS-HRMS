@@ -1,13 +1,14 @@
 import type { ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { HttpError } from '@/lib/api';
-import { Card } from '@/components/ui';
+import { Icon, type IconName } from '@/components/icons';
 import { trackerApi, trackerDownloadPath, trackerKeys, trackerZipPath, type TrackerPlatform } from './api';
+import './tracker.css';
 
-const PLATFORM_LABEL: Record<TrackerPlatform, { kicker: string; os: string; button: string }> = {
-  win: { kicker: 'Windows app', os: 'Windows 10 / 11', button: 'Download for Windows' },
-  linux: { kicker: 'Linux app', os: 'Ubuntu / most distros', button: 'Download for Linux' },
-  mac: { kicker: 'macOS app', os: 'macOS 12+', button: 'Download for Mac' },
+const PLATFORM_LABEL: Record<TrackerPlatform, { name: string; os: string; button: string; icon: IconName }> = {
+  win: { name: 'Windows', os: 'Windows 10 / 11', button: 'Download for Windows', icon: 'monitor' },
+  linux: { name: 'Linux', os: 'Ubuntu / most distros', button: 'Download for Linux', icon: 'monitor' },
+  mac: { name: 'macOS', os: 'macOS 12+', button: 'Download for Mac', icon: 'laptop' },
 };
 
 const PLATFORM_STEPS: Record<TrackerPlatform, ReactNode> = {
@@ -63,9 +64,9 @@ const PLATFORM_STEPS: Record<TrackerPlatform, ReactNode> = {
 };
 
 /**
- * Profile → Devices: "Get the desktop tracker" — one card per platform, each downloading the
- * installer published for it (deploy\publish-tracker.ps1 -Platform win|linux|mac). Installers are
- * not code-signed yet, so the browser and OS ask once after download (steps below cover each OS).
+ * Profile → Devices: one download tile per platform, each fetching the installer published for it
+ * (deploy\publish-tracker.ps1 -Platform win|linux|mac). Installers are not code-signed yet, so the
+ * browser and OS ask once after download (the folded steps cover each OS). Laid out by `.dv-platforms`.
  */
 export function TrackerDownloadCard({ platform }: { platform: TrackerPlatform }) {
   const q = useQuery({ queryKey: trackerKeys.release(platform), queryFn: () => trackerApi.latestRelease(platform), retry: false, staleTime: 5 * 60_000 });
@@ -74,46 +75,46 @@ export function TrackerDownloadCard({ platform }: { platform: TrackerPlatform })
   const label = PLATFORM_LABEL[platform];
 
   return (
-    <Card kicker={label.kicker} title="Get the desktop tracker" style={{ gap: 12 }}>
-      <div className="row-between">
-        <p className="faint" style={{ margin: 0, fontSize: 13, maxWidth: 620 }}>
-          {r
-            ? `Lexisora Tracker v${r.version} for ${label.os} · ${(r.sizeBytes / 1024 / 1024).toFixed(0)} MB`
-            : notPublished
-              ? 'The installer has not been published on this server yet. A platform admin publishes it with deploy.bat → [8] (builds it and uploads it here).'
-              : q.isLoading
-                ? 'Checking for the latest installer…'
-                : "Couldn't check for the installer right now."}
-        </p>
-        {r ? (
-          <a
-            className="btn btn-primary"
-            href={r.zipFileName ? trackerZipPath(platform) : trackerDownloadPath(platform)}
-            download={r.zipFileName ?? r.fileName}
-          >
-            {label.button}
-          </a>
-        ) : (
-          <button className="btn btn-primary" disabled title="Not published on this server yet">
-            {label.button}
-          </button>
-        )}
+    <article className={`dv-plat${r ? ' is-ready' : ''}`}>
+      <div className="dv-plat-head">
+        <span className="dv-plat-ic" aria-hidden="true"><Icon name={label.icon} size={20} /></span>
+        <div className="dv-plat-name">
+          <b>{label.name}</b>
+          <small>{label.os}</small>
+        </div>
+        {r && <span className="dv-plat-ver tnum">v{r.version}</span>}
       </div>
 
-      {r && (
-        <>
-          <p style={{ margin: 0, fontSize: 13, fontWeight: 600 }}>After you download</p>
-          <ol className="faint" style={{ margin: 0, paddingLeft: 18, fontSize: 13, lineHeight: 1.7 }}>
-            {PLATFORM_STEPS[platform]}
-          </ol>
-          {platform === 'win' && (
-            <p className="faint" style={{ margin: 0, fontSize: 12 }}>
-              Blocked by Smart App Control? Ask your IT admin to turn it off on that PC.
-            </p>
-          )}
-        </>
+      <p className="dv-plat-meta">
+        {r
+          ? `Lexisora Tracker · ${(r.sizeBytes / 1024 / 1024).toFixed(0)} MB`
+          : notPublished
+            ? 'The installer has not been published on this server yet. A platform admin publishes it with deploy.bat → [8] (builds it and uploads it here).'
+            : q.isLoading
+              ? 'Checking for the latest installer…'
+              : "Couldn't check for the installer right now."}
+      </p>
+
+      {r ? (
+        <a className="btn btn-primary dv-plat-btn" href={r.zipFileName ? trackerZipPath(platform) : trackerDownloadPath(platform)} download={r.zipFileName ?? r.fileName}>
+          <Icon name="download" size={15} />
+          {label.button}
+        </a>
+      ) : (
+        <button className="btn btn-secondary dv-plat-btn" disabled title="Not published on this server yet">
+          <Icon name="download" size={15} />
+          {label.button}
+        </button>
       )}
-      {r?.notes && <div className="note">{r.notes}</div>}
-    </Card>
+
+      {r && (
+        <details className="dv-plat-steps">
+          <summary>After you download</summary>
+          <ol>{PLATFORM_STEPS[platform]}</ol>
+          {platform === 'win' && <p>Blocked by Smart App Control? Ask your IT admin to turn it off on that PC.</p>}
+        </details>
+      )}
+      {r?.notes && <div className="dv-plat-note">{r.notes}</div>}
+    </article>
   );
 }

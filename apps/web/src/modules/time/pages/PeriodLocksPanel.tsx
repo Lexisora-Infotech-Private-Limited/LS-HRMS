@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import type { PeriodLockReadiness, PeriodLockRow } from '@lexisora/shared';
 import { DataTable } from '@/components/table';
-import { ErrorBlock, Loading, Modal, Tag } from '@/components/ui';
+import { ErrorBlock, Loading, Modal } from '@/components/ui';
+import { Icon, IconTile, type IconName } from '@/components/icons';
 import { post } from '@/lib/api';
 import { useAction } from '@/lib/query';
 import { dayKeyLabel, istToday, monthLabel, shiftMonth, stamp, tk, useLockReadiness, useLocks } from '../api';
@@ -21,47 +22,82 @@ export function PeriodLocksPanel() {
   const [unlocking, setUnlocking] = useState<PeriodLockRow | null>(null);
   const months = [0, 1, 2, 3, 4, 5].map((i) => shiftMonth(current, -i));
 
+  const lock = ready.data?.lock;
   return (
     <div className="time-panel">
-      <div className="row-between">
-        <div className="row" style={{ gap: 8 }}>
-          <label htmlFor="lock-month" style={{ fontSize: 13 }}>Month</label>
-          <select id="lock-month" className="input" value={month} onChange={(e) => setMonth(e.target.value)} style={{ width: 180 }}>
-            {months.map((m) => <option key={m} value={m}>{monthLabel(m)}{m === current ? ' (running)' : ''}</option>)}
-          </select>
+      <section className="pcard pl-card">
+        <div className="pcard-h att-days-h">
+          <IconTile name="lock" size={32} />
+          <h3>Before you lock</h3>
+          {ready.data &&
+            (lock?.active ? (
+              <span className="att-chip accent"><Icon name="lock" size={12} />Locked up to {dayKeyLabel(lock.lockedUpTo)}</span>
+            ) : (
+              <span className="att-chip"><Icon name="calendar" size={12} />Open</span>
+            ))}
+          <div className="att-pager">
+            <label className="att-date-pick">
+              <Icon name="calendar" size={13} />
+              <select aria-label="Month" value={month} onChange={(e) => setMonth(e.target.value)}>
+                {months.map((m) => <option key={m} value={m}>{monthLabel(m)}{m === current ? ' (running)' : ''}</option>)}
+              </select>
+            </label>
+            <button className="att-pg accent" onClick={() => setLocking(true)}>
+              <Icon name="lock" size={13} />
+              Lock {monthLabel(month).split(' ')[0]}
+            </button>
+          </div>
         </div>
-        <button className="btn btn-primary" onClick={() => setLocking(true)}>Lock {monthLabel(month).split(' ')[0]}</button>
-      </div>
+        {ready.isLoading && <Loading />}
+        {ready.isError && <ErrorBlock error={ready.error} retry={() => void ready.refetch()} />}
+        {ready.data && <Readiness r={ready.data} />}
+      </section>
 
-      {ready.isLoading && <Loading />}
-      {ready.isError && <ErrorBlock error={ready.error} retry={() => void ready.refetch()} />}
-      {ready.data && <Readiness r={ready.data} />}
-
-      <div>
-        <div className="time-label" style={{ marginBottom: 6 }}>Lock history</div>
+      <section className="pcard pl-card">
+        <div className="pcard-h">
+          <IconTile name="history" size={32} />
+          <h3>Lock history</h3>
+          {!!locks.data?.length && <span className="att-chip">{locks.data.length} {locks.data.length === 1 ? 'month' : 'months'}</span>}
+        </div>
         {locks.isError ? (
           <ErrorBlock error={locks.error} />
         ) : (
-          <DataTable
-            loading={locks.isLoading}
-            rows={locks.data}
-            rowKey={(r) => r.month}
-            empty="No periods locked yet. Payroll locks a month automatically when it runs."
-            columns={[
-              { key: 'm', header: 'Month', render: (r) => monthLabel(r.month) },
-              { key: 'u', header: 'Locked up to', render: (r) => dayKeyLabel(r.lockedUpTo) },
-              { key: 'b', header: 'Locked by', render: (r) => r.lockedBy ?? 'System' },
-              { key: 'a', header: 'Locked at', render: (r) => stamp(r.lockedAt) },
-              {
-                key: 's',
-                header: 'Status',
-                render: (r) => (r.active ? <Tag tone="accent">Locked</Tag> : <Tag title={r.unlockReason ?? undefined}>Unlocked {stamp(r.unlockedAt)}</Tag>),
-              },
-              { key: 'x', header: '', render: (r) => (r.active ? <button className="btn btn-ghost btn-sm" onClick={() => setUnlocking(r)}>Unlock</button> : <span className="faint" style={{ fontSize: 12 }}>{r.unlockReason}</span>) },
-            ]}
-          />
+          <div className="ptable">
+            <DataTable
+              loading={locks.isLoading}
+              rows={locks.data}
+              rowKey={(r) => r.month}
+              empty="No periods locked yet. Payroll locks a month automatically when it runs."
+              columns={[
+                { key: 'm', header: 'Month', render: (r) => <b>{monthLabel(r.month)}</b> },
+                { key: 'u', header: 'Locked up to', render: (r) => dayKeyLabel(r.lockedUpTo) },
+                { key: 'b', header: 'Locked by', render: (r) => r.lockedBy ?? <span className="att-src">System</span> },
+                { key: 'a', header: 'Locked at', render: (r) => stamp(r.lockedAt) },
+                {
+                  key: 's',
+                  header: 'Status',
+                  render: (r) =>
+                    r.active ? (
+                      <span className="att-chip accent"><Icon name="lock" size={12} />Locked</span>
+                    ) : (
+                      <span className="att-chip" title={r.unlockReason ?? undefined}><Icon name="refresh" size={12} />Unlocked {stamp(r.unlockedAt)}</span>
+                    ),
+                },
+                {
+                  key: 'x',
+                  header: '',
+                  render: (r) =>
+                    r.active ? (
+                      <button className="btn btn-ghost btn-sm" onClick={() => setUnlocking(r)}>Unlock</button>
+                    ) : (
+                      <span className="time-row-note">{r.unlockReason}</span>
+                    ),
+                },
+              ]}
+            />
+          </div>
         )}
-      </div>
+      </section>
       {locking && <LockDialog month={month} readiness={ready.data} onClose={() => setLocking(false)} />}
       {unlocking && <UnlockDialog row={unlocking} onClose={() => setUnlocking(null)} />}
     </div>
@@ -69,33 +105,33 @@ export function PeriodLocksPanel() {
 }
 
 function Readiness({ r }: { r: PeriodLockReadiness }) {
-  const items = [
-    { n: r.pendingCorrections, label: 'Correction requests pending', warn: r.pendingCorrections > 0 },
-    { n: r.missedPunchDays, label: 'Days with a missed punch', warn: r.missedPunchDays > 0 },
-    { n: r.openSessions, label: 'Sessions still open', warn: r.openSessions > 0 },
-    { n: r.timesheetsPending, label: 'Timesheets not yet approved', warn: r.timesheetsPending > 0 },
-    { n: r.timesheetsApproved, label: 'Timesheets approved', warn: false },
+  const items: { n: number; label: string; warn: boolean; icon: IconName }[] = [
+    { n: r.pendingCorrections, label: 'Correction requests pending', warn: r.pendingCorrections > 0, icon: 'pen' },
+    { n: r.missedPunchDays, label: 'Days with a missed punch', warn: r.missedPunchDays > 0, icon: 'alert' },
+    { n: r.openSessions, label: 'Sessions still open', warn: r.openSessions > 0, icon: 'clock' },
+    { n: r.timesheetsPending, label: 'Timesheets not yet approved', warn: r.timesheetsPending > 0, icon: 'hourglass' },
+    { n: r.timesheetsApproved, label: 'Timesheets approved', warn: false, icon: 'checkCircle' },
   ];
   const open = items.filter((i) => i.warn).length;
   return (
-    <div className="stack" style={{ gap: 8 }}>
-      <div className="row" style={{ gap: 10 }}>
-        <span className="time-label">Before you lock · {monthLabel(r.month)}</span>
-        {r.lock?.active ? <Tag tone="accent">Locked up to {dayKeyLabel(r.lock.lockedUpTo)}</Tag> : <Tag>Open</Tag>}
-      </div>
-      <div className="time-check-list">
+    <>
+      <div className="pl-checks">
         {items.map((i) => (
-          <div key={i.label} className={`it${i.warn ? ' warn' : ''}`}>
-            <div className="n">{i.n}</div>
-            <div className="faint">{i.label}</div>
+          <div key={i.label} className={`pl-check${i.warn ? ' warn' : ' ok'}`}>
+            <span className="pl-check-ic" aria-hidden="true"><Icon name={i.warn ? i.icon : 'check'} size={15} /></span>
+            <b className="tnum">{i.n}</b>
+            <span>{i.label}</span>
           </div>
         ))}
       </div>
-      <div className="faint" style={{ fontSize: 12.5 }}>
-        {open ? 'Items above stay frozen once the month is locked. Clear them first or unlock later with a reason.' : 'Nothing outstanding. Locking freezes punches, corrections and timesheet edits for these days.'}
-        {' '}{r.attendanceDays} attendance day records in the month.
+      <div className={`pl-note${open ? ' warn' : ''}`}>
+        <Icon name={open ? 'alert' : 'checkCircle'} size={15} />
+        <span>
+          {open ? 'Items above stay frozen once the month is locked. Clear them first or unlock later with a reason.' : 'Nothing outstanding. Locking freezes punches, corrections and timesheet edits for these days.'}
+          {' '}{r.attendanceDays} attendance day records in {monthLabel(r.month)}.
+        </span>
       </div>
-    </div>
+    </>
   );
 }
 

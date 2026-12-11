@@ -65,6 +65,7 @@ a.wk-code:hover { border-color: var(--color-accent-300); color: var(--color-acce
 .wk-stat.t-amber { --tc: #d97706; }
 .wk-stat.t-violet { --tc: #7c3aed; }
 .wk-stat.t-slate { --tc: #64748b; }
+.wk-stat.t-red { --tc: #dc2626; }
 .wk-stat-ic { position: absolute; top: 14px; right: 14px; width: 36px; height: 36px; border-radius: 11px; display: grid; place-items: center; color: var(--tc); background: color-mix(in srgb, var(--tc) 12%, #fff); }
 .wk-stat-label { font-size: 11px; font-weight: 600; letter-spacing: 0.09em; text-transform: uppercase; color: var(--color-neutral-600); padding-right: 46px; }
 .wk-stat-value { font-family: var(--font-heading); font-weight: 700; font-size: 32px; line-height: 1.1; color: var(--color-text); font-feature-settings: 'tnum'; overflow-wrap: anywhere; }

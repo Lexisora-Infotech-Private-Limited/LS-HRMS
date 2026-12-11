@@ -1,0 +1,89 @@
+/* Compliance centre (/compliance): one card per lapsed or due item, tinted by severity.
+   Tone (--tc) comes from .rc-page .t-* in recruit.css. */
+
+.cp-toolbar { flex-wrap: wrap; gap: 10px; }
+.cp-toolbar .rc-seg { flex-wrap: wrap; }
+.cp-filter {
+  display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 999px; cursor: pointer;
+  font: inherit; font-size: 12.5px; font-weight: 600; color: var(--color-accent-800); background: var(--color-accent-100); border: 1px solid var(--color-accent-200);
+}
+.cp-filter:hover { background: var(--color-accent-200); }
+
+.cp-list { display: flex; flex-direction: column; gap: 10px; }
+.cp-item {
+  --tc: #f59e0b; position: relative; display: grid; grid-template-columns: 42px minmax(0, 1fr) auto; align-items: center; gap: 14px;
+  padding: 14px 16px 14px 18px; border-radius: 16px; background: #fff; border: 1px solid #e3e9f2; overflow: hidden;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, .04), 0 12px 26px -22px rgba(15, 23, 42, .35);
+  transition: transform .15s ease, box-shadow .15s ease, border-color .15s ease;
+}
+.cp-item::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 4px; background: var(--tc); }
+.cp-item:hover { transform: translateY(-1px); border-color: color-mix(in srgb, var(--tc) 35%, #e3e9f2); box-shadow: 0 1px 2px rgba(15, 23, 42, .04), 0 18px 32px -22px rgba(15, 23, 42, .4); }
+.cp-item.t-red { background: linear-gradient(90deg, #fff5f5, #fff 40%); }
+
+.cp-item-ic { width: 42px; height: 42px; border-radius: 13px; display: grid; place-items: center; color: var(--tc); background: color-mix(in srgb, var(--tc) 13%, #fff); border: 1px solid color-mix(in srgb, var(--tc) 25%, #fff); }
+.cp-item-text { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.cp-item-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; }
+.cp-sev {
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; letter-spacing: .03em;
+  color: color-mix(in srgb, var(--tc) 72%, #000); background: color-mix(in srgb, var(--tc) 14%, #fff); border: 1px solid color-mix(in srgb, var(--tc) 28%, #fff);
+}
+.cp-area { padding: 2px 9px; border-radius: 6px; font-size: 11.5px; font-weight: 600; color: var(--color-neutral-700); background: #f6f8fc; border: 1px solid #e3e9f2; }
+.cp-date { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--color-neutral-600); }
+.cp-item-title { font-size: 14.5px; font-weight: 600; color: var(--color-text); overflow-wrap: anywhere; }
+.cp-item-detail { font-size: 12.5px; color: var(--color-neutral-600); overflow-wrap: anywhere; }
+.cp-open { display: inline-flex; align-items: center; gap: 6px; }
+.cp-open .icon { transition: transform .15s ease; }
+.cp-item:hover .cp-open .icon { transform: translateX(2px); }
+
+.cp-foot { display: flex; align-items: flex-start; gap: 8px; font-size: 12px; color: var(--color-neutral-600); padding: 10px 12px; border-radius: 10px; background: var(--color-neutral-100); border: 1px solid var(--color-neutral-200); }
+.cp-foot .icon { flex: none; margin-top: 2px; color: var(--color-accent-600); }
+
+/* ── Right to work (/right-to-work): status pills, method guide, check history cards ──
+   Tones are set here too because the history dialog renders outside .rc-page. */
+.rt-chip.t-green, .rt-check.t-green { --tc: #16a34a; }
+.rt-chip.t-amber, .rt-check.t-amber { --tc: #d97706; }
+.rt-chip.t-red, .rt-check.t-red { --tc: #dc2626; }
+.rt-chip.t-slate, .rt-check.t-slate { --tc: #64748b; }
+.rt-chip {
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap;
+  color: color-mix(in srgb, var(--tc) 75%, #000); background: color-mix(in srgb, var(--tc) 11%, #fff); border: 1px solid color-mix(in srgb, var(--tc) 26%, #fff);
+}
+.rt-chip > i { width: 7px; height: 7px; border-radius: 50%; background: var(--tc); }
+
+.rt-guide { display: flex; flex-direction: column; gap: 10px; }
+.rt-guide-k { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--color-accent-700); }
+.rt-methods { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.rt-method {
+  display: flex; gap: 12px; align-items: flex-start; padding: 14px 16px; border-radius: 16px;
+  background: linear-gradient(180deg, #f8faff, #fff 70%); border: 1px solid #e3e9f2;
+}
+.rt-method-ic { flex: none; width: 38px; height: 38px; border-radius: 12px; display: grid; place-items: center; color: #fff; background: linear-gradient(135deg, var(--color-accent-500), var(--color-accent-800)); box-shadow: 0 8px 16px -10px var(--color-accent-600); }
+.rt-method b { display: flex; align-items: center; gap: 7px; font-size: 14px; }
+.rt-method-n { width: 20px; height: 20px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 11px; font-weight: 700; color: var(--color-accent-700); background: var(--color-accent-100); }
+.rt-method p { margin: 4px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--color-neutral-600); }
+
+.rt-check { position: relative; overflow: hidden; border-radius: 16px; background: #fff; border: 1px solid #e3e9f2; }
+.rt-check::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 4px; background: var(--tc); }
+.rt-check.old { opacity: .72; }
+.rt-check.old .rt-method-ic { background: linear-gradient(135deg, #cbd5e1, #94a3b8); box-shadow: none; }
+.rt-check-h { display: flex; align-items: center; gap: 12px; padding: 14px 16px 10px 18px; }
+.rt-check-t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.rt-check-t b { font-size: 14.5px; }
+.rt-check-t small { font-size: 12px; color: var(--color-neutral-600); }
+.rt-kv { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; margin: 0; padding: 0 16px 14px 18px; }
+.rt-kv > div { padding: 8px 10px; border-radius: 10px; background: #f6f8fc; border: 1px solid #e9eef6; min-width: 0; }
+.rt-kv > div.wide { grid-column: 1 / -1; }
+.rt-kv dt { font-size: 11px; font-weight: 600; letter-spacing: .02em; color: var(--color-neutral-500); }
+.rt-kv dd { margin: 2px 0 0; font-size: 13.5px; font-weight: 500; overflow-wrap: anywhere; }
+.rt-evidence { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; }
+.rt-warn { display: flex; align-items: flex-start; gap: 7px; margin: 0 16px 12px 18px; padding: 8px 11px; border-radius: 10px; font-size: 12.5px; color: #b42318; background: #fef3f2; border: 1px solid #fbcdc9; }
+.rt-warn .icon { flex: none; margin-top: 1px; }
+
+@media (max-width: 640px) {
+  .cp-item { grid-template-columns: 42px minmax(0, 1fr); }
+  .cp-open { grid-column: 2; justify-self: start; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cp-item, .cp-open .icon { transition: none; }
+  .cp-item:hover { transform: none; }
+}

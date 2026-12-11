@@ -22,7 +22,7 @@ import { onRealtime } from '@/lib/socket';
 import { useToast } from '@/lib/toast';
 import { qk, rolesApi, useRoles } from '../api';
 import { RoleMembers } from './RoleMembers';
-import { RoleEditor, type RoleEditorAction } from './RoleEditor';
+import { RoleEditor, iconFor, type RoleEditorAction } from './RoleEditor';
 import '../platform.css';
 import '../roles-premium.css';
 
@@ -50,29 +50,6 @@ const isHighRisk = (k: string) => (HIGH_RISK_KEYS as readonly string[]).includes
 
 const TAB_ICON: Record<Tab, IconName> = { matrix: 'grid', members: 'users', all: 'listChecks' };
 
-/** Icon for a matrix row / permission group, picked from its label. */
-const ICON_RULES: [RegExp, IconName][] = [
-  [/mobile/i, 'phone'],
-  [/timesheet|attendance|time/i, 'clock'],
-  [/holiday|leave|calendar/i, 'calendar'],
-  [/task|board|project|kanban/i, 'kanban'],
-  [/payroll|ledger|finance|salary|invoice|purchase|gst|vat/i, 'wallet'],
-  [/notice|announce|feed/i, 'megaphone'],
-  [/recruit|job|candidate|interview/i, 'userPlus'],
-  [/cctv|camera/i, 'video'],
-  [/role|access|permission|security|audit/i, 'shield'],
-  [/employee|people|member/i, 'users'],
-  [/asset|device/i, 'laptop'],
-  [/document|vault|filing|policy|policies/i, 'fileText'],
-  [/appraisal|kudos|award/i, 'award'],
-  [/learning|course/i, 'graduation'],
-  [/branding|theme/i, 'palette'],
-  [/billing|subscription|plan/i, 'creditCard'],
-  [/room|visitor|workplace/i, 'building'],
-  [/helpdesk|support|ticket/i, 'lifebuoy'],
-  [/setting|admin|region/i, 'settings'],
-];
-const iconFor = (label: string): IconName => ICON_RULES.find(([re]) => re.test(label))?.[1] ?? 'layers';
 const initialsOf = (name: string) => name.split(/[\s/&·]+/).filter(Boolean).map((p) => p[0]).slice(0, 2).join('').toUpperCase() || '?';
 
 /** Tri-state matrix checkbox: ✓ all keys of the row, half-fill some, empty none. */

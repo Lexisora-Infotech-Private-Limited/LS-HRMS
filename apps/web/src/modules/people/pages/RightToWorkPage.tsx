@@ -22,20 +22,35 @@ import { useToast } from '@/lib/toast';
 import { useQueryClient } from '@tanstack/react-query';
 import { FileDrop } from '@/components/form';
 import { DataTable, type Column } from '@/components/table';
-import { Card, ErrorBlock, Loading, Modal, Pills, Tag, type Tone } from '@/components/ui';
-import { Icon } from '@/components/icons';
+import { ErrorBlock, Loading, Modal, Pills } from '@/components/ui';
+import { Icon, type IconName } from '@/components/icons';
 import { peopleApi, peopleKeys } from '../api';
 import { todayKey } from '../components';
-import { RC_DLG, RcAvatar, RcDlgTitle, RcEmpty, RcFigure, RcHero, RcSeg } from '../recruit-ui';
+import { RC_DLG, RcAvatar, RcDlgTitle, RcEmpty, RcFigure, RcHero, RcSeg, type RcTone } from '../recruit-ui';
 import '../people.css';
+import '../compliance.css';
 
 type Filter = 'all' | 'due' | 'missing' | 'checked';
 
-export function rtwTone(s: RtwStatus): Tone {
-  if (s === 'EXPIRED' || s === 'NO_RIGHT') return 'danger';
-  if (s === 'MISSING' || s === 'FOLLOW_UP_DUE') return 'outline';
-  return 'accent';
+export function rtwTone(s: RtwStatus): RcTone {
+  if (s === 'EXPIRED' || s === 'NO_RIGHT') return 'red';
+  if (s === 'MISSING') return 'slate';
+  if (s === 'FOLLOW_UP_DUE') return 'amber';
+  return 'green';
 }
+
+/** Status pill in the person's tone; a "!" marks a check that carries warnings. */
+function RtwChip({ status, label, warnings }: { status: RtwStatus; label: string; warnings?: string[] }) {
+  return (
+    <span className={`rt-chip t-${rtwTone(status)}`} title={warnings?.join(' ') || undefined}>
+      <i aria-hidden="true" />
+      {label}
+      {!!warnings?.length && <Icon name="alert" size={12} />}
+    </span>
+  );
+}
+
+const METHOD_ICON: Record<RtwMethod, IconName> = { SHARE_CODE: 'key', IDSP: 'shield', MANUAL: 'fileText' };
 
 const inFilter = (r: RtwPersonRow, f: Filter) =>
   f === 'all' ? true : f === 'due' ? r.status === 'FOLLOW_UP_DUE' || r.status === 'EXPIRED' : f === 'missing' ? r.status === 'MISSING' || r.status === 'NO_RIGHT' : r.status === 'CURRENT';
@@ -108,7 +123,7 @@ export default function RightToWorkPage() {
       header: 'Status',
       render: (r) => (
         <span className="row" style={{ gap: 6, justifyContent: 'space-between' }} onClick={(e) => e.stopPropagation()}>
-          <Tag tone={rtwTone(r.status)} title={r.check?.warnings.join(' ')}>{r.statusLabel}{r.check?.warnings.length ? ' · !' : ''}</Tag>
+          <RtwChip status={r.status} label={r.statusLabel} warnings={r.check?.warnings} />
           <button className="btn btn-ghost btn-sm" onClick={() => setRecording({ employeeId: r.employeeId })}><Icon name={r.check ? 'refresh' : 'plus'} size={14} />{r.check ? 'Re-check' : 'Record'}</button>
         </span>
       ),
@@ -136,13 +151,20 @@ export default function RightToWorkPage() {
           </div>
         }
       />
-      <div className="kpis" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))' }}>
-        {RTW_METHODS.map((m) => (
-          <Card key={m} kicker="How to check" title={RTW_METHOD_LABELS[m]}>
-            <div className="faint" style={{ fontSize: 12.5, lineHeight: 1.5 }}>{RTW_METHOD_HELP[m]}</div>
-          </Card>
-        ))}
-      </div>
+      <section className="rt-guide" aria-label="How to check">
+        <div className="rt-guide-k"><Icon name="book" size={13} />Three ways to check</div>
+        <div className="rt-methods">
+          {RTW_METHODS.map((m, i) => (
+            <article key={m} className="rt-method">
+              <span className="rt-method-ic" aria-hidden="true"><Icon name={METHOD_ICON[m]} size={18} /></span>
+              <div>
+                <b><span className="rt-method-n tnum">{i + 1}</span>{RTW_METHOD_LABELS[m]}</b>
+                <p>{RTW_METHOD_HELP[m]}</p>
+              </div>
+            </article>
+          ))}
+        </div>
+      </section>
       <div className="rc-toolbar">
         <RcSeg<Filter>
           label="Right to work filter"
@@ -338,11 +360,11 @@ function HistoryModal({ employeeId, onClose, onRecord }: { employeeId: string; o
       ) : (
         <div className="stack" style={{ gap: 12 }}>
           <div className="row" style={{ gap: 8 }}>
-            <Tag tone={rtwTone(h.status)}>{h.statusLabel}</Tag>
-            {h.joiningDate && <Tag tone="neutral">Started {formatDate(h.joiningDate)}</Tag>}
+            <RtwChip status={h.status} label={h.statusLabel} />
+            {h.joiningDate && <span className="rt-chip t-slate"><Icon name="calendar" size={12} />Started {formatDate(h.joiningDate)}</span>}
           </div>
           {h.checks.length === 0 ? (
-            <div className="faint" style={{ fontSize: 13 }}>No checks recorded yet.</div>
+            <RcEmpty icon="shield" title="No checks recorded yet.">Record a check before this person's first day of work.</RcEmpty>
           ) : (
             h.checks.map((c) => <CheckCard key={c.id} c={c} />)
           )}
@@ -353,23 +375,30 @@ function HistoryModal({ employeeId, onClose, onRecord }: { employeeId: string; o
 }
 
 function CheckCard({ c }: { c: RtwCheckDto }) {
+  const tone: RcTone = c.supersededAt ? 'slate' : c.result === 'NO_RIGHT' ? 'red' : 'green';
   return (
-    <div className="card" style={{ opacity: c.supersededAt ? 0.7 : 1 }}>
-      <div className="row-between" style={{ gap: 8 }}>
-        <strong>{c.methodLabel} · {formatDate(c.checkedOn)}</strong>
-        <Tag tone={c.supersededAt ? 'neutral' : c.result === 'NO_RIGHT' ? 'danger' : 'accent'}>{c.supersededAt ? 'Replaced' : 'Current'}</Tag>
-      </div>
-      <div className="pp-kv" style={{ marginTop: 8 }}>
-        <div>Document</div><div>{c.documentType}</div>
-        {c.shareCode && (<><div>Share code</div><div className="tnum">{c.shareCode}</div></>)}
-        <div>Result</div><div>{c.resultLabel}{c.permissionExpiresOn ? ` · until ${formatDate(c.permissionExpiresOn)}` : ''}</div>
-        <div>Re-check by</div><div>{c.followUpOn ? formatDate(c.followUpOn) : '—'}</div>
-        <div>Sponsored</div><div>{c.sponsored ? 'Yes' : 'No'}</div>
-        <div>Checked by</div><div>{c.checkedBy ?? '—'}</div>
-        {c.notes && (<><div>Notes</div><div>{c.notes}</div></>)}
-        <div>Evidence</div><div>{c.evidenceFileId ? <a href={fileUrl(c.evidenceFileId)} target="_blank" rel="noreferrer">Open evidence</a> : 'None attached'}</div>
-      </div>
-      {c.warnings.map((w) => <div key={w} className="pp-err" style={{ fontSize: 12.5, marginTop: 6 }}>{w}</div>)}
-    </div>
+    <article className={`rt-check t-${tone}${c.supersededAt ? ' old' : ''}`}>
+      <header className="rt-check-h">
+        <span className="rt-method-ic" aria-hidden="true"><Icon name={METHOD_ICON[c.method] ?? 'shield'} size={17} /></span>
+        <div className="rt-check-t">
+          <b>{c.methodLabel}</b>
+          <small>Checked {formatDate(c.checkedOn)}{c.checkedBy ? ` by ${c.checkedBy}` : ''}</small>
+        </div>
+        <span className={`rt-chip t-${tone}`}><i aria-hidden="true" />{c.supersededAt ? 'Replaced' : 'Current'}</span>
+      </header>
+      <dl className="rt-kv">
+        <div><dt>Document</dt><dd>{c.documentType}</dd></div>
+        {c.shareCode && <div><dt>Share code</dt><dd className="tnum">{c.shareCode}</dd></div>}
+        <div><dt>Result</dt><dd>{c.resultLabel}{c.permissionExpiresOn ? ` · until ${formatDate(c.permissionExpiresOn)}` : ''}</dd></div>
+        <div><dt>Re-check by</dt><dd>{c.followUpOn ? formatDate(c.followUpOn) : '—'}</dd></div>
+        <div><dt>Sponsored</dt><dd>{c.sponsored ? 'Yes' : 'No'}</dd></div>
+        <div>
+          <dt>Evidence</dt>
+          <dd>{c.evidenceFileId ? <a className="rt-evidence" href={fileUrl(c.evidenceFileId)} target="_blank" rel="noreferrer"><Icon name="fileText" size={13} />Open evidence</a> : 'None attached'}</dd>
+        </div>
+        {c.notes && <div className="wide"><dt>Notes</dt><dd>{c.notes}</dd></div>}
+      </dl>
+      {c.warnings.map((w) => <div key={w} className="rt-warn"><Icon name="alert" size={14} />{w}</div>)}
+    </article>
   );
 }

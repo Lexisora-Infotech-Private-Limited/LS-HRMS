@@ -73,6 +73,7 @@ export const NAV: NavGroup[] = [
     group: 'People',
     items: [
       { id: 'employees', label: 'Employees', path: '/employees', permission: 'employees.view' },
+      { id: 'orgchart', label: 'Org chart', path: '/org-chart', permission: 'dashboard.view' },
       { id: 'analytics', label: 'HR analytics', path: '/analytics', permission: 'analytics.view' },
       { id: 'compliance', label: 'Compliance centre', path: '/compliance', permission: 'compliance.view' },
       { id: 'resignations', label: 'Resignations', path: '/resignations', permission: 'employees.manage' },
@@ -94,6 +95,7 @@ export const NAV: NavGroup[] = [
       { id: 'payroll', label: 'Payroll run', path: '/payroll', permission: 'payroll.manage' },
       { id: 'salary-structures', label: 'Salary structures', path: '/salary-structures', permission: 'payroll.manage' },
       { id: 'payslip-design', label: 'Payslip design', path: '/payslip-design', permission: 'payroll.manage' },
+      { id: 'gratuity', label: 'Gratuity', path: '/gratuity', permission: 'payroll.manage', regions: ['IN'] },
       { id: 'ledger', label: 'Ledger', path: '/ledger', permission: ['ledger.manage', 'ledger.hrvoucher'] },
       { id: 'invoices', label: 'GST invoices', path: '/invoices', permission: 'invoices.manage' },
       { id: 'purchases', label: 'Purchases & input GST', path: '/purchases', permission: 'purchases.manage' },

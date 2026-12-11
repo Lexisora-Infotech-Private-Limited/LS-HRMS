@@ -1,10 +1,12 @@
 import { zoneOffsetMinutes } from '@lexisora/shared';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { BiometricDeviceRow, EnrollmentRow, RawLogRow } from '@lexisora/shared';
 import { FormModal, type FieldDef } from '@/components/form';
 import { opts, useLookups } from '@/components/lookups';
 import { DataTable } from '@/components/table';
-import { Card, ConfirmDialog, ErrorBlock, Tabs, Tag } from '@/components/ui';
+import { Avatar, ConfirmDialog, ErrorBlock } from '@/components/ui';
+import { Icon, IconTile, type IconName } from '@/components/icons';
+import { RcSeg } from '@/modules/people/recruit-ui';
 import { del, get, HttpError, patch, post, put } from '@/lib/api';
 import { useAction } from '@/lib/query';
 import { useToast } from '@/lib/toast';
@@ -22,23 +24,51 @@ const ERROR_COPY: Record<string, string> = {
   PUNCH_NOT_ALLOWED: 'Punch not allowed',
 };
 const ICLOCK = '/attendance/biometric/iclock/cdata';
+const MODE_ICON: Record<string, IconName> = { OFFICE: 'building', REMOTE: 'globe', HYBRID: 'laptop' };
+
+/** Premium section card used by every tab: icon tile, title, optional chip, tools on the right. */
+function Panel({ icon, title, chip, tools, children }: { icon: IconName; title: string; chip?: ReactNode; tools?: ReactNode; children: ReactNode }) {
+  return (
+    <section className="pcard bio-card">
+      <div className="pcard-h att-days-h">
+        <IconTile name={icon} size={32} />
+        <h3>{title}</h3>
+        {chip}
+        {tools && <div className="att-pager">{tools}</div>}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+/** Outcome of one raw log: recorded, error (red while unprocessed, grey once handled) or waiting. */
+function LogResult({ log }: { log: Pick<RawLogRow, 'processed' | 'error'> }) {
+  if (log.processed && !log.error) return <span className="bio-res ok"><Icon name="checkCircle" size={12} />Punch recorded</span>;
+  if (log.error) return <span className={`bio-res ${log.processed ? 'muted' : 'bad'}`}><Icon name="alert" size={12} />{ERROR_COPY[log.error] ?? log.error}</span>;
+  return <span className="bio-res wait"><Icon name="hourglass" size={12} />Waiting</span>;
+}
 
 /** Biometric devices (ZKTeco ADMS push): registry, PIN enrolment, raw logs and an HR punch simulator. */
 export function BiometricPanel({ focusDevice }: { focusDevice?: string | null }) {
   const [tab, setTab] = useState<Tab>('devices');
   const [logDevice, setLogDevice] = useState(focusDevice ?? '');
+  const devices = useDevices();
+  const waiting = (devices.data ?? []).reduce((n, d) => n + (d.unprocessed || 0), 0);
   return (
     <div className="time-panel">
-      <Tabs<Tab>
-        value={tab}
-        onChange={setTab}
-        tabs={[
-          { value: 'devices', label: 'Devices' },
-          { value: 'enrollments', label: 'PIN enrolment' },
-          { value: 'logs', label: 'Raw logs' },
-          { value: 'simulator', label: 'Punch simulator' },
-        ]}
-      />
+      <div className="rc-toolbar">
+        <RcSeg<Tab>
+          label="Biometric sections"
+          value={tab}
+          onChange={setTab}
+          options={[
+            { value: 'devices', label: 'Devices', icon: 'server', count: devices.data?.length },
+            { value: 'enrollments', label: 'PIN enrolment', icon: 'idCard' },
+            { value: 'logs', label: 'Raw logs', icon: 'fileText', count: waiting || undefined },
+            { value: 'simulator', label: 'Punch simulator', icon: 'play' },
+          ]}
+        />
+      </div>
       {tab === 'devices' && (
         <Devices
           onLogs={(id) => {
@@ -99,85 +129,111 @@ function Devices({ onLogs }: { onLogs: (deviceId: string) => void }) {
 
   return (
     <>
-      <div className="row-between">
-        <span className="faint" style={{ fontSize: 13 }}>Office staff punch on these devices. Each push is stored raw, matched to an enrolled PIN and turned into a punch.</span>
-        <button className="btn btn-primary" onClick={() => setForm({ edit: null })}>Register device</button>
-      </div>
-      {q.isError ? (
-        <ErrorBlock error={q.error} retry={() => void q.refetch()} />
-      ) : (
-        <DataTable
-          loading={q.isLoading}
-          rows={q.data}
-          rowKey={(r) => r.id}
-          onRowClick={(r) => setForm({ edit: r })}
-          empty="No biometric devices registered yet."
-          columns={[
-            { key: 'n', header: 'Device name', render: (r) => <span><span style={{ display: 'block' }}>{r.name}</span><span className="faint" style={{ fontSize: 11.5 }}>{r.locationName ?? 'No location'}</span></span> },
-            { key: 's', header: 'Serial no.', render: (r) => <code style={{ fontSize: 12 }}>{r.serialNumber}</code> },
-            { key: 'm', header: 'Model / firmware', render: (r) => [r.model, r.firmware].filter(Boolean).join(' · ') || '—' },
-            { key: 'd', header: 'Direction mode', render: (r) => DIRECTION[r.directionMode] ?? r.directionMode },
-            { key: 'l', header: 'Last seen', render: (r) => (r.lastSeenAt ? stamp(r.lastSeenAt) : 'Never') },
-            { key: 'st', header: 'Status', render: (r) => <Tag tone={r.status === 'Online' ? 'accent' : r.status === 'Offline' ? 'outline' : 'neutral'}>{r.status}</Tag> },
-            {
-              key: 'u',
-              header: 'Waiting logs',
-              num: true,
-              render: (r) =>
-                r.unprocessed ? (
-                  <button className="btn btn-ghost btn-sm" onClick={(e) => { e.stopPropagation(); onLogs(r.id); }}>{r.unprocessed}</button>
-                ) : (
-                  '0'
-                ),
-            },
-            {
-              key: 'x',
-              header: '',
-              render: (r) => (
-                <span className="row" style={{ gap: 4, flexWrap: 'nowrap' }}>
-                  <button className="btn btn-ghost btn-sm" onClick={(e) => { e.stopPropagation(); void checkEndpoint(r.serialNumber); }}>Check endpoint</button>
-                  <button className="btn btn-ghost btn-sm" onClick={(e) => { e.stopPropagation(); onLogs(r.id); }}>Logs</button>
-                  <button className="btn btn-ghost btn-sm" onClick={(e) => { e.stopPropagation(); setRemove(r); }}>Remove</button>
-                </span>
-              ),
-            },
-          ]}
-        />
-      )}
+      <Panel
+        icon="server"
+        title="Devices"
+        chip={q.data ? <span className="att-chip">{q.data.length} registered</span> : undefined}
+        tools={
+          <button className="att-pg accent" onClick={() => setForm({ edit: null })}>
+            <Icon name="plus" size={13} />
+            Register device
+          </button>
+        }
+      >
+        <p className="bio-lead">Office staff punch on these devices. Each push is stored raw, matched to an enrolled PIN and turned into a punch.</p>
+        {q.isError ? (
+          <ErrorBlock error={q.error} retry={() => void q.refetch()} />
+        ) : (
+          <div className="ptable">
+            <DataTable
+              loading={q.isLoading}
+              rows={q.data}
+              rowKey={(r) => r.id}
+              onRowClick={(r) => setForm({ edit: r })}
+              empty="No biometric devices registered yet."
+              columns={[
+                {
+                  key: 'n',
+                  header: 'Device',
+                  render: (r) => (
+                    <span className="att-person">
+                      <span className="bio-dev-ic" aria-hidden="true"><Icon name="server" size={15} /></span>
+                      <span>
+                        <b>{r.name}</b>
+                        <small>{r.locationName ?? 'No location'}</small>
+                      </span>
+                    </span>
+                  ),
+                },
+                { key: 's', header: 'Serial no.', render: (r) => <code className="bio-code">{r.serialNumber}</code> },
+                { key: 'm', header: 'Model / firmware', render: (r) => [r.model, r.firmware].filter(Boolean).join(' · ') || '—' },
+                { key: 'd', header: 'Direction mode', render: (r) => DIRECTION[r.directionMode] ?? r.directionMode },
+                { key: 'l', header: 'Last seen', render: (r) => (r.lastSeenAt ? stamp(r.lastSeenAt) : <span className="faint">Never</span>) },
+                { key: 'st', header: 'Status', render: (r) => <span className={`bio-st s-${r.status.toLowerCase()}`}><i aria-hidden="true" />{r.status}</span> },
+                {
+                  key: 'u',
+                  header: 'Waiting logs',
+                  num: true,
+                  render: (r) =>
+                    r.unprocessed ? (
+                      <button className="bio-waiting" onClick={(e) => { e.stopPropagation(); onLogs(r.id); }}>{r.unprocessed}</button>
+                    ) : (
+                      <span className="faint">0</span>
+                    ),
+                },
+                {
+                  key: 'x',
+                  header: '',
+                  render: (r) => (
+                    <span className="row" style={{ gap: 4, flexWrap: 'nowrap' }}>
+                      <button className="btn btn-ghost btn-sm" onClick={(e) => { e.stopPropagation(); void checkEndpoint(r.serialNumber); }}><Icon name="activity" size={13} />Check</button>
+                      <button className="btn btn-ghost btn-sm" onClick={(e) => { e.stopPropagation(); onLogs(r.id); }}><Icon name="fileText" size={13} />Logs</button>
+                      <button className="btn btn-ghost btn-sm" onClick={(e) => { e.stopPropagation(); setRemove(r); }}><Icon name="trash" size={13} />Remove</button>
+                    </span>
+                  ),
+                },
+              ]}
+            />
+          </div>
+        )}
+      </Panel>
 
-      <div className="grid-2-1">
-        <Card kicker="ADMS push setup">
-          <div className="stack" style={{ gap: 8, fontSize: 13 }}>
+      <div className="grid-2-1 bio-grid">
+        <Panel icon="globe" title="ADMS push setup">
+          <div className="stack" style={{ gap: 10, fontSize: 13 }}>
             <div>On the device open <b>Comm → Cloud server setting</b>, enter this server's address and enable <b>HTTPS</b> if your proxy terminates TLS. The device then calls:</div>
-            <div className="time-code">{endpoint}?SN=&lt;serial&gt;</div>
-            <div className="faint" style={{ fontSize: 12.5 }}>ZKTeco firmware always calls <code>/iclock/cdata</code> at the server root; the reverse proxy forwards <code>/iclock/</code> to the path above. Unknown serial numbers are listed below for you to register.</div>
+            <div className="bio-endpoint">{endpoint}?SN=&lt;serial&gt;</div>
+            <div className="faint" style={{ fontSize: 12.5 }}>ZKTeco firmware always calls <code>/iclock/cdata</code> at the server root; the reverse proxy forwards <code>/iclock/</code> to the path above. Unknown serial numbers are listed alongside for you to register.</div>
             {check && (
-              <div className="stack" style={{ gap: 4 }}>
+              <div className={`bio-check${check.ok ? ' ok' : ' bad'}`}>
                 <div className="row" style={{ gap: 8 }}>
-                  <Tag tone={check.ok ? 'accent' : 'danger'}>{check.ok ? 'Handshake OK' : 'No handshake'}</Tag>
+                  <span className={`bio-res ${check.ok ? 'ok' : 'bad'}`}><Icon name={check.ok ? 'checkCircle' : 'xCircle'} size={12} />{check.ok ? 'Handshake OK' : 'No handshake'}</span>
                   <span className="faint" style={{ fontSize: 12 }}>SN {check.sn}</span>
                 </div>
-                <div className="time-code">{check.text}</div>
+                <div className="bio-endpoint">{check.text}</div>
                 {!check.ok && check.text === 'OK' && <div className="faint" style={{ fontSize: 12 }}>The endpoint answered, but this serial is not registered or is disabled, so the device would get no options.</div>}
               </div>
             )}
           </div>
-        </Card>
-        <Card kicker="Unregistered devices calling in">
+        </Panel>
+        <Panel icon="bell" title="Calling in" chip={unclaimed.data?.length ? <span className="att-chip warn">{unclaimed.data.length} new</span> : undefined}>
           {unclaimed.data?.length ? (
-            unclaimed.data.map((u) => (
-              <div key={u.serialNumber} className="time-item" style={{ alignItems: 'center' }}>
-                <span>
-                  <code style={{ fontSize: 12 }}>{u.serialNumber}</code>
-                  <span className="faint" style={{ display: 'block', fontSize: 11.5 }}>Last call {stamp(u.lastSeenAt)}{u.ip ? ` · ${u.ip}` : ''}</span>
-                </span>
-                <button className="btn btn-secondary btn-sm" onClick={() => setForm({ edit: null, sn: u.serialNumber })}>Register</button>
-              </div>
-            ))
+            <div className="bio-unclaimed">
+              {unclaimed.data.map((u) => (
+                <div key={u.serialNumber} className="bio-unclaimed-row">
+                  <span className="bio-dev-ic warn" aria-hidden="true"><Icon name="server" size={15} /></span>
+                  <span className="bio-unclaimed-text">
+                    <code className="bio-code">{u.serialNumber}</code>
+                    <small>Last call {stamp(u.lastSeenAt)}{u.ip ? ` · ${u.ip}` : ''}</small>
+                  </span>
+                  <button className="btn btn-secondary btn-sm" onClick={() => setForm({ edit: null, sn: u.serialNumber })}>Register</button>
+                </div>
+              ))}
+            </div>
           ) : (
-            <div className="faint" style={{ fontSize: 13 }}>None. A new device shows up here after its first call.</div>
+            <div className="bio-empty"><Icon name="checkCircle" size={16} />No unregistered devices. A new device shows up here after its first call.</div>
           )}
-        </Card>
+        </Panel>
       </div>
 
       {form && (
@@ -213,29 +269,50 @@ function Enrollments() {
   const q = useEnrollments();
   const [filter, setFilter] = useState('');
   const rows = (q.data ?? []).filter((r) => !filter || `${r.name} ${r.empCode} ${r.pin ?? ''}`.toLowerCase().includes(filter.toLowerCase()));
+  const enrolled = (q.data ?? []).filter((r) => r.pin).length;
   return (
-    <>
-      <div className="row-between">
-        <span className="faint" style={{ fontSize: 13 }}>The PIN is the user ID enrolled on the device (fingerprint / face). Saving a PIN reprocesses logs that were waiting for it.</span>
-        <input className="input" placeholder="Search name, code or PIN" value={filter} onChange={(e) => setFilter(e.target.value)} style={{ width: 240 }} />
-      </div>
+    <Panel
+      icon="idCard"
+      title="PIN enrolment"
+      chip={q.data ? <span className="att-chip accent">{enrolled} of {q.data.length} enrolled</span> : undefined}
+      tools={
+        <label className="att-date-pick bio-search">
+          <Icon name="search" size={13} />
+          <input placeholder="Search name, code or PIN" aria-label="Search employees" value={filter} onChange={(e) => setFilter(e.target.value)} />
+        </label>
+      }
+    >
+      <p className="bio-lead">The PIN is the user ID enrolled on the device (fingerprint / face). Saving a PIN reprocesses logs that were waiting for it.</p>
       {q.isError ? (
         <ErrorBlock error={q.error} retry={() => void q.refetch()} />
       ) : (
-        <DataTable
-          loading={q.isLoading}
-          rows={rows}
-          rowKey={(r) => r.employeeId}
-          empty="No employees match."
-          columns={[
-            { key: 'n', header: 'Employee', render: (r) => r.name },
-            { key: 'c', header: 'Code', render: (r) => r.empCode },
-            { key: 'm', header: 'Work mode', render: (r) => r.workMode.charAt(0) + r.workMode.slice(1).toLowerCase() },
-            { key: 'p', header: 'Device PIN', render: (r) => <PinInput row={r} /> },
-          ]}
-        />
+        <div className="ptable">
+          <DataTable
+            loading={q.isLoading}
+            rows={rows}
+            rowKey={(r) => r.employeeId}
+            empty="No employees match."
+            columns={[
+              {
+                key: 'n',
+                header: 'Employee',
+                render: (r) => (
+                  <span className="att-person">
+                    <Avatar name={r.name} employeeId={r.employeeId} size={32} />
+                    <span>
+                      <b>{r.name}</b>
+                      <small>{r.empCode}</small>
+                    </span>
+                  </span>
+                ),
+              },
+              { key: 'm', header: 'Work mode', render: (r) => <span className="att-src bio-mode"><Icon name={MODE_ICON[r.workMode] ?? 'building'} size={12} />{r.workMode.charAt(0) + r.workMode.slice(1).toLowerCase()}</span> },
+              { key: 'p', header: 'Device PIN', render: (r) => <PinInput row={r} /> },
+            ]}
+          />
+        </div>
       )}
-    </>
+    </Panel>
   );
 }
 
@@ -249,16 +326,15 @@ function PinInput({ row }: { row: EnrollmentRow }) {
   return (
     <span className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
       <input
-        className="input"
+        className={`input bio-pin${row.pin ? ' set' : ''}`}
         inputMode="numeric"
         aria-label={`Device PIN for ${row.name}`}
-        style={{ width: 110 }}
         placeholder="Not enrolled"
         value={pin}
         onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 9))}
         onKeyDown={(e) => e.key === 'Enter' && dirty && save.mutate(undefined)}
       />
-      {dirty && <button className="btn btn-secondary btn-sm" disabled={save.isPending} onClick={() => save.mutate(undefined)}>Save</button>}
+      {dirty && <button className="btn btn-primary btn-sm" disabled={save.isPending} onClick={() => save.mutate(undefined)}>Save</button>}
     </span>
   );
 }
@@ -272,49 +348,47 @@ function Logs({ deviceId, setDeviceId }: { deviceId: string; setDeviceId: (v: st
   });
   const waiting = (q.data ?? []).filter((r) => !r.processed).length;
   return (
-    <>
-      <div className="row-between">
-        <div className="row" style={{ gap: 8 }}>
-          <label htmlFor="log-dev" style={{ fontSize: 13 }}>Device</label>
-          <select id="log-dev" className="input" value={deviceId} onChange={(e) => setDeviceId(e.target.value)} style={{ width: 240 }}>
-            <option value="">All devices</option>
-            {devices.data?.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-          </select>
-        </div>
-        <button className="btn btn-secondary" disabled={reprocess.isPending} onClick={() => reprocess.mutate(undefined)}>
-          Reprocess waiting logs{waiting ? ` · ${waiting}` : ''}
-        </button>
-      </div>
+    <Panel
+      icon="fileText"
+      title="Raw logs"
+      chip={waiting ? <span className="att-chip warn"><Icon name="hourglass" size={12} />{waiting} waiting</span> : undefined}
+      tools={
+        <>
+          <label className="att-date-pick">
+            <Icon name="server" size={13} />
+            <select aria-label="Device" value={deviceId} onChange={(e) => setDeviceId(e.target.value)}>
+              <option value="">All devices</option>
+              {devices.data?.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+            </select>
+          </label>
+          <button className="att-pg" disabled={reprocess.isPending} onClick={() => reprocess.mutate(undefined)}>
+            <Icon name="refresh" size={13} />
+            Reprocess waiting logs{waiting ? ` · ${waiting}` : ''}
+          </button>
+        </>
+      }
+    >
       {q.isError ? (
         <ErrorBlock error={q.error} retry={() => void q.refetch()} />
       ) : (
-        <DataTable<RawLogRow>
-          loading={q.isLoading}
-          rows={q.data}
-          rowKey={(r) => r.id}
-          empty="No pushes received yet. Use the punch simulator to test the pipeline."
-          columns={[
-            { key: 'r', header: 'Received', render: (r) => stamp(r.receivedAt) },
-            { key: 'p', header: 'PIN', render: (r) => r.pin },
-            { key: 'e', header: 'Employee', render: (r) => r.employeeName ?? <span className="faint">—</span> },
-            { key: 't', header: 'Punch time (device)', render: (r) => r.punchedAtLocal.slice(0, 16) },
-            { key: 's', header: 'Key', render: (r) => (r.statusCode != null ? STATUS_CODE[r.statusCode] ?? r.statusCode : '—') },
-            {
-              key: 'x',
-              header: 'Result',
-              render: (r) =>
-                r.processed && !r.error ? (
-                  <Tag tone="accent">Punch recorded</Tag>
-                ) : r.error ? (
-                  <Tag tone={r.processed ? 'neutral' : 'danger'}>{ERROR_COPY[r.error] ?? r.error}</Tag>
-                ) : (
-                  <Tag tone="outline">Waiting</Tag>
-                ),
-            },
-          ]}
-        />
+        <div className="ptable">
+          <DataTable<RawLogRow>
+            loading={q.isLoading}
+            rows={q.data}
+            rowKey={(r) => r.id}
+            empty="No pushes received yet. Use the punch simulator to test the pipeline."
+            columns={[
+              { key: 'r', header: 'Received', render: (r) => stamp(r.receivedAt) },
+              { key: 'p', header: 'PIN', render: (r) => <code className="bio-code">{r.pin}</code> },
+              { key: 'e', header: 'Employee', render: (r) => r.employeeName ?? <span className="faint">—</span> },
+              { key: 't', header: 'Punch time (device)', render: (r) => r.punchedAtLocal.slice(0, 16) },
+              { key: 's', header: 'Key', render: (r) => (r.statusCode != null ? <span className="att-src">{STATUS_CODE[r.statusCode] ?? r.statusCode}</span> : '—') },
+              { key: 'x', header: 'Result', render: (r) => <LogResult log={r} /> },
+            ]}
+          />
+        </div>
       )}
-    </>
+    </Panel>
   );
 }
 
@@ -342,10 +416,10 @@ function Simulator() {
     },
   );
   return (
-    <div className="grid-2-1">
-      <Card kicker="Send a test punch">
-        <div className="stack" style={{ gap: 10 }}>
-          <div className="faint" style={{ fontSize: 12.5 }}>Pushes one ATTLOG line through the same pipeline as a real device: raw log → PIN match → punch → attendance day.</div>
+    <div className="grid-2-1 bio-grid">
+      <Panel icon="play" title="Send a test punch">
+        <div className="stack" style={{ gap: 12 }}>
+          <p className="bio-lead" style={{ padding: 0 }}>Pushes one ATTLOG line through the same pipeline as a real device: raw log → PIN match → punch → attendance day.</p>
           <div className="field">
             <label htmlFor="sim-dev">Device</label>
             <select id="sim-dev" className="input" value={device} onChange={(e) => setSn(e.target.value)}>
@@ -377,27 +451,34 @@ function Simulator() {
             </div>
           </div>
           <div className="row">
-            <button className="btn btn-primary" disabled={!device || !pin || !at || run.isPending} onClick={() => run.mutate(undefined)}>Send punch</button>
-            <button className="btn btn-ghost btn-sm" onClick={() => setAt(nowLocal())}>Now</button>
+            <button className="btn btn-primary" disabled={!device || !pin || !at || run.isPending} onClick={() => run.mutate(undefined)}>
+              <Icon name="send" size={14} />
+              Send punch
+            </button>
+            <button className="btn btn-ghost btn-sm" onClick={() => setAt(nowLocal())}><Icon name="clock" size={13} />Now</button>
           </div>
         </div>
-      </Card>
-      <Card kicker="Result">
+      </Panel>
+      <Panel icon="activity" title="Result">
         {result ? (
-          <div className="stack" style={{ gap: 6, fontSize: 13 }}>
-            <div>Lines received {result.received} · punches created {result.accepted}</div>
+          <div className="bio-result">
+            <div className="bio-result-figs">
+              <div><b className="tnum">{result.received}</b><span>Lines received</span></div>
+              <div><b className="tnum">{result.accepted}</b><span>Punches created</span></div>
+            </div>
             {result.log && (
-              <>
-                <div>PIN {result.log.pin} · {result.log.employeeName ?? 'unknown employee'} · {result.log.punchedAtLocal.slice(0, 16)}</div>
-                <div>{result.log.processed && !result.log.error ? <Tag tone="accent">Punch recorded</Tag> : <Tag tone="danger">{ERROR_COPY[result.log.error ?? ''] ?? result.log.error ?? 'Waiting'}</Tag>}</div>
-              </>
+              <div className="bio-result-log">
+                <div>PIN <code className="bio-code">{result.log.pin}</code> · {result.log.employeeName ?? 'unknown employee'} · {result.log.punchedAtLocal.slice(0, 16)}</div>
+                {/* Not processed and no error yet = still waiting, shown as an error state as before. */}
+                <LogResult log={result.log.processed || result.log.error ? result.log : { processed: false, error: result.log.error ?? 'Waiting' }} />
+              </div>
             )}
             <div className="faint" style={{ fontSize: 12 }}>Office employees see the punch on their Attendance card (source Biometric).</div>
           </div>
         ) : (
-          <div className="faint" style={{ fontSize: 13 }}>Nothing sent yet.</div>
+          <div className="bio-empty"><Icon name="send" size={16} />Nothing sent yet. Send a test punch to see what the pipeline does with it.</div>
         )}
-      </Card>
+      </Panel>
     </div>
   );
 }

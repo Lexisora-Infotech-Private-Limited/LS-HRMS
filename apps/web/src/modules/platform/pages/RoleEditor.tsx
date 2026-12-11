@@ -1,11 +1,35 @@
 import type { CSSProperties } from 'react';
 import { PLAN_LABELS, groupBulkKeys, type RoleDto, type RolesResponse } from '@lexisora/shared';
 import { Check } from '@/components/ui';
-import { Icon } from '@/components/icons';
+import { Icon, type IconName } from '@/components/icons';
 import { hueOf } from '@/components/premium';
 
 type Group = RolesResponse['groups'][number];
 export type RoleEditorAction = 'rename' | 'describe' | 'duplicate' | 'members' | 'delete';
+
+/** Icon for a matrix row / permission group, picked from its label (shared with the roles matrix). */
+const ICON_RULES: [RegExp, IconName][] = [
+  [/mobile/i, 'phone'],
+  [/timesheet|attendance|time/i, 'clock'],
+  [/holiday|leave|calendar/i, 'calendar'],
+  [/task|board|project|kanban|^work$/i, 'kanban'],
+  [/payroll|ledger|finance|salary|invoice|purchase|gst|vat/i, 'wallet'],
+  [/notice|announce|feed/i, 'megaphone'],
+  [/recruit|job|candidate|interview/i, 'userPlus'],
+  [/cctv|camera/i, 'video'],
+  [/role|access|permission|security|audit/i, 'shield'],
+  [/employee|people|member/i, 'users'],
+  [/asset|device/i, 'laptop'],
+  [/document|vault|filing|policy|policies/i, 'fileText'],
+  [/appraisal|kudos|award/i, 'award'],
+  [/learning|course/i, 'graduation'],
+  [/branding|theme/i, 'palette'],
+  [/billing|subscription|plan|saas/i, 'creditCard'],
+  [/room|visitor|workplace/i, 'building'],
+  [/helpdesk|support|ticket/i, 'lifebuoy'],
+  [/setting|admin|region/i, 'settings'],
+];
+export const iconFor = (label: string): IconName => ICON_RULES.find(([re]) => re.test(label))?.[1] ?? 'layers';
 
 /**
  * Per-role permission editor ("All permissions" focused on one role): the full catalogue grouped
@@ -74,8 +98,9 @@ export function RoleEditor({
           const busy = pending.has(`${role.id}|bulk:${g.group}`);
           const gp = g.items.length ? Math.round((on / g.items.length) * 100) : 0;
           return (
-            <section className="card pf-perm-card ro-gcard" key={g.group}>
+            <section className={`pf-perm-card ro-gcard${on === g.items.length ? ' is-full' : on === 0 ? ' is-none' : ''}`} key={g.group}>
               <header className="ro-gcard-head">
+                <span className="ro-mod-ic" aria-hidden="true"><Icon name={iconFor(g.group)} size={15} /></span>
                 <span className="ro-gcard-title">{g.group}</span>
                 <span className={`ro-gcard-n tnum${on === g.items.length ? ' full' : on === 0 ? ' none' : ''}`}>
                   {on}/{g.items.length}

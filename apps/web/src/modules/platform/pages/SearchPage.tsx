@@ -2,11 +2,25 @@ import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { searchTypeLabel } from '@lexisora/shared';
 import { Avatar, ErrorBlock, Loading } from '@/components/ui';
-import { Icon } from '@/components/icons';
-import { RcEmpty, RcHero, RcSeg } from '@/modules/people/recruit-ui';
+import { Icon, type IconName } from '@/components/icons';
+import { RcEmpty, RcHero, RcSeg, type RcTone } from '@/modules/people/recruit-ui';
 import { useCan } from '@/lib/auth';
 import { isPeople, useSearchGroups } from '../search';
 import '../platform.css';
+
+/** Icon and tone of a result group; unknown types fall back to a neutral layers tile. */
+const GROUP_LOOK: Record<string, { icon: IconName; tone: RcTone }> = {
+  people: { icon: 'users', tone: 'blue' },
+  tasks: { icon: 'kanban', tone: 'violet' },
+  projects: { icon: 'folder', tone: 'teal' },
+  documents: { icon: 'fileText', tone: 'amber' },
+  notices: { icon: 'megaphone', tone: 'red' },
+  tickets: { icon: 'lifebuoy', tone: 'green' },
+  candidates: { icon: 'userPlus', tone: 'violet' },
+  payslips: { icon: 'wallet', tone: 'green' },
+  goto: { icon: 'arrowRight', tone: 'slate' },
+};
+const groupLook = (type: string) => GROUP_LOOK[type.toLowerCase()] ?? { icon: 'layers' as IconName, tone: 'slate' as RcTone };
 
 /** "See all results" page for the header search: every group, filter tabs by type. */
 export default function SearchPage() {
@@ -67,38 +81,47 @@ export default function SearchPage() {
           ) : !groups.length ? (
             <RcEmpty icon="search" title={`No results for “${q}”.`}>Try a name, employee ID, task key such as AT-101, or a screen name.</RcEmpty>
           ) : (
-            shown.map((g) => (
-              <div className="card sr-group" key={g.type}>
-                <div className="card-kicker">{searchTypeLabel(g.type)} · {g.hits.length}</div>
-                <div>
-                  {g.hits.map((h) =>
-                    // People whose profile the viewer can't open: a mini card row (name, designation, Message).
-                    isPeople(g.type) && h.link === '/employees' && !can('employees.view') ? (
-                      <div key={`${g.type}:${h.id}`} className="pf-results-row pf-results-static">
-                        <Avatar name={h.title} size={30} />
-                        <span className="pf-search-text">
-                          <span>{h.title}</span>
-                          {h.subtitle && <small className="faint">{h.subtitle}</small>}
-                        </span>
-                        {can('chat.use') && (
-                          <button type="button" className="btn btn-ghost btn-sm" style={{ marginLeft: 'auto' }} onClick={() => nav('/chat')}>
-                            Message
-                          </button>
-                        )}
-                      </div>
-                    ) : (
-                      <button key={`${g.type}:${h.id}`} type="button" className="pf-results-row" onClick={() => nav(h.link)}>
-                        {isPeople(g.type) && <Avatar name={h.title} size={30} />}
-                        <span className="pf-search-text">
-                          <span>{h.title}</span>
-                          {h.subtitle && <small className="faint">{h.subtitle}</small>}
-                        </span>
-                      </button>
-                    ),
-                  )}
-                </div>
-              </div>
-            ))
+            shown.map((g) => {
+              const look = groupLook(g.type);
+              return (
+                <section className={`sr-group t-${look.tone}`} key={g.type}>
+                  <header className="sr-group-head">
+                    <span className="sr-group-ic" aria-hidden="true"><Icon name={look.icon} size={16} /></span>
+                    <h3>{searchTypeLabel(g.type)}</h3>
+                    <span className="sr-group-n tnum">{g.hits.length}</span>
+                  </header>
+                  <div className="sr-rows">
+                    {g.hits.map((h) =>
+                      // People whose profile the viewer can't open: a mini card row (name, designation, Message).
+                      isPeople(g.type) && h.link === '/employees' && !can('employees.view') ? (
+                        <div key={`${g.type}:${h.id}`} className="sr-row is-static">
+                          <Avatar name={h.title} size={34} />
+                          <span className="pf-search-text">
+                            <span>{h.title}</span>
+                            {h.subtitle && <small className="faint">{h.subtitle}</small>}
+                          </span>
+                          {can('chat.use') && (
+                            <button type="button" className="btn btn-secondary btn-sm sr-row-end" onClick={() => nav('/chat')}>
+                              <Icon name="send" size={13} />
+                              Message
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        <button key={`${g.type}:${h.id}`} type="button" className="sr-row" onClick={() => nav(h.link)}>
+                          {isPeople(g.type) ? <Avatar name={h.title} size={34} /> : <span className="sr-row-ic" aria-hidden="true"><Icon name={look.icon} size={15} /></span>}
+                          <span className="pf-search-text">
+                            <span>{h.title}</span>
+                            {h.subtitle && <small className="faint">{h.subtitle}</small>}
+                          </span>
+                          <Icon name="chevronRight" size={16} className="sr-row-end sr-row-go" />
+                        </button>
+                      ),
+                    )}
+                  </div>
+                </section>
+              );
+            })
           )}
         </>
       )}

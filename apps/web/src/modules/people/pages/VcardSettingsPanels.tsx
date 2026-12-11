@@ -3,8 +3,8 @@ import { useQuery } from '@tanstack/react-query';
 import type { CompanyProfile, VCardAccessDto } from '@lexisora/shared';
 import { useAction } from '@/lib/query';
 import { FormModal, type FieldDef } from '@/components/form';
-import { Card, ErrorBlock, Loading } from '@/components/ui';
-import { Icon } from '@/components/icons';
+import { ErrorBlock, Loading } from '@/components/ui';
+import { Icon, type IconName } from '@/components/icons';
 import { peopleApi, peopleKeys } from '../api';
 import { RC_DLG, RcDlgTitle } from '../recruit-ui';
 import '../people.css';
@@ -116,30 +116,67 @@ export function QrCompanyDetailsPanel() {
   const company = useQuery({ queryKey: peopleKeys.companyProfile, queryFn: () => peopleApi.companyProfile() });
   const [editingCompany, setEditingCompany] = useState(false);
 
+  const c = company.data;
+  // Phone and address fall back to the company record, so they are never "not set".
+  const rows: [string, IconName, string, boolean][] = c
+    ? [
+        ['Website', 'globe', c.website, false],
+        ['Office email', 'send', c.officeEmail, false],
+        ['Office phone', 'phone', c.officePhone || 'The company phone number', !c.officePhone],
+        ['Address', 'mapPin', c.address || 'The company record’s address', !c.address],
+        ['LinkedIn', 'link', c.linkedin, false],
+        ['Instagram', 'link', c.instagram, false],
+        ['Tagline', 'sparkle', c.tagline, false],
+      ]
+    : [];
+
   return (
     <>
-      <Card kicker="ID card QR page" title="Company details" actions={<button className="btn btn-secondary btn-sm" onClick={() => setEditingCompany(true)} disabled={!company.data}>Change</button>}>
-        {company.data ? (
-          <div className="stack" style={{ gap: 6, fontSize: 13 }}>
-            <div className="faint" style={{ fontSize: 12.5, lineHeight: 1.5 }}>Scanning an employee’s ID card opens a profile page with their photo, contact details and a Save Contact button, followed by these company details. Anything left blank is not shown.</div>
-            {([['Website', company.data.website], ['Office email', company.data.officeEmail], ['Office phone', company.data.officePhone || 'The company phone number'], ['Address', company.data.address || 'The company record’s address'], ['LinkedIn', company.data.linkedin], ['Instagram', company.data.instagram], ['Tagline', company.data.tagline]] as [string, string][]).map(([k, v]) => (
-              <div key={k} className="row" style={{ gap: 8 }}>
-                <span className="faint" style={{ width: 110, flex: 'none' }}>{k}</span>
-                <span style={{ overflowWrap: 'anywhere' }}>{v || <span className="faint">Not set</span>}</span>
-              </div>
-            ))}
-            <div className="row" style={{ gap: 8, alignItems: 'center' }}>
-              <span className="faint" style={{ width: 110, flex: 'none' }}>Page colours</span>
-              <span style={{ width: 22, height: 22, borderRadius: 4, background: company.data.primaryColor, border: '1px solid var(--color-divider)' }} aria-label={`Main colour ${company.data.primaryColor}`} />
-              <span style={{ width: 22, height: 22, borderRadius: 4, background: company.data.secondaryColor, border: '1px solid var(--color-divider)' }} aria-label={`Second colour ${company.data.secondaryColor}`} />
-            </div>
+      <section className="hrd-access hrd-company">
+        <div className="hrd-access-h">
+          <span className="hrd-access-ic" aria-hidden="true"><Icon name="building" size={20} /></span>
+          <div className="hrd-access-t">
+            <small>ID card QR page</small>
+            <b>Company details</b>
           </div>
-        ) : company.error ? (
-          <ErrorBlock error={company.error} retry={() => void company.refetch()} />
-        ) : (
-          <Loading />
-        )}
-      </Card>
+          <button className="btn btn-secondary btn-sm" onClick={() => setEditingCompany(true)} disabled={!c}>
+            <Icon name="pen" size={14} />
+            Change
+          </button>
+        </div>
+        <div className="hrd-access-body">
+          {c ? (
+            <>
+              <div className="hrd-access-note">
+                <Icon name="idCard" size={15} />
+                <span>Scanning an employee’s ID card opens a profile page with their photo, contact details and a Save Contact button, followed by these company details. Anything left blank is not shown.</span>
+              </div>
+              <dl className="hrd-co-fields">
+                {rows.map(([k, icon, v, fallback]) => (
+                  <div key={k} className={`hrd-co-field${v ? '' : ' empty'}${fallback ? ' fallback' : ''}`}>
+                    <span className="hrd-co-ic" aria-hidden="true"><Icon name={icon} size={15} /></span>
+                    <dt>{k}</dt>
+                    <dd>{v || 'Not set'}</dd>
+                  </div>
+                ))}
+                <div className="hrd-co-field">
+                  <span className="hrd-co-ic" aria-hidden="true"><Icon name="sparkle" size={15} /></span>
+                  <dt>Page colours</dt>
+                  <dd className="hrd-co-swatches">
+                    <span style={{ background: c.primaryColor }} aria-label={`Main colour ${c.primaryColor}`} />
+                    <span style={{ background: c.secondaryColor }} aria-label={`Second colour ${c.secondaryColor}`} />
+                    <code>{c.primaryColor} · {c.secondaryColor}</code>
+                  </dd>
+                </div>
+              </dl>
+            </>
+          ) : company.error ? (
+            <ErrorBlock error={company.error} retry={() => void company.refetch()} />
+          ) : (
+            <Loading />
+          )}
+        </div>
+      </section>
       {editingCompany && company.data && <CompanyModal value={company.data} onClose={() => setEditingCompany(false)} />}
     </>
   );
