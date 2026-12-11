@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import nodemailer, { type Transporter } from 'nodemailer';
 import { env } from '../../config/env';
+import { textToHtml } from './templates/text-to-html';
 
 export type MailAttachment = { filename: string; content: Buffer | string; contentType?: string };
 export type MailInput = {
@@ -33,7 +34,8 @@ export class MailService {
 
   async send(m: MailInput): Promise<boolean> {
     try {
-      await this.transport.sendMail({ from: env.MAIL_FROM, ...m });
+      // Text-only mails get an HTML part too, so links are clickable instead of a raw URL.
+      await this.transport.sendMail({ from: env.MAIL_FROM, ...m, html: m.html ?? textToHtml(m.text) });
       return true;
     } catch (e) {
       this.log.error(`Mail to ${m.to} failed: ${(e as Error).message}`);

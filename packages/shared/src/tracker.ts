@@ -213,6 +213,16 @@ export type TrackerEventType = (typeof TRACKER_EVENT_TYPES)[number];
 export const IDLE_RESOLUTIONS = ['WORKING', 'BREAK', 'IDLE'] as const;
 export type IdleResolution = (typeof IDLE_RESOLUTIONS)[number];
 
+/**
+ * What an idle claim says (both go to the Project Lead / RM; approved → counts as work):
+ *   WORKING → "I was working (meeting / call)"
+ *   IDLE    → "Mark as idle" with a reason ("Power cut", "Waiting for a task")
+ */
+export const IDLE_CLAIM_TYPES = ['WORKING', 'IDLE'] as const;
+export type IdleClaimType = (typeof IDLE_CLAIM_TYPES)[number];
+/** Reviewer-facing label of a claim type. */
+export const IDLE_CLAIM_TYPE_LABEL: Record<IdleClaimType, string> = { WORKING: 'Idle marked as work', IDLE: 'Idle · reason given' };
+
 export const IDLE_CAUSES = ['NO_INPUT', 'LOCK', 'SLEEP', 'APP_NOT_RUNNING'] as const;
 export type IdleCause = (typeof IDLE_CAUSES)[number];
 
@@ -241,6 +251,8 @@ export type SegmentKind = (typeof SEGMENT_KINDS)[number];
  *   kind IDLE  + resolution BREAK           → stored IDLE, idleResolution AS_BREAK (counts as break)
  *   kind IDLE  + resolution WORKING         → stored IDLE_WORK, CLAIMED_WORK + IdleClaim PENDING (PL review)
  *   kind IDLE_WORK                          → same as IDLE + WORKING
+ * A claim's `claimType` says which button made it: WORKING ("I was working") or IDLE ("Mark as
+ * idle" + reason). Both are reviewed the same way; approved → work, rejected/pending → deducted.
  * If `resolution` is omitted on an IDLE segment the server looks for an IDLE_RESOLVED event
  * whose `idleFrom` equals the segment start.
  */
@@ -256,6 +268,8 @@ export const activitySegmentSchema = z.object({
   idleCause: z.enum(IDLE_CAUSES).optional(),
   /** Idle claim note ("Client call"), max 140 chars. */
   note: z.string().max(140).optional(),
+  /** On a claimed idle (resolution WORKING): which dialog button made it. Omitted (older trackers) = WORKING. */
+  claimType: z.enum(IDLE_CLAIM_TYPES).optional(),
 });
 export type ActivitySegment = z.infer<typeof activitySegmentSchema>;
 export type ActivitySegmentInput = z.input<typeof activitySegmentSchema>;
@@ -386,6 +400,11 @@ export type TrackerToday = {
    * second-half leave, null on a full leave / holiday / weekly off (no prompt). Absent = shift end.
    */
   punchOutBy?: string | null;
+  /**
+   * Worked seconds that complete today's shift (shift − break; half on a half-day leave), for the
+   * "Your shift time is complete" pop-up. null = no work due today; absent = older server (no pop-up).
+   */
+  requiredSeconds?: number | null;
 };
 
 export type TrackerAttendanceClock = {
@@ -417,7 +436,8 @@ export const TRACKER_SOCKET_EVENTS = {
   breakCommand: 'command.break', // TrackerBreakCommand
 } as const;
 
-export type TrackerBreakCommand = { action: 'START' | 'END'; reason: 'SIGN_OUT' };
+/** `at`: server time the break started / ended (ISO), so the tracker records the same second the web shows. */
+export type TrackerBreakCommand = { action: 'START' | 'END'; reason: 'SIGN_OUT'; at?: string };
 
 export type TrackerSwitchCommand = { taskId: string | null; ifActive?: string | null; key?: string | null; by?: string | null };
 
@@ -514,6 +534,7 @@ export type IdleClaimRow = {
   minutes: number;
   task: { id: string; key: string; title: string } | null;
   note: string | null;
+  claimType: IdleClaimType;
   status: IdleClaimStatus;
   reviewer: { id: string; name: string } | null;
   decidedAt: string | null;

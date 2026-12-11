@@ -262,7 +262,8 @@ textarea.input { min-height: 90px; resize: vertical; }
 
 /* — dialog — */
 .dialog-backdrop {
-  position: fixed; inset: 0; display: grid; place-items: center; z-index: 50;
+  /* Above the side drawers (60): a Modal is portaled to <body>, also when opened from a drawer. */
+  position: fixed; inset: 0; display: grid; place-items: center; z-index: 61;
   padding: var(--space-4);
   background: color-mix(in srgb, #0b1530 45%, transparent); backdrop-filter: blur(3px);
 }

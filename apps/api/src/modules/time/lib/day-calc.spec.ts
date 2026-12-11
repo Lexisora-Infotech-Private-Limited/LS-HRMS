@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canExcuseLate, clockDeductedSeconds, computeDay, countsAsLateMark, overrideKeepsLateHalfDay, idleDeductible, inPrevNightShift, isOverLateLimit, isWeeklyOff, lateMark, latePenaltyDays, punchLateness, sourceLabel, summarizeMonth, SOURCE_BITS, type DayInput, type ShiftLike } from './day-calc';
+import { canExcuseLate, clockDeductedSeconds, computeDay, countsAsLateMark, overrideKeepsLateHalfDay, idleDeductible, inPrevNightShift, isOverLateLimit, isWeeklyOff, lateMark, latePenaltyDays, punchLateness, requiredWorkSeconds, sourceLabel, summarizeMonth, SOURCE_BITS, type DayInput, type ShiftLike } from './day-calc';
 import { istInstant } from './time-utils';
 
 describe('excusing late marks (T4)', () => {
@@ -437,5 +437,19 @@ describe('idle deduction and month summary', () => {
     expect(sourceLabel(SOURCE_BITS.DESKTOP, 'DESKTOP')).toBe('Desktop');
     expect(sourceLabel(SOURCE_BITS.DESKTOP | SOURCE_BITS.WEB, 'WEB')).toBe('Mixed');
     expect(sourceLabel(0, null)).toBeNull();
+  });
+});
+
+describe('requiredWorkSeconds ("Your shift time is complete" pop-up)', () => {
+  it('is the shift minus its break: 9:30–18:30 with a 1 h break → 8 h', () => {
+    expect(requiredWorkSeconds(GENERAL, false, 0)).toBe(8 * 3600);
+  });
+  it('is half of it on a half-day leave', () => {
+    expect(requiredWorkSeconds(GENERAL, false, 0.5)).toBe(4 * 3600);
+  });
+  it('is null when no work is due (weekly off / holiday / full leave) or the shift has no length', () => {
+    expect(requiredWorkSeconds(GENERAL, true, 0)).toBeNull();
+    expect(requiredWorkSeconds(GENERAL, false, 1)).toBeNull();
+    expect(requiredWorkSeconds({ ...GENERAL, endMinute: GENERAL.startMinute + 60, breakMinutes: 60 }, false, 0)).toBeNull();
   });
 });

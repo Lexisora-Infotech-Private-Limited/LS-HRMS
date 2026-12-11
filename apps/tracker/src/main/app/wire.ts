@@ -49,8 +49,9 @@ export function eventToWire(e: EngineEvent): TrackerEvent {
  * Idle spans carry how the user classified them (spec: kind IDLE + resolution BREAK is stored
  * as idle counted as break, so HR can see the break came from the idle dialog):
  *   "I was working"       → IDLE_WORK + WORKING (+ note) → idle claim for the Project Lead
+ *   "Mark as idle"+reason → IDLE_WORK + WORKING + note + claimType IDLE → idle claim (same review)
  *   "Count it as a break" → IDLE + BREAK
- *   "Mark as idle"        → IDLE + IDLE (deducted)
+ *   unanswered / no claim → IDLE + IDLE (deducted)
  */
 export function segmentToWire(s: Segment): ActivitySegmentInput {
   const base: ActivitySegmentInput = {
@@ -68,6 +69,7 @@ export function segmentToWire(s: Segment): ActivitySegmentInput {
     const cause = wireCause(s.cause);
     if (cause) base.idleCause = cause;
     if (s.note && s.resolution === 'WORKING') base.note = s.note.slice(0, 140);
+    if (s.resolution === 'WORKING' && s.claimType === 'IDLE') base.claimType = 'IDLE';
   } else if (s.kind === 'IDLE') {
     base.resolution = 'IDLE';
   }

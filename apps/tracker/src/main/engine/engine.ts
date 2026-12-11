@@ -11,6 +11,7 @@ import {
   type IdleCause,
   type OpenSegment,
   type Resolution,
+  type ClaimType,
   type Segment,
   type Status,
 } from './types';
@@ -424,7 +425,7 @@ export class TrackerEngine {
    * Time after the first input (while the dialog was open) counts as WORK on the active task,
    * and so do stretches back at the PC before going away again inside the same dialog.
    */
-  resolveIdle(now: number, resolution: Resolution, note?: string): EngineOutput {
+  resolveIdle(now: number, resolution: Resolution, note?: string, claimType?: ClaimType): EngineOutput {
     if (!this.idle.prompting) throw new EngineError('NO_IDLE', 'There is no idle time to classify');
     const out = emptyOutput();
     const span = this.idle.resolve(now)!;
@@ -436,6 +437,7 @@ export class TrackerEngine {
         idleSeg.resolution = resolution;
         idleSeg.cause = span.cause;
         if (note && resolution === 'WORKING') idleSeg.note = note.slice(0, 140);
+        if (resolution === 'WORKING' && claimType === 'IDLE') idleSeg.claimType = 'IDLE';
       }
       this.push(out, idleSeg);
     };

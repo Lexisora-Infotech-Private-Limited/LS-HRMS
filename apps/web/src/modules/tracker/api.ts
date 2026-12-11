@@ -22,6 +22,9 @@ export type TrackerRelease = {
   version: string;
   downloadUrl: string;
   fileName: string;
+  /** The portal's download: a .zip holding the installer (absent on an older server). */
+  zipUrl?: string;
+  zipFileName?: string;
   sizeBytes: number;
   serverUrl: string | null;
   notes: string | null;
@@ -31,6 +34,8 @@ export type TrackerRelease = {
 export type TrackerPlatform = 'win' | 'linux' | 'mac';
 /** Same-origin link (nginx proxies /api), so it works from whatever address the portal was opened on. */
 export const trackerDownloadPath = (platform: TrackerPlatform) => `/api/v1/tracker/releases/${platform}/download`;
+/** The .zip with the installer inside (what the portal's download button gives). */
+export const trackerZipPath = (platform: TrackerPlatform) => `/api/v1/tracker/releases/${platform}/download-zip`;
 
 /** Tracker domain API client (web side). Query keys all start with 'tracker'. */
 export const trackerApi = {

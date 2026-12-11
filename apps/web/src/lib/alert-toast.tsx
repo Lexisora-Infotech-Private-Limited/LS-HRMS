@@ -64,6 +64,10 @@ export function setAlertSound(on: boolean) {
   } catch {}
 }
 let audio: AudioContext | null = null;
+/** Play the alert sound once now (user menu → Alert sound: On, so people hear what it is). */
+export function previewAlertSound() {
+  ping();
+}
 /** A soft two-note ping. Silent if the browser blocks audio (no click on the page yet). */
 function ping() {
   if (!alertSoundOn()) return;

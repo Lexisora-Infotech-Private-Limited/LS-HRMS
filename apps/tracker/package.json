@@ -1,8 +1,8 @@
 {
   "name": "@lexisora/tracker",
-  "version": "1.5.3",
+  "version": "1.5.7",
   "private": true,
-  "description": "Lexisora Tracker â€” Windows desktop time tracker",
+  "description": "Lexisora Tracker ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â Windows desktop time tracker",
   "author": "Lexisora Infotech",
   "main": "out/main/index.js",
   "scripts": {

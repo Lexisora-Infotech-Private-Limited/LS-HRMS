@@ -137,6 +137,16 @@ export function requiredMinutes(shift: ShiftLike): number {
   return Math.max(0, shiftDurationMinutes(shift) - shift.breakMinutes);
 }
 
+/**
+ * Worked seconds that complete today's shift, for the "Your shift time is complete" pop-up: shift
+ * length − break, half of it on a half-day leave. null when no work is due (weekly off, holiday, full leave).
+ */
+export function requiredWorkSeconds(shift: ShiftLike, offDay: boolean, leaveFraction: number): number | null {
+  if (offDay || leaveFraction >= 1) return null;
+  const sec = Math.round(requiredMinutes(shift) * (1 - Math.max(0, leaveFraction)) * 60);
+  return sec > 0 ? sec : null;
+}
+
 export function shiftWindow(date: string, shift: Pick<ShiftLike, 'startMinute' | 'endMinute'>) {
   const expectedStart = istInstant(date, shift.startMinute);
   const expectedEnd = new Date(expectedStart.getTime() + shiftDurationMinutes(shift) * 60_000);

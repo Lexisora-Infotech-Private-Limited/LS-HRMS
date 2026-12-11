@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { HttpError } from '@/lib/api';
 import { Card } from '@/components/ui';
-import { trackerApi, trackerDownloadPath, trackerKeys, type TrackerPlatform } from './api';
+import { trackerApi, trackerDownloadPath, trackerKeys, trackerZipPath, type TrackerPlatform } from './api';
 
 const PLATFORM_LABEL: Record<TrackerPlatform, { kicker: string; os: string; button: string }> = {
   win: { kicker: 'Windows app', os: 'Windows 10 / 11', button: 'Download for Windows' },
@@ -14,11 +14,11 @@ const PLATFORM_STEPS: Record<TrackerPlatform, ReactNode> = {
   win: (
     <>
       <li>
-        Browser warns? Click <strong>Keep</strong> (Edge: <strong>⋯</strong> → <strong>Keep</strong> → <strong>Show more</strong> →{' '}
-        <strong>Keep anyway</strong>).
+        Open the downloaded <strong>.zip</strong>, right-click it → <strong>Extract All…</strong> → <strong>Extract</strong>.
       </li>
       <li>
-        Open the file. If Windows warns, click <strong>More info</strong> → <strong>Run anyway</strong>.
+        In the extracted folder, open <strong>Lexisora-Tracker-Setup….exe</strong>. If Windows warns, click <strong>More info</strong> →{' '}
+        <strong>Run anyway</strong>.
       </li>
       <li>Sign in with your portal email and password.</li>
       <li>
@@ -28,6 +28,9 @@ const PLATFORM_STEPS: Record<TrackerPlatform, ReactNode> = {
   ),
   linux: (
     <>
+      <li>
+        Extract the downloaded <strong>.zip</strong> (right-click → <strong>Extract Here</strong>, or <code>unzip</code>).
+      </li>
       <li>
         Make the file executable: right-click → <strong>Properties → Permissions → Allow executing</strong>, or in a terminal:{' '}
         <code>chmod +x Lexisora-Tracker-*.AppImage</code>.
@@ -41,6 +44,9 @@ const PLATFORM_STEPS: Record<TrackerPlatform, ReactNode> = {
   ),
   mac: (
     <>
+      <li>
+        Double-click the downloaded <strong>.zip</strong> to extract it.
+      </li>
       <li>
         Open the <strong>.dmg</strong> and drag <strong>Lexisora Tracker</strong> into <strong>Applications</strong>.
       </li>
@@ -80,7 +86,11 @@ export function TrackerDownloadCard({ platform }: { platform: TrackerPlatform })
                 : "Couldn't check for the installer right now."}
         </p>
         {r ? (
-          <a className="btn btn-primary" href={trackerDownloadPath(platform)} download={r.fileName}>
+          <a
+            className="btn btn-primary"
+            href={r.zipFileName ? trackerZipPath(platform) : trackerDownloadPath(platform)}
+            download={r.zipFileName ?? r.fileName}
+          >
             {label.button}
           </a>
         ) : (

@@ -2,18 +2,19 @@ import { Body, Controller, Get, Header, HttpCode, NotFoundException, Param, Post
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Request } from 'express';
 import { closeSync, createReadStream, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { diskStorage } from 'multer';
 import { z } from 'zod';
 import { env } from '../../config/env';
 import { PlatformOnly, Public } from '../../core/auth/decorators';
 import { badRequest } from '../../core/http/errors';
 import { httpUrl, releaseServerUrl } from './releases.logic';
+import { ensureZip, installerSha256 } from './releases.zip';
 
 /**
  * Desktop tracker installer distribution, one release per platform (no tenant data — public on purpose).
  *
- *   GET  /tracker/releases/:platform/latest    → { version, downloadUrl, fileName, sizeBytes, serverUrl, notes, mandatory, publishedAt }
+ *   GET  /tracker/releases/:platform/latest    → { version, sha256, downloadUrl, fileName, sizeBytes, serverUrl, notes, mandatory, publishedAt }
  *   GET  /tracker/releases/:platform/download  → the installer file
  *   POST /tracker/releases/:platform           → platform admin uploads a new installer (multipart: file, notes?, mandatory?)
  *   GET  /tracker/releases/latest, /download    → same as the "win" platform, kept for the installed app's own update check and old links.
@@ -34,6 +35,10 @@ const PLATFORM_SPEC: Record<Platform, { re: RegExp; mime: string; magic?: (path:
   linux: { re: /^Lexisora-Tracker-(\d+\.\d+\.\d+)-x86_64\.AppImage$/, mime: 'application/x-executable', magic: startsWithELF },
   mac: { re: /^Lexisora-Tracker-(\d+\.\d+\.\d+)-(?:x64|arm64)\.dmg$/, mime: 'application/x-apple-diskimage' },
 };
+
+const ZIP_OS: Record<Platform, string> = { win: 'Windows', linux: 'Linux', mac: 'macOS' };
+/** "Lexisora-Tracker-1.5.6-Windows.zip" — the portal download holding the installer. */
+const zipName = (platform: Platform, version: string) => `Lexisora-Tracker-${version}-${ZIP_OS[platform]}.zip`;
 
 function isPlatform(v: string): v is Platform {
   return (PLATFORMS as string[]).includes(v);
@@ -119,15 +124,20 @@ export class TrackerReleasesController {
   @Public()
   @Get(':platform/latest')
   @Header('Cache-Control', 'no-store')
-  latest(@Param('platform') platformParam: string, @Req() req: Request) {
+  async latest(@Param('platform') platformParam: string, @Req() req: Request) {
     if (!isPlatform(platformParam)) throw badRequest('Unknown platform', 'VALIDATION_FAILED');
     const r = readManifest(platformParam);
     if (!r) throw new NotFoundException({ code: 'NO_RELEASE', message: 'No tracker installer has been published yet' });
     const origin = publicOrigin(req);
+    // The installed tracker verifies its automatic-update download against this before running it.
+    const sha256 = await installerSha256(r.path).catch(() => null);
     return {
+      sha256,
       version: r.manifest.version,
       downloadUrl: `${origin}/api/v1/tracker/releases/${platformParam}/download`,
       fileName: basename(r.manifest.file),
+      zipUrl: `${origin}/api/v1/tracker/releases/${platformParam}/download-zip`,
+      zipFileName: zipName(platformParam, r.manifest.version),
       sizeBytes: r.size,
       serverUrl: releaseServerUrl(r.manifest.serverUrl),
       notes: r.manifest.notes ?? null,
@@ -146,6 +156,26 @@ export class TrackerReleasesController {
       type: PLATFORM_SPEC[platformParam].mime,
       disposition: `attachment; filename="${basename(r.manifest.file)}"`,
       length: r.size,
+    });
+  }
+
+  /**
+   * The web portal's download: a .zip holding the same installer (browsers / mail filters flag a bare
+   * .exe). Built once next to the installer and reused. The installed app's own update keeps using /download.
+   */
+  @Public()
+  @Get(':platform/download-zip')
+  async downloadZip(@Param('platform') platformParam: string) {
+    if (!isPlatform(platformParam)) throw badRequest('Unknown platform', 'VALIDATION_FAILED');
+    const r = readManifest(platformParam);
+    if (!r) throw new NotFoundException({ code: 'NO_RELEASE', message: 'No tracker installer has been published yet' });
+    const name = zipName(platformParam, r.manifest.version);
+    const zip = join(dirname(r.path), name);
+    await ensureZip(r.path, basename(r.manifest.file), zip);
+    return new StreamableFile(createReadStream(zip), {
+      type: 'application/zip',
+      disposition: `attachment; filename="${name}"`,
+      length: statSync(zip).size,
     });
   }
 
@@ -194,6 +224,8 @@ export class TrackerReleasesController {
       };
       writeFileSync(join(dir, 'latest.json.tmp'), JSON.stringify(manifest, null, 2));
       renameSync(join(dir, 'latest.json.tmp'), join(dir, 'latest.json'));
+      // Build the portal's .zip now, so the first person to download doesn't wait for it.
+      void ensureZip(join(dir, name), name, join(dir, zipName(platformParam, manifest.version))).catch(() => undefined);
       return this.latest(platformParam, req);
     } catch (e) {
       cleanup();
